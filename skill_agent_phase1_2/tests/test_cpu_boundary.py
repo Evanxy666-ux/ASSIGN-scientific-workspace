@@ -15,6 +15,12 @@ def test_routes_and_local_session():
         assert client.get("/api/v1/researches").status_code == 401
         response = client.get("/api/v1/session")
         assert response.status_code == 200
+        csrf = response.json()["csrf"]
+        for path in ("/api/v1/runs/preflight", "/api/v1/imports/drugclip",
+                     "/api/v1/researches/00000000-0000-4000-8000-000000000001/prospective-protocols"):
+            denied = client.post(path, json={}, headers={"x-csrf-token": csrf})
+            assert denied.status_code == 403
+            assert denied.json()["detail"] == "LOCAL_CPU_REVIEW_ACTION_UNAVAILABLE"
         assert response.cookies and "HttpOnly" in response.headers["set-cookie"]
         assert client.get("/api/v1/capabilities").json()["mode"] == "local-review"
         assert client.post("/api/v1/researches", json={}).status_code == 403

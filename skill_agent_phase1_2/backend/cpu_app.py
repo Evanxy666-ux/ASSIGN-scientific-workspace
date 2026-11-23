@@ -188,10 +188,36 @@ def create_app(settings=None):
         except ValueError as failure:
             state="NOT_CONFIGURED" if str(failure)=="ADMET_RUNTIME_NOT_CONFIGURED" else "FAILED"
             items.append({"id":"admet","status":state,"version":None,"verified":False,"reason":str(failure)})
-        for name in ("ai", "remote_gpu", "local_gpu"):
+        items.append({**chemistry, "id": "target_fishing_local", "reason": "LOCAL_FILE_HANDOFF" if chemistry["status"] == "AVAILABLE" else chemistry["reason"]})
+        for name in ("external_data", "ai", "remote_gpu", "local_gpu"):
             items.append({"id": name, "status": "NOT_IMPLEMENTED" if name in {"local_gpu","syncraft"} else "NOT_CONFIGURED",
                           "version": None, "reason": "NOT_ENABLED_IN_CPU_PROFILE", "verified": False})
         return {"mode": "local-review", "items": items}
+
+    @app.get("/api/v1/researches/{rid}/cpu/activity")
+    def activity(rid: UUID):
+        with db.transaction() as conn:
+            research_management.lookup(conn, rid)
+            items = conn.execute("""
+                SELECT * FROM (
+                    SELECT id::text, kind, created_at,
+                        CASE WHEN kind='CPU_FAILURE' THEN 'FAILED' ELSE 'RECORDED' END AS status,
+                        coalesce(metadata->>'reason',kind) AS label,
+                        coalesce(metadata->>'provenance',
+                            CASE WHEN kind='CPU_DEMO' THEN 'SIMULATED' ELSE 'LOCAL_RECORD' END) AS source_type
+                    FROM input_batches WHERE research_id=%s AND kind=ANY(%s)
+                    UNION ALL
+                    SELECT 'handoff-event-'||e.id, e.kind, e.created_at,
+                        CASE WHEN e.state='WAITING_EXTERNAL_DRUGCLIP_RESULT' THEN 'WAITING_EXTERNAL'
+                             WHEN e.state='HOLD' THEN 'FAILED' ELSE 'RECEIVED' END,
+                        e.state, 'LOCAL_HANDOFF_RECORD'
+                    FROM external_handoff_events e JOIN external_handoffs h ON h.id=e.handoff_id
+                    WHERE h.research_id=%s AND h.manifest->>'contract'=%s
+                ) AS activity ORDER BY created_at DESC, id DESC LIMIT 200
+            """, (rid, ["CPU_SOURCE", "CPU_SCREEN", "CPU_SELECTION", "CPU_DEMO", "CPU_EDIT",
+                        "CPU_CONTACTS", "CPU_CONTACT_COMPARE", "CPU_ADMET_RESULT", "CPU_REPORT", "CPU_FAILURE"], rid, cpu_fishing.CONTRACT)
+            ).fetchall()
+        return {"research_id": rid, "mode": "LOCAL_CPU", "items": items}
 
     @app.get("/api/v1/researches")
     def studies():
@@ -207,7 +233,8 @@ def create_app(settings=None):
     async def new_research(body: ResearchCreate, request: Request):
         return await mutate(request, lambda conn: research_management.create(conn, body))
 
-    from . import cpu_research, cpu_reports, cpu_admet, cpu_contacts
+    from . import cpu_research, cpu_reports, cpu_admet, cpu_contacts, cpu_fishing
+    app.include_router(cpu_fishing.router(db,mutate))
     app.include_router(cpu_research.router(db,mutate))
     app.include_router(cpu_reports.router(db,mutate))
     app.include_router(cpu_contacts.router(db,mutate))
