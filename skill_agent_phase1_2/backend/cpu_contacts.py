@@ -5,7 +5,7 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, Response
-from pydantic import Field
+from pydantic import ConfigDict, Field
 
 from .config import PLATFORM_ROOT
 from .cpu_research import owned, ticket
@@ -17,6 +17,8 @@ from ..scientific.contracts import digest
 
 
 class Pose(StrictModel):
+    # Structure and SDF are file contents. Leading blank headers and terminal lines are significant.
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=False)
     structure_format: Literal["pdb", "mmcif"]
     structure_text: str = Field(min_length=1, max_length=3000000)
     ligand_sdf: str = Field(min_length=1, max_length=500000)
@@ -37,7 +39,7 @@ class Pair(StrictModel):
 def register(conn, rid, body):
     lookup(conn, rid)
     payload = body.model_dump()
-    with TemporaryDirectory(prefix="plip-", dir=PLATFORM_ROOT) as scratch:
+    with TemporaryDirectory(prefix="plip-", dir=PLATFORM_ROOT, ignore_cleanup_errors=True) as scratch:
         directory = Path(scratch).resolve()
         try:
             evidence = m1_plip.analyze(payload, directory)
@@ -67,6 +69,15 @@ def router(db, mutate):
         checksum = result["xml_sha256"]
         return Response(get_blob(checksum), media_type="application/xml", headers={
             "X-Content-SHA256": checksum, "Content-Disposition": 'attachment; filename="plip-contacts.xml"'})
+
+    @api.get("/contacts/{record_id}/structure")
+    def structure(rid:UUID, record_id:UUID):
+        with db.transaction() as conn:
+            result=owned(conn,rid,record_id,"CPU_CONTACTS")
+        key=result["artifacts"]["bound.pdb"]
+        if key!=result["input_sha256"]["analyzed_pdb"]:
+            raise HTTPException(409,"PLIP_EVIDENCE_BINDING_FAILED")
+        return Response(get_blob(key),media_type="text/plain",headers={"X-Content-SHA256":key})
 
     @api.post("/contacts/compare")
     async def compare(rid: UUID, body: Pair, request: Request):

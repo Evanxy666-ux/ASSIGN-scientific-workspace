@@ -22,6 +22,8 @@ Use a new local database and standard PostgreSQL authentication. Use integrated 
 # Use the real URI of your isolated database and an empty, dedicated data directory.
 $install = @{DatabaseUrl=$env:ASSIGN_MIGRATION_URL; RdkitPython=(Resolve-Path .venv-chem/Scripts/python.exe).Path; DataRoot=$env:ASSIGN_CPU_DATA}
 ./scripts/preview.ps1 -Action Migrate @install
+# Grant the runtime role access to the M1 schema (substitute the actual local role/database).
+psql -X --dbname=$env:ASSIGN_MIGRATION_URL --set=app_role=assign_cpu_app --set=m1_database=assign_cpu_preview -f scripts/configure_cpu_role.sql
 $install.DatabaseUrl=$env:ASSIGN_CPU_DATABASE_URL
 ./scripts/preview.ps1 -Action Build @install
 ./scripts/preview.ps1 -Action Api @install
@@ -30,6 +32,14 @@ $install.DatabaseUrl=$env:ASSIGN_CPU_DATABASE_URL
 ```
 
 Open http://127.0.0.1:19770 in a normal browser. The default API port is 19771. When changing ports, set both ports consistently for the build and both processes. A compatible RDKit installation reports a version; scientific execution has a separate receipt. No SSH, GPU, API key, model allowance or production supervisor is required.
+
+### Optional scientific environments
+
+For native PLIP set `ASSIGN_PLIP_PYTHON` to an operator-owned interpreter. For WSL set `ASSIGN_PLIP_WSL_DISTRO` and `ASSIGN_PLIP_WSL_PYTHON` to the installed distribution and its absolute Linux interpreter path. The validated local environment used PLIP 3.0.0, Open Babel 3.1.0, RDKit 2024.9.6 and Gemmi 0.7.1. Obtain them separately. The CPU interface accepts a selected single protein chain and ligand, contiguous canonical mapping, complete standard residues and a matching posed SDF. Incompatible structures are retained as failed operations. See `examples/cpu_plip` for compatible inputs. The XML and canonical residue coverage are recorded with tool digests. The contact analysis concerns the supplied pose.
+
+For optional ADMET inference set `ASSIGN_ADMET_PYTHON`, or `ASSIGN_ADMET_WSL_DISTRO` and `ASSIGN_ADMET_WSL_PYTHON`. Use an operator-verified installation of ADMET-AI 2.0.1 including both five-member model ensembles. Acquire weights from their authorized source independently. The tested CPU environment used Torch 2.10.0+cpu, Chemprop 2.2.2 and RDKit 2025.9.5. The worker checks the installed checkpoint files against the distribution hashes, binds model and endpoint versions, and records results against the selected identity. Source, unit and range qualify each endpoint. Model applicability remains unestablished. Uploaded outputs keep separate provenance. No model weights are included in the repository.
+
+The explicit structure and model settings are optional. To render Chinese PDF reports, install a licensed Chinese TrueType font and set `ASSIGN_REPORT_CJK_FONT` if Windows Deng.ttf is unavailable. For browser regression instructions see [CPU browser QA](CPU_BROWSER_QA.md).
 
 ### Research integrity
 

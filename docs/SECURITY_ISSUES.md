@@ -1,6 +1,8 @@
 # Known security and integrity issues
 
-Status applies to the historical RC4 family. This archive stores source; none of these runtime issues is closed by archival. Do not expose a preview as a shared network service or trust an existing dependency lock for production deployment.
+For the M1 review branch, local API and upload protections cover loopback host/origin, CSRF, bounded bodies, persistent request idempotence, research-scoped evidence, content-addressed downloads and spreadsheet text escaping. Historical GPU/provider routes are absent from the CPU factory. The active frontend uses its own lock; archived frontend dependency findings remain scoped to that source. Single-user loopback grants access to the local OS user and is unsuitable for untrusted shared users. Use the low-privilege role after migrations. Dependency and scientific checks cover the tested versions and operating conditions.
+
+The following earlier status applies to the historical RC4 family. This archive stores source; none of these runtime issues is closed by archival. Do not expose a preview as a shared network service or trust an existing dependency lock for production deployment.
 
 |ID|Area / confidence|Impact and follow-up|
 |---|---|---|

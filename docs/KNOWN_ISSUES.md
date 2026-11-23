@@ -1,3 +1,7 @@
+# M1 review conditions
+
+Fresh secondary Windows installation remains pending. PLIP requires unambiguous matched coordinates and a complete representable receptor selection. New ADMET inference requires the separately installed CPU model. Optional runtime capability probes and individual scientific receipts are recorded separately. Reopen a study to see its operation history.
+
 # Known product limitations
 
 1. Historical browser smoke mostly verified reading and reloading. Actual study creation and molecular ingestion were partly tested through API scripts.

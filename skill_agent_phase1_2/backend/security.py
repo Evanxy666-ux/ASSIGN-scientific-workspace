@@ -61,7 +61,7 @@ class LocalBoundary(BaseHTTPMiddleware):
                         request.url.path))
                     if not allowed:
                         allowed = request.method == 'POST' and re.fullmatch(
-                            r'/api/v1/researches/[0-9a-f-]{36}/cpu/(sources|screenings|selection|demo|reports|edits|admet-results|contacts|contacts/compare)',
+                            r'/api/v1/researches/[0-9a-f-]{36}/cpu/(sources|screenings|selection|demo|reports|edits|admet-results|admet-predictions|contacts|contacts/compare)',
                             request.url.path)
                     if not allowed:
                         return JSONResponse({'detail':'LOCAL_CPU_REVIEW_ACTION_UNAVAILABLE'}, status_code=403)

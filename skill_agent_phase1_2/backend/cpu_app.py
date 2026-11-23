@@ -86,6 +86,16 @@ def create_app(settings=None):
     app.add_middleware(LocalBoundary)
     app.add_middleware(BodyLimit)
 
+    from .cpu_guidance import lookup as guidance, router as guidance_router
+    app.include_router(guidance_router())
+
+    @app.exception_handler(HTTPException)
+    async def qualified_error(request, exc):
+        body = {"detail":exc.detail}
+        if isinstance(exc.detail,str):
+            body["guidance"] = {lang:guidance(exc.detail,lang) for lang in ("zh","en")}
+        return JSONResponse(body,status_code=exc.status_code,headers=exc.headers)
+
     @app.exception_handler(DatabaseBusy)
     @app.exception_handler(psycopg.OperationalError)
     def database_unavailable(request, exc):
@@ -114,7 +124,21 @@ def create_app(settings=None):
                 conn.execute("INSERT INTO idempotency_keys(endpoint,key,body_sha256,response,status_code) VALUES(%s,%s,%s,%s,200)",
                              (endpoint, key, body_hash, json_value(result)))
                 return result
-        return await asyncio.to_thread(transaction)
+        try:
+            return await asyncio.to_thread(transaction)
+        except HTTPException as failure:
+            rid = request.path_params.get("rid")
+            detail = failure.detail
+            if rid and failure.status_code in {409,422} and isinstance(detail,str) and re.fullmatch(r"[A-Z][A-Z_0-9]{2,90}",detail):
+                def log_failure():
+                    from .cpu_research import ticket
+                    with db.transaction() as conn:
+                        if conn.execute("SELECT 1 FROM researches WHERE id=%s",(rid,)).fetchone():
+                            fingerprint = hashlib.sha256((endpoint+":"+body_hash+":"+detail).encode()).hexdigest()
+                            ticket(conn,rid,"CPU_FAILURE",fingerprint,{"operation":endpoint.rsplit("/",1)[-1],
+                                   "request_sha256":body_hash,"reason":detail,"status":"FAILED"})
+                await asyncio.to_thread(log_failure)
+            raise
 
     @app.get("/api/v1/session")
     def session(request: Request):
@@ -157,7 +181,14 @@ def create_app(settings=None):
             plip_state, plip_version = "NOT_CONFIGURED", None
         items.append({"id":"plip","status":plip_state,"version":plip_version,"verified":False,"reason":"LOCAL_TOOL_PROBE"})
         items.append({"id":"admet_read","status":"AVAILABLE","version":"1","verified":False,"reason":"SAVED_MODEL_RESULTS"})
-        for name in ("admet", "ai", "remote_gpu", "local_gpu"):
+        from ..scientific.m1_admet import invoke
+        try:
+            info=invoke()
+            items.append({"id":"admet","status":"AVAILABLE","version":info["version"],"verified":False,"reason":"LOCAL_TOOL_PROBE"})
+        except ValueError as failure:
+            state="NOT_CONFIGURED" if str(failure)=="ADMET_RUNTIME_NOT_CONFIGURED" else "FAILED"
+            items.append({"id":"admet","status":state,"version":None,"verified":False,"reason":str(failure)})
+        for name in ("ai", "remote_gpu", "local_gpu"):
             items.append({"id": name, "status": "NOT_IMPLEMENTED" if name in {"local_gpu","syncraft"} else "NOT_CONFIGURED",
                           "version": None, "reason": "NOT_ENABLED_IN_CPU_PROFILE", "verified": False})
         return {"mode": "local-review", "items": items}

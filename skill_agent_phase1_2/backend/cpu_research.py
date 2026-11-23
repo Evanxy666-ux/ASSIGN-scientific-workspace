@@ -258,14 +258,17 @@ def current_candidate(conn,rid,body):
 
 def workspace(conn,rid):
     research_management.lookup(conn,rid)
-    result={k:[] for k in ("sources","versions","selections","derivatives","contacts","reports","admet_results","contact_comparisons")}
+    result={k:[] for k in ("sources","versions","selections","derivatives","contacts","reports","admet_results","contact_comparisons","failures")}
     result["demo"]=None
-    kinds={"CPU_SOURCE":"sources","CPU_SCREEN":"versions","CPU_SELECTION":"selections","CPU_EDIT":"derivatives","CPU_CONTACTS":"contacts","CPU_REPORT":"reports","CPU_ADMET_RESULT":"admet_results","CPU_CONTACT_COMPARE":"contact_comparisons"}
+    kinds={"CPU_FAILURE":"failures","CPU_SOURCE":"sources","CPU_SCREEN":"versions","CPU_SELECTION":"selections","CPU_EDIT":"derivatives","CPU_CONTACTS":"contacts","CPU_REPORT":"reports","CPU_ADMET_RESULT":"admet_results","CPU_CONTACT_COMPARE":"contact_comparisons"}
     for row in conn.execute("SELECT kind,metadata FROM input_batches WHERE research_id=%s AND kind=ANY(%s) ORDER BY created_at DESC,id DESC",(rid,[*kinds,"CPU_DEMO"])):
         if row["kind"]=="CPU_DEMO":
             result["demo"]=row["metadata"]
         elif row["kind"] in kinds:
             result[kinds[row["kind"]]].append(row["metadata"])
+    from .cpu_guidance import lookup as guidance
+    for failure in result["failures"]:
+        failure["guidance"] = {lang:guidance(failure["reason"],lang) for lang in ("zh","en")}
     return result
 
 

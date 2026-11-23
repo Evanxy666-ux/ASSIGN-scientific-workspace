@@ -51,12 +51,25 @@ def render(snapshot,sid,lang):
         evidence.append([tr("衍生物","Derivative"),result["provenance"],result["child_identity_hash"]])
     for item in snapshot.get("admet_results",[]):
         for endpoint in item["endpoints"]:
+            raw = endpoint.get("value")
+            if endpoint["status"] != "SOURCE_RANGE_VALID":
+                value = "NOT_AVAILABLE" if raw is None else tr("原始异常值 ","Flagged raw value ") + str(raw)
+            else:
+                value = str(raw)+" "+endpoint["units"]
             evidence.append([item["mol_id"]+" · "+endpoint["endpoint_id"],item["provenance"],
-                             str(endpoint.get("value"))+" "+str(endpoint.get("units",""))])
+                             " · ".join([value,endpoint["status"],item["model"]+" "+item["model_version"],
+                                         item["applicability"],item["source_sha256"]])])
     for result in snapshot["contacts"]:
-        evidence.append(["PLIP",result["provenance"],result.get("xml_sha256","")])
+        evidence.append([tr("研究级 PLIP · 上传构象","Study-level PLIP · uploaded pose"),result["provenance"],result.get("xml_sha256","")])
     tables=[(header,facts),(fields,candidates),([tr("所选身份","Selected identity"),tr("理由","Reason")],selections),
             ([tr("证据","Evidence"),tr("来源","Origin"),tr("说明","Details")],evidence)]
+    for result in snapshot["contacts"]:
+        contact_rows = [[row["canonical_position"],row["aa"],row["interaction_type"]] for row in result["contacts"]]
+        tables.append((["PLIP · "+result["xml_sha256"][:12],tr("残基","Residue"),tr("相互作用","Interaction")],contact_rows))
+    for item in snapshot.get("contact_comparisons", []):
+        value = item["jaccard"]
+        tables.append(([tr("共有残基","Shared positions"),tr("并集","Union"),"Jaccard"],
+                       [[str(item["shared"]),str(item["union"]),value if value is not None else "NOT_AVAILABLE"]]))
     title=tr("研究报告","Study report")+" · "+study["name"]
     note=tr("本地描述符和结构接触为计算结果。合成示例单独标记。","Local descriptors and structural contacts are computed results. Synthetic examples are labeled separately.")
     parts=[f'<!DOCTYPE html><html lang="{lang}"><meta charset="utf-8"><title>{html.escape(title)}</title><h1>{html.escape(title)}</h1><p>{note}</p>']
@@ -89,7 +102,7 @@ def freeze(conn,rid,body):
     source=owned(conn,rid,version["source_id"],"CPU_SOURCE")
     get_blob(source["sha256"])
     state=workspace(conn,rid)
-    snap=serializable({"schema":"M1StudyReport.v1","study":{k:study[k] for k in ("id","name","target_accession")},
+    snap=serializable({"schema":"M1StudyReport.v2","study":{k:study[k] for k in ("id","name","target_accession")},
                        "screening":version,"source":source,
                        "selections":[s for s in state["selections"] if s["version_id"]==version["id"]],
                        "derivatives":[s for s in state["derivatives"] if s["version_id"]==version["id"]],

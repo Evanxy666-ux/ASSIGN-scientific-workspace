@@ -1,7 +1,7 @@
-# CPU reviewer entry points
+# First local CPU study
 
-**Current freeze: source inspection only.** The dependency locks include known security advisories and some runtime imports require withheld files. Installation or a working web-to-report path on this exact revision has not been signed off.
+Follow [Windows CPU installation](M1_RUNTIME.md), open the local workspace, create a study and enter a target identifier. Import `examples/screening_demo.csv` and use its supplied column names. Save strict thresholds of −5, −4.5 and −4.4. The corresponding matching rows are 1, 2 and 3. Unique identities are 1, 1 and 2.
 
-For source review, inspect the repository at the frozen Git commit and run the standard-library manifest verifier described at the root. The synthetic CSV is in `examples/screening_demo.csv`. The source of the CPU chemistry example is `examples/cpu_identity.py`; `examples/reviewer_demo.py` illustrates the simulated report renderer and does not prove that GPU prediction ran.
+In the last version compare ethanol and ethylamine, select a parent and save the reason. The optional rule edit uses the atom index displayed in the parent drawing. Load the explicitly synthetic example only when desired. Generate a report and download a language and format. Reopen the same study and version to retrieve the same registered file. Use the ZIP manifest to verify the report and snapshot bytes.
 
-For the separately tested historical Windows preview, create a dedicated PostgreSQL database and separate platform and chemistry Python environments, install the pinned Python and npm dependencies, and use `scripts/preview.ps1` with `-DatabaseUrl`, `-RdkitPython` and actions `Migrate`, `Build`, `Api`, `Web`. The preview defaults to web 19770 and API 19771 on loopback. Do not point these tools at an existing study database. The future CPU release will publish runnable instructions after security updates, dependency closure and normal-browser verification.
+For optional pose analysis the `examples/cpu_plip` directory contains a matched synthetic structure/SDF pair and receptor/ligand selectors. Its real computed contact output is specific to those supplied coordinates. The saved ADMET demonstration for ethanol is marked SIMULATED. Neither example establishes experimental activity.

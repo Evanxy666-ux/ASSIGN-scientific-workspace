@@ -36,6 +36,11 @@ HEX = re.compile(r"^[0-9a-f]{64}$")
 LIMIT = 1_000_000
 
 
+class Prediction(StrictModel):
+    version_id: UUID
+    identity_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class ResultFile(StrictModel):
     version_id: UUID
     identity_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
@@ -145,6 +150,24 @@ def extract(raw, candidates, selected):
 
 def router(db, mutate):
     api = APIRouter(prefix="/api/v1/researches/{rid}/cpu")
+
+    @api.post("/admet-predictions")
+    async def predict(rid:UUID,body:Prediction,request:Request):
+        from ..scientific.m1_admet import invoke
+        def execute(conn):
+            selected=current_candidate(conn,rid,body)
+            identity=selected["identity"]
+            try:
+                result=invoke(identity["canonical_isomeric_smiles"],identity["full_inchikey"])
+            except ValueError as exc:
+                raise HTTPException(422,str(exc)) from None
+            raw=json.dumps(result,sort_keys=True,allow_nan=False).encode()
+            data=extract(raw,[selected],selected)
+            put_blob(raw)
+            data.update(provenance="REAL_COMPUTED",execution_origin="LOCAL_CPU_INFERENCE",source_attestation="LOCAL_TOOL_RECEIPT",
+                        local_inference=True,version_id=str(body.version_id))
+            return ticket(conn,rid,KIND,digest([str(body.version_id),data["source_sha256"],"LOCAL_CPU"]),data)[0]
+        return await mutate(request,execute)
 
     @api.post("/admet-results")
     async def upload(rid: UUID, body: ResultFile, request: Request):
