@@ -1,0 +1,95 @@
+[CmdletBinding()]
+param(
+    [ValidateSet('Open','Api','Web','Verify')][string]$Action='Open',
+    [string]$WorkspaceRoot,
+    [ValidateRange(1024,65535)][int]$WebPort=20770,
+    [ValidateRange(1024,65535)][int]$ApiPort=20771,
+    [ValidateRange(1024,65535)][int]$DatabasePort=20872,
+    [string]$DatabaseName='assign_unified',
+    [string]$AppRole='assign_unified_app',
+    [string]$SettingsFile,
+    [string]$PgBin,
+    [switch]$ManagedDatabase
+)
+$ErrorActionPreference='Stop'
+$repo=(Get-Item -LiteralPath (Join-Path $PSScriptRoot '..')).FullName
+$repo=(Resolve-Path -LiteralPath $repo).Path
+if(!$WorkspaceRoot){$WorkspaceRoot=(Get-Item -LiteralPath $repo).Parent.FullName}
+. (Join-Path $PSScriptRoot 'unified-env.ps1')
+$root=Set-UnifiedEnvironment $WorkspaceRoot
+$reserved=@(18770,18771,18881,18882,18883,19770,19771,19872,19880,19881,15432)
+if($WebPort -eq $ApiPort -or $DatabasePort -in @($ApiPort,$WebPort) -or $WebPort -in $reserved -or $ApiPort -in $reserved -or $DatabasePort -in $reserved){throw 'Select distinct, unused unified ports.'}
+if($DatabaseName -notmatch '^[a-z][a-z0-9_]+$' -or $DatabaseName -in @('postgres','template0','template1','assign','assign_m1') -or $AppRole -notmatch '^[a-z][a-z0-9_]+$'){throw 'Invalid isolated database configuration.'}
+$runtime=Join-Path $root 'runtime'
+$journal=Join-Path $runtime 'service'
+[IO.Directory]::CreateDirectory($journal)|Out-Null
+if(!$PgBin){$PgBin=Join-Path $root 'environments/postgresql/bin'}
+if($ManagedDatabase -and $Action -ne 'Verify') {
+    & (Join-Path $PSScriptRoot 'unified-postgres.ps1') -Action Start -WorkspaceRoot $root -PgBin $PgBin -Port $DatabasePort
+}
+if($SettingsFile){
+    $trusted=Get-Content -Raw -LiteralPath $SettingsFile|ConvertFrom-Json
+    $keys=@('ASSIGN_PLIP_PYTHON','ASSIGN_PLIP_WSL_DISTRO','ASSIGN_PLIP_WSL_PYTHON','ASSIGN_ADMET_PYTHON','ASSIGN_ADMET_WSL_DISTRO','ASSIGN_ADMET_WSL_PYTHON','ASSIGN_REPORT_CJK_FONT')
+    foreach($prop in $trusted.psobject.Properties){
+        if($prop.Name -notin $keys -or $prop.Value -isnot [string] -or $prop.Value -match '[\r\n]'){throw 'Unsupported optional tool setting.'}
+        [Environment]::SetEnvironmentVariable($prop.Name,$prop.Value,'Process')
+    }
+}
+function PortOwner([int]$number) {
+    $connection=Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue -LocalPort $number|Select-Object -First 1
+    if($connection) { return [int]$connection.OwningProcess }
+    return 0
+}
+function Owned([int]$listener,$record) {
+    $top=Get-Process -Id ([int]$record.pid) -ErrorAction SilentlyContinue
+    if(!$top -or $top.StartTime.ToUniversalTime().Ticks.ToString() -ne $record.started){return $false}
+    for($i=0;$i -lt 7 -and $listener -gt 0;$i++){
+        if($listener -eq $top.Id){return $true}
+        $processInfo=Get-CimInstance -ClassName Win32_Process -Filter "ProcessId=$listener"
+        if(!$processInfo){return $false}
+        $listener=[int]$processInfo.ParentProcessId
+    }
+    return $false
+}
+function Ready([int]$number) {
+    $request=[Net.HttpWebRequest]::Create("http://127.0.0.1:$number/api/v1/health/local-review")
+    $request.Proxy=$null; $request.Timeout=5000
+    try{
+        $response=$request.GetResponse()
+        try{
+            $reader=[IO.StreamReader]::new($response.GetResponseStream())
+            try{$health=ConvertFrom-Json ($reader.ReadToEnd())}finally{$reader.Dispose()}
+        }finally{$response.Dispose()}
+        return ($health.mode -eq 'local-review' -and $health.status -eq 'READY' -and $health.revision -eq '0034_research_management')
+    }catch{return $false}
+}
+function EnsureRole([string]$Role,[int]$number) {
+    $receipt=Join-Path $journal "$Role.json"
+    $listener=PortOwner $number
+    if($listener -gt 0){
+        if(!(Test-Path -LiteralPath $receipt)){throw "Port $number is occupied outside this launcher."}
+        $old=Get-Content -LiteralPath $receipt -Raw|ConvertFrom-Json
+        if($old.repo -ne $repo -or $old.port -ne $number -or !(Owned $listener $old)){throw "Port $number has a different process owner."}
+    }else{
+        if($Action -eq 'Verify'){throw "$Role is offline."}
+        $launch=Join-Path $PSScriptRoot 'preview.ps1'
+        $params=@('-NoProfile','-ExecutionPolicy','RemoteSigned','-File',('"' + $launch + '"'),'-Action',$Role,
+                  '-DatabaseUrl',"postgresql://${AppRole}@127.0.0.1:${DatabasePort}/${DatabaseName}",
+                  '-WorkspaceRoot',('"' + $root + '"'),'-Python',('"' + (Join-Path $root 'environments/platform/Scripts/python.exe') + '"'),
+                  '-RdkitPython',('"' + (Join-Path $root 'environments/chemistry/Scripts/python.exe') + '"'),
+                  '-WebPort',[string]$WebPort,'-ApiPort',[string]$ApiPort)
+        $stamp=[DateTime]::UtcNow.ToString('yyyyMMddHHmmssfff')
+        $exe=(Get-Process -Id $PID).Path
+        $proc=Start-Process -FilePath $exe -ArgumentList $params -WorkingDirectory $repo -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $journal "$Role-$stamp.out") -RedirectStandardError (Join-Path $journal "$Role-$stamp.err")
+        $old=[PSCustomObject]@{role=$Role;pid=$proc.Id;started=$proc.StartTime.ToUniversalTime().Ticks.ToString();port=$number;repo=$repo}
+        $old | ConvertTo-Json | Set-Content -LiteralPath $receipt
+    }
+    foreach($attempt in 1..20){
+        if(Ready $number){$listener=PortOwner $number;if(Owned $listener $old){Write-Output "$Role ready on 127.0.0.1:$number";return}}
+        Start-Sleep -Milliseconds 400
+    }
+    throw "$Role did not reach the expected unified schema under the recorded process. Inspect runtime/service."
+}
+if($Action -in @('Api','Open','Verify')){EnsureRole 'Api' $ApiPort}
+if($Action -in @('Web','Open','Verify')){EnsureRole 'Web' $WebPort}
+if($Action -eq 'Open'){Start-Process "http://127.0.0.1:$WebPort"}
