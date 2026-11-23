@@ -9,7 +9,8 @@ type Capability = {id:string; status:string; version?:string|null; reason?:strin
 const names:Record<string,[string,string]> = {
   rdkit:['分子身份与性质','Molecular identity and properties'],
   plip:['PLIP 接触分析','PLIP contact analysis'], admet:['ADMET 预测','ADMET prediction'],
-  gpu:['GPU 计算','GPU computation'], llm:['模型辅助研判','Model-assisted assessment']
+  ai:['模型辅助研判','Model-assisted assessment'], syncraft:['SynCraft 化学编辑','SynCraft chemical editing'],
+  remote_gpu:['远端 GPU','Remote GPU'], local_gpu:['本地 GPU','Local GPU']
 };
 function capabilityName(id:string,en:boolean) {
   return names[id.toLowerCase()]?.[en?1:0] ?? id.replace(/_/g,' ');
@@ -20,9 +21,19 @@ function statusName(value:string,en:boolean) {
     UNAVAILABLE:['不可用','Unavailable'], NOT_CONFIGURED:['未配置','Not configured'],
     DISABLED:['已关闭','Disabled'], NOT_IMPLEMENTED:['尚未实现','Not implemented'],
     NOT_INSTALLED:['未安装','Not installed'], NOT_VERIFIED:['待验证','Not verified'],
-    PARTIAL:['部分可用','Partially available']
+    PARTIAL:['部分可用','Partially available'], MISSING_DEPENDENCY:['缺少依赖','Missing dependency'],
+    BLOCKED:['环境不兼容','Environment incompatible'], FAILED:['环境检测失败','Environment check failed']
   };
   return statuses[value.toUpperCase()]?.[en?1:0] ?? value;
+}
+function capabilityReason(cap:Capability,en:boolean) {
+  const reasons:Record<string,[string,string]>={
+    LOCAL_RDKIT_ENVIRONMENT_REQUIRED:['请配置本地 RDKit 解释器。','Configure the local RDKit interpreter.'],
+    RDKIT_IMPORT_FAILED:['已配置环境无法载入 RDKit。','The configured environment could not import RDKit.'],
+    RDKIT_ENVIRONMENT_VERSION_DRIFT:['请核对已配置的 RDKit 版本。','Check the configured RDKit version.'],
+    NOT_ENABLED_IN_CPU_PROFILE:['当前 CPU 配置未启用此项。','This tool is not enabled in the current CPU profile.']
+  };
+  return cap.reason ? (reasons[cap.reason]?.[en?1:0] ?? (en?'See the local environment setup guide.':'请查看本地环境配置说明。')) : '';
 }
 function route() {
   const url=new URL(window.location.href);
@@ -87,7 +98,7 @@ export default function Workspace(){
       {!tools&&!selected&&!showForm&&<button className="primary" onClick={()=>{setShowForm(true);setDuplicates([]);setFormError(null);}}>{t('新建研究','Create study')}</button>}</div>
       {failure!=null&&<div role="alert" className="error">{explain(failure,en)} <button className="quiet" onClick={()=>void refresh()}>{t('重新载入','Reload')}</button></div>}
       {busy&&<p role="status">{t('正在读取本地研究…','Loading local research…')}</p>}
-      {tools?<section>{caps.map(cap=><article key={cap.id} className="row"><div><strong>{capabilityName(cap.id,en)}</strong>{cap.reason&&<small>{cap.reason}</small>}</div><div className="end"><span>{statusName(cap.status,en)}</span>{cap.version&&<small>{cap.version}</small>}</div></article>)}</section>:
+      {tools?<section>{caps.map(cap=><article key={cap.id} className="row"><div><strong>{capabilityName(cap.id,en)}</strong>{cap.reason&&<small>{capabilityReason(cap,en)}</small>}</div><div className="end"><span>{statusName(cap.status,en)}</span>{cap.version&&<small>{cap.version}</small>}</div></article>)}</section>:
       showForm?<section className="panel"><h2>{t('新建研究','Create study')}</h2><form onSubmit={e=>void create(e)}>
         <label>{t('研究名称','Study name')}<input autoFocus required maxLength={120} value={name} onChange={e=>{setName(e.target.value);setDuplicates([]);}}/></label>
         <label>{t('靶点蛋白编号','Target accession')}<input required maxLength={80} value={target} placeholder="UniProt accession" onChange={e=>{setTarget(e.target.value);setDuplicates([]);}}/></label>
