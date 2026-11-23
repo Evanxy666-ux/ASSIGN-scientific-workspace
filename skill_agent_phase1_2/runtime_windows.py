@@ -22,6 +22,15 @@ def instance_data_root(project):
         return project / 'assign_runs/platform'
     path = Path(configured)
     anchor = project / 'assign_runs'
+    if os.environ.get('ASSIGN_INSTANCE_MODE') == 'local-review':
+        marker = path / '.assign-cpu-instance'
+        if (not path.is_absolute() or not path.is_dir() or path.resolve() != path
+                or path == Path(path.anchor) or path in project.parents or path == project
+                or path == anchor or path == anchor / 'platform'
+                or marker.is_symlink() or not marker.is_file()
+                or marker.read_bytes().strip() != b'ASSIGN_LOCAL_CPU_V1'):
+            raise ValueError('ISOLATED_CPU_INSTANCE_DIRECTORY_REQUIRED')
+        return path
     if (not path.is_absolute() or not path.is_dir() or path.resolve() != path or
             not path.is_relative_to(anchor) or path == anchor):
         raise ValueError('ABSOLUTE_EXISTING_INSTANCE_DATA_ROOT_REQUIRED')

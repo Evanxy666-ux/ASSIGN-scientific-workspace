@@ -1,4 +1,5 @@
 """Loopback Host + same-origin browser boundary and per-session CSRF nonce."""
+from ipaddress import ip_address
 import secrets
 import re
 import time
@@ -27,6 +28,13 @@ class Sessions:
 
 class LocalBoundary(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
+        if request.app.state.settings.instance_mode == 'local-review':
+            try:
+                peer = ip_address(request.client.host) if request.client else None
+            except ValueError:
+                peer = None
+            if peer is None or not peer.is_loopback:
+                return JSONResponse({'detail': 'LOOPBACK_CLIENT_REQUIRED'}, status_code=403)
         settings = request.app.state.settings
         expected_host = urlparse(settings.origin).netloc
         if request.headers.get('host', '').lower() not in {expected_host.lower(), settings.api_host}:
