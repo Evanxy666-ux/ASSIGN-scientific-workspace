@@ -1,0 +1,14 @@
+# Independent Chrome CPU journey
+
+Run this on a *disposable* local M1 instance with a fresh database and local artifact store. Configure it using [the CPU Quickstart](CPU_QUICKSTART.md). Start Web/API on dedicated loopback ports and install Google Chrome stable. The test creates two synthetic studies via the browser and retains them for inspection.
+
+Install Playwright in a separate QA Python environment. The tested package version is 1.59.0. The test launches the installed Chrome channel in a visible window. It needs no production profile, passwords, GPU, model key, SSH or external scientific service.
+
+```console
+python -m pip install playwright==1.59.0
+python scripts/test_cpu_journey.py --test-port 19770
+```
+
+To also require two actual PLIP analyses, configure the optional local PLIP environment from the quickstart and add `--with-plip`. The default journey tests the core and records PLIP as `NOT_TESTED`. The existing ADMET result is synthetic and labelled as such. No ADMET model inference is requested.
+
+The printed unique audit folder holds UI screenshots, downloaded reports, their hashes and a JSON receipt. Pass `--output-parent` with an existing local directory to retain these files somewhere other than your temporary folder. A failure exits nonzero and preserves the partial receipt. A successful run on an existing Windows host establishes the tested browser workflow; a separate fresh Windows installation needs its own recorded run.
