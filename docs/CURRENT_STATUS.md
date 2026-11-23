@@ -1,7 +1,13 @@
-# M1 development status
+# Development qualification
 
-Source freeze `c6a993922a54e5637a61f017950aa2239e964243` is the baseline for this branch. Gate 1 at `ac4b573` includes closure review of 68 Python targets, 16 frontend assets and six database assets. A dedicated PostgreSQL 18.6 empty database was migrated through 0034, migrated again, backed up and restored; 82 tables and 975 constraints matched. Chrome opened and recovered a saved research. The active M1 web application is under `skill_agent_phase1_2/web/cpu`.
+Source freeze `c6a993922a54e5637a61f017950aa2239e964243` is the baseline for this branch. Gate 1 at `ac4b573` includes closure review of 68 Python targets, 16 frontend assets and six database assets. A dedicated PostgreSQL 18.6 empty database was migrated through 0034, migrated again, backed up and restored; 82 tables and 975 constraints matched. Chrome opened and recovered a saved research. These receipts belong to the M1 baseline. The unified branch serves `skill_agent_phase1_2/web`.
 
 The M1 database, source records, CPU tools and artifact store support local study input, deterministic evaluation, recovery and downloads. The development machine has real Windows, PostgreSQL, RDKit and Chrome evidence; optional PLIP uses a separate WSL environment. An independent headed Chrome journey verified strict screening, restored studies, two edit origins, real pose XML, comparable contacts, and eight report downloads with matching hashes. An independent same-host clone reinstalled the platform, chemistry and web dependencies and migrated a new database. The release check on another freshly provisioned Windows machine remains pending. This branch is a review candidate. Archived routes, workers and scientific runtimes retain their own separate qualification requirements.
 
 M2 may import external run evidence into the research, identity, pose and artifact contracts. M3 may use the existing worker and transport contracts for authorized GPU preflight, submission, reconciliation, cancellation and collection. Neither milestone is implemented by this CPU profile.
+
+## Unified workspace validation
+
+The unified frontend built in production mode on Windows. An independent visible Chrome session used the local Web, API, PostgreSQL and real RDKit. Three strict thresholds retained 1, 1 and 2 distinct chemical identities. The study and parent selection reopened in a new browser context. The journey exercised SDF and SMILES intake, verified an atom-labelled derivative, and downloaded eight localized HTML, CSV, PDF and ZIP reports.
+
+Separate local science environments produced PLIP XML for matched PDB and mmCIF fixtures and 41 CPU ADMET-AI endpoints. The coordinates and all example inputs were synthetic. The PLIP and ADMET outputs were actually computed for those inputs. A separate navigation test exercised desktop and mobile layouts, exported a real query conformer, registered a simulated return, verified its original bytes, and found its provenance and query hash in both report languages. The target-fishing website was outside this test. A second independently provisioned Windows host remains pending.

@@ -8,6 +8,7 @@
 | Parent choice and edits | Manual choice; three scoped local editing rules with explicit site, mapping and stereo QC | New chemical identity and provenance; no affinity evaluation or LLM suggestion |
 | Pose contacts | Optional local PLIP/Open Babel/Gemmi/RDKit | Uploaded matched PDB/mmCIF and ligand SDF, selected chain/ligand, canonical coverage, XML hash. Jaccard restricted to compatible coverage and runtime |
 | ADMET result reading | Model-specific JSON with endpoint/unit checks and source hash | REPLAYED or SIMULATED; separate optional CPU ADMET-AI 2.0.1 inference produces REAL_COMPUTED, 41 model endpoints with units, ranges and weight digests |
+| Target fishing | Local query SDF, query manifest, returned CSV and identity checks | Manual website handoff. Target suggestions are hypotheses. |
 | Reports | Frozen research data and per-artifact hashes, Chinese and English | HTML, CSV, PDF, ZIP; valid CJK font required for Chinese PDF |
 | M2 external prediction import | Deferred | No acceptance claim |
 | M3 or paid AI | Execution routes absent from M1 | No backend or API key required |

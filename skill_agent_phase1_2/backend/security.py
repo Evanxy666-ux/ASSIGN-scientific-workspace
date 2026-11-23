@@ -53,16 +53,14 @@ class LocalBoundary(BaseHTTPMiddleware):
                 if not secrets.compare_digest(request.headers.get('x-csrf-token', ''), csrf):
                     return JSONResponse({'detail': 'CSRF_TOKEN_REQUIRED'}, status_code=403)
                 if settings.instance_mode=='local-review':
-                    allowed = (request.method=='POST' and re.fullmatch(
-                        r'/api/v1/(?:researches|inputs|imports/drugclip(?:/screening)?|runs/preflight|researches/[0-9a-f-]{36}/'
-                        r'(?:metadata|screening-versions|calculation-scope|candidate-recommendations|selection-decisions|optimization-portfolios/[0-9a-f-]{36}/reports|'
-                        r'prospective-protocols(?:/(?:sources|reviews|reviews/prospective-draft-[0-9a-f]{64}/(?:admit|signed-review)|'
-                        r'prospective-[0-9a-f]{64}/(?:preview|prepare|executions/[0-9a-f-]{36}/tasks/[0-9a-f-]{36}/package)))?))',
-                        request.url.path))
-                    if not allowed:
-                        allowed = request.method == 'POST' and re.fullmatch(
-                            r'/api/v1/researches/[0-9a-f-]{36}/cpu/(sources|screenings|selection|demo|reports|edits|admet-results|admet-predictions|contacts|contacts/compare)',
-                            request.url.path)
+                    allowed = request.method == 'POST' and (
+                        request.url.path == '/api/v1/researches' or re.fullmatch(
+                            r'/api/v1/researches/[0-9a-f-]{36}/cpu/'
+                            r'(?:sources|screenings|selection|demo|reports|edits|admet-results|admet-predictions|'
+                            r'contacts(?:/compare)?|fishing/handoffs(?:/[0-9a-f-]{36}/returns)?)',
+                            request.url.path
+                        )
+                    )
                     if not allowed:
                         return JSONResponse({'detail':'LOCAL_CPU_REVIEW_ACTION_UNAVAILABLE'}, status_code=403)
                 size = request.headers.get('content-length', '0')

@@ -1,2 +1,5 @@
-import { PlatformWorkspace } from '@/components/platform-workspace';
-export default function Page(){return <PlatformWorkspace view='constructs'/>;}
+import Workspace from '@/components/local-science/workspace';
+
+export default function Page() {
+  return <Workspace view="constructs" />;
+}

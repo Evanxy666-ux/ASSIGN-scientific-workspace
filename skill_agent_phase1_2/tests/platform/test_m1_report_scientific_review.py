@@ -27,6 +27,17 @@ def synthetic_study():
 
 
 class ScientificReportReview(unittest.TestCase):
+    def test_target_hypotheses_keep_query_return_hashes_and_source_order(self):
+        snap = synthetic_study()
+        snap["target_fishing"] = [{"mol_id": "SYNTH", "sdf_sha256": "c" * 64, "returns": [{
+            "source_sha256": "d" * 64, "provenance": "SIMULATED", "binding_status": "UNVERIFIED",
+            "records": [{"source_ordinal": 1, "model_pocket_identifier": "demo-pocket", "score": 0.7,
+                         "target_accession_hint": None, "accession_status": "UNRESOLVED"}]}]}]
+        rendered = render(snap, digest(snap), "en")
+        report = rendered["report.csv"].decode("utf-8-sig")
+        for expected in ("c" * 64, "d" * 64, "UNVERIFIED", "demo-pocket", "target hypotheses"):
+            self.assertIn(expected, report)
+
     def test_exact_snapshot_and_checksums_in_both_archives(self):
         snap=synthetic_study()
         sid=digest(snap)

@@ -1,1 +1,5 @@
-export {default} from '@/components/frozen-dashboard';
+import Workspace from '@/components/local-science/workspace';
+
+export default function Page() {
+  return <Workspace view="history" />;
+}

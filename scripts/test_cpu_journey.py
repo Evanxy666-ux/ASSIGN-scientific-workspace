@@ -313,13 +313,13 @@ class Journey:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--test-port", required=True, type=int,
-                        help="Dedicated disposable M1 Web port (19770 or higher)")
+                        help="Dedicated disposable unified Web port (20770 or higher)")
     parser.add_argument("--output-parent", type=Path, help="Parent of new unique audit directory (default: OS temp)")
     parser.add_argument("--with-plip", action="store_true", help="Require real local PLIP execution")
     parser.add_argument("--with-admet", action="store_true", help="Require a real local ADMET-AI CPU prediction")
     args = parser.parse_args()
-    if not 19770 <= args.test_port <= 65535:
-        parser.error("Choose an isolated test port >= 19770")
+    if not 20770 <= args.test_port <= 65535:
+        parser.error("Choose an isolated test port >= 20770")
     output = Path(tempfile.mkdtemp(prefix="assign-cpu-qa-", dir=args.output_parent))
     print(f"Evidence: {output}", flush=True)
     journey = Journey(args.test_port, output)

@@ -70,6 +70,21 @@ def render(snapshot,sid,lang):
         value = item["jaccard"]
         tables.append(([tr("共有残基","Shared positions"),tr("并集","Union"),"Jaccard"],
                        [[str(item["shared"]),str(item["union"]),value if value is not None else "NOT_AVAILABLE"]]))
+    for handoff in snapshot.get("target_fishing", []):
+        facts.append([tr("交接分子与查询 SDF", "Handoff molecule and query SDF"),
+                      handoff["mol_id"] + " · " + handoff["sdf_sha256"]])
+        for returned in handoff["returns"]:
+            evidence.append([tr("靶标反查回传", "Target fishing return"), returned["provenance"],
+                             returned["binding_status"] + " · " + returned["source_sha256"]])
+            rows = [[row.get("source_rank"), row["source_ordinal"], row["model_pocket_identifier"], row.get("score"),
+                     row.get("target_accession_hint"), row.get("accession_status")]
+                    for row in returned["records"]]
+            tables.append(([tr("来源排名", "Source rank"), tr("原始顺序", "Source order"), tr("口袋标识", "Pocket identifier"),
+                            tr("原始分数", "Source score"), tr("候选蛋白", "Target hint"),
+                            tr("身份核验状态", "Identity status")], rows))
+    if snapshot.get("target_fishing"):
+        evidence.append([tr("靶标反查", "Target fishing"), tr("解释范围", "Interpretation"),
+                         tr("回传条目仅作为候选靶点假设。", "Returned entries are target hypotheses.")])
     title=tr("研究报告","Study report")+" · "+study["name"]
     note=tr("本地描述符和结构接触为计算结果。合成示例单独标记。","Local descriptors and structural contacts are computed results. Synthetic examples are labeled separately.")
     parts=[f'<!DOCTYPE html><html lang="{lang}"><meta charset="utf-8"><title>{html.escape(title)}</title><h1>{html.escape(title)}</h1><p>{note}</p>']
@@ -102,7 +117,9 @@ def freeze(conn,rid,body):
     source=owned(conn,rid,version["source_id"],"CPU_SOURCE")
     get_blob(source["sha256"])
     state=workspace(conn,rid)
-    snap=serializable({"schema":"M1StudyReport.v2","study":{k:study[k] for k in ("id","name","target_accession")},
+    from .cpu_fishing import summary as fishing_summary
+    fishing = fishing_summary(conn, rid, version_id=version["id"], verify_artifacts=True)
+    snap=serializable({"schema":"UnifiedStudyReport.v3","target_fishing":fishing,"study":{k:study[k] for k in ("id","name","target_accession")},
                        "screening":version,"source":source,
                        "selections":[s for s in state["selections"] if s["version_id"]==version["id"]],
                        "derivatives":[s for s in state["derivatives"] if s["version_id"]==version["id"]],

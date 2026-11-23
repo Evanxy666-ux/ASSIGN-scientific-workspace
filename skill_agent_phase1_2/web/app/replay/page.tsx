@@ -1,3 +1,5 @@
-import {ReplayDetail} from '@/components/replay-detail';
-export const metadata={title:'Frozen Replay'};
-export default ReplayDetail;
+import Workspace from '@/components/local-science/workspace';
+
+export default function Page() {
+  return <Workspace view="replay" />;
+}
