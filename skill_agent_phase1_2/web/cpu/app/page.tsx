@@ -3,6 +3,7 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import type {FormEvent} from 'react';
 import {ApiError, explain, get, post} from './api-client';
+import ScienceWorkspace from './science-workspace';
 
 type Study = {id:string; name:string; display_name?:string; target_accession:string; created_at?:string};
 type Capability = {id:string; status:string; version?:string|null; reason?:string|null; verified?:boolean};
@@ -50,6 +51,7 @@ export default function Workspace(){
   const t=(zh:string,eng:string)=>en?eng:zh;
   function move(id:string,showTools=false){
     const url=new URL(location.href);
+    if(url.searchParams.get('study')!==id){url.searchParams.delete('source');url.searchParams.delete('version');}
     if(id) url.searchParams.set('study',id); else url.searchParams.delete('study');
     if(showTools) url.searchParams.set('view','tools'); else url.searchParams.delete('view');
     history.pushState(null,'',url);setSelected(id);setTools(showTools);setShowForm(false);setFormError(null);
@@ -106,7 +108,7 @@ export default function Workspace(){
         {duplicates.length>0&&<div className="panel"><p>{t('存在同名同靶点研究。可打开已有记录或另建独立研究。','A study already uses this name and target. Open it, or create a separate study.')}</p>{duplicates.map(s=><button type="button" className="quiet" key={s.id} onClick={()=>move(s.id)}>{s.name} · {s.created_at?.slice(0,16)}</button>)}<button type="button" disabled={posting} onClick={()=>void create(undefined,true)}>{t('另建独立研究','Create separate study')}</button></div>}
         <div className="actions"><button type="submit" className="primary" disabled={posting||!name.trim()||!target.trim()}>{t('保存研究','Save study')}</button>
         <button type="button" className="quiet" onClick={()=>setShowForm(false)}>{t('取消','Cancel')}</button></div>
-      </form></section>:selected?<section>{study?<><div className="study-meta">{t('靶点','Target')} <strong>{study.target_accession}</strong></div></>:
+      </form></section>:selected?<section>{study?<><div className="study-meta">{t('靶点','Target')} <strong>{study.target_accession}</strong></div><ScienceWorkspace key={study.id} study={study.id} en={en}/></>:
         !busy&&!failure&&<p role="status">{t('未找到当前研究。','Study not found.')} <button className="quiet" onClick={()=>move('')}>{t('返回研究列表','Back to studies')}</button></p>}</section>:
       <section><h2>{t('已保存的研究','Saved studies')}</h2>{studies.length===0&&!busy&&!failure&&<p className="empty">{t('暂无研究。选择“新建研究”开始。','No studies yet. Select Create study to begin.')}</p>}
         {studies.map(s=><button className="row study" key={s.id} onClick={()=>move(s.id)}><div><strong>{s.name}</strong><small>{s.target_accession}</small></div><span>{s.created_at?new Date(s.created_at).toLocaleString(en?'en':'zh-CN'):''}　→</span></button>)}</section>}

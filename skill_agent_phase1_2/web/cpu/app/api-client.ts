@@ -23,12 +23,20 @@ function session() {
     }).catch(error => {current=undefined; throw error;});
   return current;
 }
-export async function get<T>(path:string) {
+async function read(path:string) {
   await session();
   const request = () => fetch('/api/v1'+path,{credentials:'same-origin',cache:'no-store'});
   let response=await request();
   if (response.status===401) {current=undefined; await session(); response=await request();}
-  return parse<T>(response);
+  return response;
+}
+export async function get<T>(path:string) {
+  return parse<T>(await read(path));
+}
+export async function getFile(path:string) {
+  const response=await read(path);
+  if(!response.ok) throw new ApiError(response.status,'DOWNLOAD_FAILED',undefined);
+  return response;
 }
 export async function post<T>(path:string, body:unknown, key:string) {
   const token=await session();
