@@ -1,7 +1,7 @@
 'use client';
 import {useState} from 'react';
 import type {Submit,Translate} from './science-types';
-type Analysis={id:string;xml_sha256?:string;canonical_coverage?:unknown;contacts?:unknown[];status?:string;origin?:string};
+type Analysis={id:string;xml_sha256?:string;canonical_coverage?:unknown;contacts?:{canonical_position?:number;aa?:string;interaction_type?:string}[];contact_count?:number;status?:string;origin?:string};
 function analysis(value:unknown):value is Analysis{return Boolean(value)&&typeof value==='object'&&'id' in (value as object)&&typeof (value as Analysis).id==='string';}
 export function Contacts({studyBase,data,submit,busy,t}:{studyBase:string;data:unknown[];submit:Submit;busy:boolean;t:Translate}){
   const [structure,setStructure]=useState<File|null>(null),[ligand,setLigand]=useState<File|null>(null);
@@ -37,6 +37,7 @@ export function Contacts({studyBase,data,submit,busy,t}:{studyBase:string;data:u
     </form>
     {rows.map(r=><article className="report" key={r.id}><strong>{t('结构分析','Structure analysis')} · {r.id.slice(0,12)}</strong>
       <p>{t('接触事件','Contact events')} · {Array.isArray(r.contacts)?r.contacts.length:t('待验证','Unverified')}</p>
+      {r.contacts?.length ? <div className="table-wrap"><table><thead><tr><th>{t('参考残基编号','Canonical position')}</th><th>{t('残基','Residue')}</th><th>{t('作用类型','Interaction type')}</th></tr></thead><tbody>{r.contacts.map((c,i)=><tr key={i}><td>{c.canonical_position??'—'}</td><td>{c.aa??'—'}</td><td>{c.interaction_type??'—'}</td></tr>)}</tbody></table></div>:null}
       {r.xml_sha256&&<a download href={'/api/v1'+studyBase+'/contacts/'+encodeURIComponent(r.id)+'/xml'}>{t('下载原始 PLIP XML','Download original PLIP XML')}</a>}</article>)}
     {rows.length>=2&&<form onSubmit={e=>{e.preventDefault();void compare();}}><h3>{t('接触比较','Contact comparison')}</h3><div className="fields">{[true,false].map(first=><label key={String(first)}>{first?t('第一项结构分析','First analysis'):t('第二项结构分析','Second analysis')}<select required value={first?left:right} onChange={e=>{(first?setLeft:setRight)(e.target.value);setScore(null);}}><option value="">{t('选择已登记分析','Choose a registered analysis')}</option>{rows.map(r=><option key={r.id} value={r.id}>{r.id.slice(0,12)}</option>)}</select></label>)}</div><button disabled={busy||!left||!right||left===right}>{t('比较残基接触','Compare residue contacts')}</button>{score!=null&&<p>Jaccard · {score}</p>}</form>}</details></section>;
 }

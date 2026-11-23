@@ -9,7 +9,7 @@ export type Selection={version_id:string;identity_hash:string;reason:string};
 export type Report={snapshot_id:string;created_at?:string; version_id?:string;files?:Record<string,Record<string,string>>};
 export type Demo={provenance:string;method:string;predicted_ic50_like_nm:number;binder_probability:number;scientific_status:string};
 export type Derivative={version_id?:string;parent_identity_hash?:string;child_identity_hash:string;rule?:string;child?:{identity?:Identity;descriptors?:Record<string,number|string|null>}};
-export type Workspace={sources:Source[];versions:Version[];selections:Selection[];reports:Report[];demo:Demo|null;derivatives:Derivative[];contacts:unknown[]};
+export type Workspace={sources:Source[];versions:Version[];selections:Selection[];reports:Report[];demo:Demo|null;derivatives:Derivative[];contacts:unknown[];admet_results?:import('./admet-view').AdmetResult[]};
 export type Translate=(zh:string,en:string)=>string;
 export type Submit=(path:string,body:Record<string,unknown>,message:string)=>Promise<unknown>;
 export const columns=['mol_id','smiles','vina_docking_score','drugclip_score'] as const;

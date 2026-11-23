@@ -1,5 +1,7 @@
 'use client';
 import {useState} from 'react';
+import {Admet} from './admet-view';
+import type {AdmetResult} from './admet-view';
 import {metric} from './science-types';
 import type {Candidate,Derivative,Selection,Submit,Translate,Version} from './science-types';
 function rowStatus(v:string,t:Translate) {
@@ -17,7 +19,7 @@ export function Rows({version,t}:{version:Version;t:Translate}){
   <tbody>{version.rows.map((r,i)=><tr key={i}><td>{r.ordinal}</td><td>{r.mol_id||'—'}</td><td className="codecell">{r.smiles||'—'}</td><td>{rowStatus(r.status,t)}{r.error&&<small>{rowIssue(r.error,t)} <code>{r.error}</code></small>}</td></tr>)}</tbody></table></div></details>;
 }
 function metricOf(c:Candidate,k:string){return k==='formula'?(c.identity.molecular_formula??c.identity.formula??c.descriptors.MolecularFormula??c.descriptors.Formula??c.descriptors.formula):c.descriptors[k];}
-export function Chemistry({version,selections,derivatives,submit,busy,t}:{version:Version;selections:Selection[];derivatives:Derivative[];submit:Submit;busy:boolean;t:Translate}){
+export function Chemistry({base,admetResults,version,selections,derivatives,submit,busy,t}:{base:string;admetResults:AdmetResult[];version:Version;selections:Selection[];derivatives:Derivative[];submit:Submit;busy:boolean;t:Translate}){
   const [focus,setFocus]=useState(''),[sort,setSort]=useState('input'),[reason,setReason]=useState(''),[site,setSite]=useState(''),[editOrigin,setEditOrigin]=useState('MANUAL');
   const ordered=[...version.candidates];
   if(sort!=='input')ordered.sort((a,b)=>{const x=metricOf(a,sort),y=metricOf(b,sort);return (typeof x==='number'?x:Infinity)-(typeof y==='number'?y:Infinity);});
@@ -30,11 +32,12 @@ export function Chemistry({version,selections,derivatives,submit,busy,t}:{versio
     <div className="table-wrap"><table><thead><tr><th>Mol ID</th><th>{t('分子式','Formula')}</th><th>MW (Da)</th><th>cLogP</th><th>TPSA (Å²)</th><th>{t('来源别名','Source aliases')}</th></tr></thead>
     <tbody>{ordered.map(m=><tr key={m.identity_hash}><td><button className="textbtn" aria-pressed={c.identity_hash===m.identity_hash} onClick={()=>{setFocus(m.identity_hash);setReason('');setSite('');}}>{m.mol_id}</button></td><td>{metric(metricOf(m,'formula'))}</td><td>{metric(metricOf(m,'MW'))}</td><td>{metric(metricOf(m,'cLogP'))}</td><td>{metric(metricOf(m,'TPSA'))}</td><td>{(m.aliases||[]).join(', ')||'—'}</td></tr>)}</tbody></table></div>
     <div className="molecule"><div><h3>{c.mol_id}</h3><p className="mono">{c.identity.canonical_isomeric_smiles||c.smiles}</p>{c.identity.full_inchikey&&<p className="mono">{c.identity.full_inchikey}</p>}
-      <p>{t('数据来源：本地 RDKit 描述符。预测效力及 ADMET 模型结果待登记。','Source: local RDKit descriptors. Potency and ADMET model results require separate evidence.')}</p></div>
+      <p>{t('来源：本地 RDKit 确定性计算。','Source: deterministic local RDKit analysis.')}</p></div>
       {c.svg&&<img className="mol-image" src={'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(c.svg)} alt={t('分子二维结构','2D molecular structure')+' '+c.mol_id}/>}</div>
     <form onSubmit={e=>{e.preventDefault();void submit('/selection',{version_id:version.id,identity_hash:c.identity_hash,reason:reason.trim()},t('已保存母体选择。','Parent selection saved.'));}}>
       <h3>{t('人工母体选择','Manual parent selection')}</h3>{selection&&<p>{t('已登记的理由','Saved rationale')} · {selection.reason}</p>}
       <label>{t('选择理由','Selection rationale')}<input required maxLength={500} value={reason} onChange={e=>setReason(e.target.value)}/></label><button disabled={!reason.trim()||busy}>{t('保存母体选择','Save parent selection')}</button></form>
+    <Admet key={c.identity_hash} base={base} version={version.id} candidate={c} results={admetResults} submit={submit} busy={busy} t={t}/>
     <details><summary>{t('确定性化学编辑','Deterministic chemical editing')}</summary>
       {!chosen?<p>{t('该分子没有适用于已核验编辑规则的位点。','No sites qualify under the verified editing rules.')}</p>:
        <form onSubmit={e=>{e.preventDefault();void submit('/edits',{version_id:version.id,identity_hash:c.identity_hash,origin:editOrigin,rule:chosen.rule,atom_index:chosen.atom_index},t('衍生物及母子关系已登记。','Derivative and lineage saved.'));}}>

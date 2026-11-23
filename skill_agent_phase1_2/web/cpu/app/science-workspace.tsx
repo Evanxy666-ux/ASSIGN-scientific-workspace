@@ -12,7 +12,8 @@ function preference(key:string,value:string){const url=new URL(location.href);if
 function fieldError(e:unknown,en:boolean) {
   if(e instanceof ApiError && e.code){
     const t:Translate=(z,a)=>en?a:z;
-    if(/CSV|HEADER|COLUMN|MAPPING/.test(e.code))return t('无法识别文件或列。请检查表头、编码和列对应关系。','Check the file encoding, headers and column mapping.');
+    if(/^ADMET_/.test(e.code))return t('ADMET 来源、身份、单位或模型元数据未通过检查。','The ADMET source, identity, units or model metadata failed validation.');
+    if(/CSV|HEADER|COLUMN/.test(e.code))return t('无法识别文件或列。请检查表头、编码和列对应关系。','Check the file encoding, headers and column mapping.');
     if(/RECORD|ROW_LIMIT|BATCH_SIZE/.test(e.code))return t('请将输入限制在每文件 500 条记录以内。','Use at most 500 input records per file.');
     if(/STEREO|ATOM|POCKET|CHAIN|CANONICAL|MAPPING/.test(e.code))return t('结构或编号与已登记来源不符。请核对所选输入。','Check the selected inputs, structure and numbering against their source.');
     if(/CAPABIL|TOOL|PLIP|ENVIRONMENT|DEPENDENCY/.test(e.code))return t('该工具尚未就绪，请核对本地科学工具页面。','This tool is unavailable. See Local tools for its environment requirements.');
@@ -76,7 +77,7 @@ export default function ScienceWorkspace({study,en}:{study:string;en:boolean}){
       </section>
       {version&&<section className="panel"><h2>{t('筛选结果','Screening results')}</h2><label>{t('筛选版本','Screening version')}<select value={version.id} onChange={e=>selectVersion(e.target.value)}>{availableVersions.map((v,i)=><option key={v.id} value={v.id}>{v.threshold!=null?'Vina < '+v.threshold:t('全部记录','All records')} · {v.hit_count}/{v.row_count} · {v.id.slice(0,8)}</option>)}</select></label>
       <dl className="metrics">{[[t('原始行','Source rows'),version.row_count],[t('阈值命中','Threshold hits'),version.hit_count],[t('合格身份','Qualified identities'),version.unique_count],[t('异常行','Invalid rows'),version.error_count]].map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
-      <Rows version={version} t={t}/><Chemistry key={version.id} version={version} selections={data.selections} derivatives={data.derivatives} submit={submit} busy={busy} t={t}/></section>}
+      <Rows version={version} t={t}/><Chemistry key={version.id} base={base} admetResults={data.admet_results||[]} version={version} selections={data.selections} derivatives={data.derivatives} submit={submit} busy={busy} t={t}/></section>}
       <section className="panel"><h2>{t('合成示例证据','Synthetic example evidence')}</h2>{data.demo?<><p><strong>{t('合成示例','Simulated example')} · SIMULATED</strong></p><dl className="metrics"><div><dt>Predicted IC50-like (nM)</dt><dd>{metric(data.demo.predicted_ic50_like_nm)}</dd></div><div><dt>Binder probability</dt><dd>{metric(data.demo.binder_probability)}</dd></div></dl><small>{t('示例与本研究的候选分子分开保存。','The example is stored separately from study candidates.')}</small></>:<button disabled={busy} onClick={()=>void submit('/demo',{},t('已登记合成示例。','Synthetic example registered.'))}>{t('载入有来源的合成示例','Load verified synthetic example')}</button>}</section>
       <Contacts studyBase={base} data={data.contacts} submit={submit} busy={busy} t={t}/>
       <section className="panel"><h2>{t('科研报告','Research reports')}</h2><p>{t('按当前筛选版本保存研究快照。下载包内含逐文件 SHA-256 清单。','Save a research snapshot for the current screening version. The ZIP includes per-file SHA-256 hashes.')}</p>
