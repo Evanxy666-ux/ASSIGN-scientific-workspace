@@ -19,7 +19,7 @@ def test_routes_and_local_session():
         assert client.get("/api/v1/capabilities").json()["mode"] == "local-review"
         assert client.post("/api/v1/researches", json={}).status_code == 403
         assert client.get("/api/v1/session", headers={"origin":"https://foreign.invalid"}).status_code == 403
-    paths = {r.path for r in app.routes}
+    paths = {r.path for r in app.routes if hasattr(r,"path")}
     assert "/api/v1/researches" in paths and "/api/v1/health/live" in paths
     assert "/api/v1/runs" not in paths
     assert "skill_agent_phase1_2.scientific.cloud_boltz" not in sys.modules

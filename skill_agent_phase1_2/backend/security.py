@@ -60,6 +60,10 @@ class LocalBoundary(BaseHTTPMiddleware):
                         r'prospective-[0-9a-f]{64}/(?:preview|prepare|executions/[0-9a-f-]{36}/tasks/[0-9a-f-]{36}/package)))?))',
                         request.url.path))
                     if not allowed:
+                        allowed = request.method == 'POST' and re.fullmatch(
+                            r'/api/v1/researches/[0-9a-f-]{36}/cpu/(sources|screenings|selection|demo|reports|edits|admet-results|contacts|contacts/compare)',
+                            request.url.path)
+                    if not allowed:
                         return JSONResponse({'detail':'LOCAL_CPU_REVIEW_ACTION_UNAVAILABLE'}, status_code=403)
                 size = request.headers.get('content-length', '0')
                 scientific_source=re.fullmatch(r'/api/v1/researches/[0-9a-f-]{36}/prospective-protocols/sources',request.url.path)

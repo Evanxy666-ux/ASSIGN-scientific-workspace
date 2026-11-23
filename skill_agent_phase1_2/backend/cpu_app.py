@@ -1,7 +1,6 @@
 """Loopback-only CPU application. No optional execution backend is imported here."""
 import asyncio
 import hashlib
-import json
 import os
 from pathlib import Path
 import re
@@ -102,6 +101,9 @@ def create_app(settings=None):
         def transaction():
             with db.transaction() as conn:
                 conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (endpoint + ":" + key,))
+                research_id = request.path_params.get("rid")
+                if research_id:
+                    conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("m1-study:" + str(research_id),))
                 old = conn.execute("SELECT body_sha256,response FROM idempotency_keys WHERE endpoint=%s AND key=%s",
                                    (endpoint, key)).fetchone()
                 if old:
@@ -138,8 +140,24 @@ def create_app(settings=None):
 
     @app.get("/api/v1/capabilities")
     def capabilities():
-        items = [chemistry_status()]
-        for name in ("plip", "admet", "syncraft", "ai", "remote_gpu", "local_gpu"):
+        chemistry=chemistry_status()
+        items = [chemistry, {**chemistry, "id":"syncraft","reason":"LOCAL_DETERMINISTIC_RULES" if chemistry["status"]=="AVAILABLE" else chemistry["reason"]}]
+        plip_configured = bool(os.getenv("ASSIGN_PLIP_PYTHON") or (os.getenv("ASSIGN_PLIP_WSL_DISTRO") and os.getenv("ASSIGN_PLIP_WSL_PYTHON")))
+        if plip_configured:
+            try:
+                from ..scientific.m1_plip import _arguments
+                args = _arguments(Path(__file__).resolve().parent)
+                probe = args[:-2] + ["-c", "import rdkit,gemmi,openbabel; from importlib.metadata import version;print(version('plip'))"]
+                rc = subprocess.run(probe,timeout=12,capture_output=True,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+                plip_state = "AVAILABLE" if not rc.returncode else "MISSING_DEPENDENCY"
+                plip_version = rc.stdout.decode().strip() if not rc.returncode else None
+            except (OSError, ValueError, subprocess.SubprocessError):
+                plip_state, plip_version = "FAILED", None
+        else:
+            plip_state, plip_version = "NOT_CONFIGURED", None
+        items.append({"id":"plip","status":plip_state,"version":plip_version,"verified":False,"reason":"LOCAL_TOOL_PROBE"})
+        items.append({"id":"admet_read","status":"AVAILABLE","version":"1","verified":False,"reason":"SAVED_MODEL_RESULTS"})
+        for name in ("admet", "ai", "remote_gpu", "local_gpu"):
             items.append({"id": name, "status": "NOT_IMPLEMENTED" if name in {"local_gpu","syncraft"} else "NOT_CONFIGURED",
                           "version": None, "reason": "NOT_ENABLED_IN_CPU_PROFILE", "verified": False})
         return {"mode": "local-review", "items": items}
@@ -158,4 +176,9 @@ def create_app(settings=None):
     async def new_research(body: ResearchCreate, request: Request):
         return await mutate(request, lambda conn: research_management.create(conn, body))
 
+    from . import cpu_research, cpu_reports, cpu_admet, cpu_contacts
+    app.include_router(cpu_research.router(db,mutate))
+    app.include_router(cpu_reports.router(db,mutate))
+    app.include_router(cpu_contacts.router(db,mutate))
+    app.include_router(cpu_admet.router(db,mutate))
     return app
