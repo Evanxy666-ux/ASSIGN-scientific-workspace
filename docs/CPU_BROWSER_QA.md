@@ -9,6 +9,6 @@ python -m pip install playwright==1.59.0
 python scripts/test_cpu_journey.py --test-port 19770
 ```
 
-To also require two actual PLIP analyses, configure the optional local PLIP environment from the quickstart and add `--with-plip`. The default journey tests the core and records PLIP as `NOT_TESTED`. The existing ADMET result is synthetic and labelled as such. No ADMET model inference is requested.
+To also require two actual PLIP analyses, configure the optional local PLIP environment from the quickstart and add `--with-plip`. The default journey tests the core and records PLIP as `NOT_TESTED`. The existing ADMET result is synthetic and labelled as such. Add `--with-admet` when the isolated ADMET-AI CPU environment and pinned weights are available. This verifies an actual 41-endpoint prediction, its raw artifact hash and its output in the downloaded reports. Both scientific flags can be combined.
 
 The printed unique audit folder holds UI screenshots, downloaded reports, their hashes and a JSON receipt. Pass `--output-parent` with an existing local directory to retain these files somewhere other than your temporary folder. A failure exits nonzero and preserves the partial receipt. A successful run on an existing Windows host establishes the tested browser workflow; a separate fresh Windows installation needs its own recorded run.

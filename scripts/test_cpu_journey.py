@@ -8,7 +8,7 @@ import tempfile
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
@@ -144,7 +144,7 @@ class Journey:
         self.page.screenshot(path=str(self.output / "comparison.png"))
         return study_id
 
-    def reopen_and_edit(self):
+    def reopen_and_edit(self, with_admet):
         self.page.get_by_role("button", name=re.compile(self.study)).click()
         self.page.get_by_text("Saved rationale", exact=False).wait_for()
         self.record("parent recovered in fresh browser context")
@@ -156,6 +156,8 @@ class Journey:
         )
         self.action("Import ADMET result", "/admet-results")
         self.page.get_by_text("ADMET-AI 2.0.1 · SIMULATED", exact=False).wait_for()
+        if with_admet:
+            self.model_prediction()
         self.page.get_by_text("Deterministic chemical editing", exact=True).click()
         children = []
         for origin in ["MANUAL", "RULE"]:
@@ -163,9 +165,57 @@ class Journey:
             edit = self.action("Apply rule edit", "/edits")
             check(edit["origin"] == origin and edit["atom_mapping"] and edit["element_change"],
                   "Derivative missing origin, atomic correspondence or change")
+            diagram = self.page.get_by_test_id("edited-child-structure").last
+            diagram.wait_for()
+            new_index = next(pair["child_index"] for pair in edit["atom_mapping"]
+                             if pair["parent_index"] == edit["atom_index"])
+            check(int(diagram.get_attribute("data-atom-index")) == new_index, "Wrong edited atom displayed")
+            svg = ElementTree.fromstring(unquote(diagram.get_attribute("src").split(",", 1)[1]))
+            check(any(f"atom-{new_index}" in node.get("class", "").split()
+                      and node.get("fill") == "#b14612" for node in svg.iter()),
+                  "The registered child image does not highlight the mapped atom")
             children.append(edit["registered_child_id"])
             self.record("edit " + origin, [edit["id"], edit["child_identity_hash"]])
         check(children[0] == children[1], "Identical child identities must share registration")
+
+    def model_prediction(self):
+        result = self.action("Run local ADMET prediction", "/admet-predictions")
+        model = self.page.locator("article").filter(has_text="ADMET-AI 2.0.1 · REAL_COMPUTED")
+        model.wait_for()
+        check(model.locator("tbody tr").count() == 41, "The model must display all 41 accepted endpoints")
+        ids = {endpoint["endpoint_id"] for endpoint in result["endpoints"]}
+        check(len(ids) == 41 and len(set(result["weights_sha256"])) == 10 and result["local_inference"]
+              and result["provenance"] == "REAL_COMPUTED" and result["execution_origin"] == "LOCAL_CPU_INFERENCE"
+              and not result["experimental_measurement"], "Missing model, identity, provenance or endpoint evidence")
+        raw = self.download(model.get_by_role("link", name="Download original ADMET file"), "original-admet.json")
+        check(sha256(raw.read_bytes()) == result["source_sha256"], "Original prediction digest mismatch")
+        self.model_result = result
+        self.record("local ADMET model", {"id": result["id"], "source": result["source_sha256"],
+                    "model": result["model_version"], "weights": result["weights_sha256"], "endpoints": sorted(ids)})
+
+    def failure_guidance(self):
+        # A lawful synthetic negative control: one field of the example model metadata is incomplete.
+        bad = json.loads((EXAMPLES / "admet_demo_simulated.json").read_text(encoding="utf-8"))
+        bad["provenance"]["checkpoint_hashes"] = []
+        path = self.output / "incomplete-admet.json"
+        path.write_text(json.dumps(bad), encoding="utf-8")
+        self.page.get_by_label("Existing ADMET result JSON").set_input_files(str(path))
+        with self.page.expect_response(lambda r: r.request.method == "POST"
+                                       and urlsplit(r.url).path.endswith("/admet-results")) as rejected:
+            self.button("Import ADMET result").click()
+        res = rejected.value
+        check(res.status == 422, "Incomplete user-supplied weights evidence must be rejected")
+        guidance = res.json()["guidance"]
+        for language, switch in [("en", None), ("zh", "中文")]:
+            if switch:
+                self.button(switch).click()
+            self.page.get_by_role("alert").filter(has_text=guidance[language]["action"]).wait_for()
+        self.button("English").click()
+        self.page.reload(wait_until="networkidle")
+        self.page.get_by_text("Previous failed operations", exact=False).first.click()
+        self.page.get_by_test_id("saved-operation-failure").filter(has_text=guidance["en"]["action"]).wait_for()
+        self.record("rejected incomplete model metadata, bilingual recovery and stored reason",
+                    {"en": guidance["en"]["title"], "zh": guidance["zh"]["title"]})
 
     def contacts(self):
         self.page.get_by_text("Structure contacts and comparison", exact=True).click()
@@ -191,6 +241,21 @@ class Journey:
             xml = self.download(link, filename + ".xml")
             ElementTree.parse(xml)
             check(sha256(xml.read_bytes()) == answer["xml_sha256"], "PLIP XML digest mismatch")
+            panel = link.locator("..")
+            with self.page.expect_response(lambda r: urlsplit(r.url).path.endswith("/" + answer["id"] + "/structure")) as fetched:
+                panel.get_by_role("button", name="View verified 3D coordinates").click()
+            pdb = fetched.value
+            expected = answer["input_sha256"]["analyzed_pdb"]
+            check(pdb.ok and pdb.headers["x-content-sha256"] == expected and sha256(pdb.body()) == expected,
+                  "Registered PDB coordinate digest mismatch")
+            canvas = panel.get_by_test_id("verified-coordinate-preview")
+            canvas.wait_for()
+            before = sha256(canvas.screenshot())
+            panel.get_by_role("slider", name=re.compile("Horizontal rotation")).focus()
+            panel.get_by_role("slider", name=re.compile("Horizontal rotation")).press("End")
+            self.page.wait_for_function("(canvas) => canvas.dataset.yaw === '180'", arg=canvas.element_handle())
+            check(sha256(canvas.screenshot()) != before, "Rotating structure must change rendered coordinates")
+            self.record("verified 3D coordinates " + filename, expected)
             self.record("PLIP " + filename, {"analysis": answer["id"], "contacts": contacts, "xml": answer["xml_sha256"]})
         self.page.get_by_label("First analysis").select_option(analyses[0])
         self.page.get_by_label("Second analysis").select_option(analyses[1])
@@ -209,6 +274,11 @@ class Journey:
                 local = self.download(link, language + "." + extension)
                 check(sha256(local.read_bytes()) == report["files"][language]["report." + extension],
                       "Downloaded report digest mismatch")
+            if hasattr(self, "model_result"):
+                html = (self.output / (language + ".html")).read_text(encoding="utf-8")
+                check(self.model_result["source_sha256"] in html and "REAL_COMPUTED" in html
+                      and all(row["endpoint_id"] in html for row in self.model_result["endpoints"]),
+                      "Report lost ADMET endpoints or source")
             with ZipFile(self.output / (language + ".zip")) as bundle:
                 manifest = json.loads(bundle.read("manifest.json"))
                 for name, digest in manifest["files"].items():
@@ -246,6 +316,7 @@ def main():
                         help="Dedicated disposable M1 Web port (19770 or higher)")
     parser.add_argument("--output-parent", type=Path, help="Parent of new unique audit directory (default: OS temp)")
     parser.add_argument("--with-plip", action="store_true", help="Require real local PLIP execution")
+    parser.add_argument("--with-admet", action="store_true", help="Require a real local ADMET-AI CPU prediction")
     args = parser.parse_args()
     if not 19770 <= args.test_port <= 65535:
         parser.error("Choose an isolated test port >= 19770")
@@ -259,13 +330,15 @@ def main():
                 with journey.open_session(browser):
                     study_id = journey.intake()
                 with journey.open_session(browser):
-                    journey.reopen_and_edit()
+                    journey.reopen_and_edit(args.with_admet)
+                    journey.failure_guidance()
                     if args.with_plip:
                         journey.contacts()
                     journey.reports()
                     journey.formats_and_isolation(study_id)
                 check(not journey.receipt["external_origins"] and not journey.receipt["page_errors"],
                       "External page resource or browser error recorded")
+                journey.receipt["admet"] = "PASS" if args.with_admet else "NOT_TESTED"
                 journey.receipt["plip"] = "PASS" if args.with_plip else "NOT_TESTED"
                 journey.receipt["status"] = "PASS"
     finally:
