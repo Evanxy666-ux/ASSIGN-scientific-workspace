@@ -16,6 +16,22 @@ npm.cmd ci --ignore-scripts
 Pop-Location
 ```
 
+On a new dedicated PostgreSQL server create the migration owner, runtime role and database using its administrative account. For example, in interactive psql:
+
+```sql
+CREATE ROLE assign_cpu_owner LOGIN;
+CREATE ROLE assign_cpu_app LOGIN;
+CREATE DATABASE assign_cpu_preview OWNER assign_cpu_owner;
+```
+
+Configure the two roles with your local authentication method. With SCRAM use the interactive psql password prompt for each role. For a dedicated local server on port 25432 the example settings below use PostgreSQL's protected password-file mechanism or integrated authentication:
+
+```powershell
+$env:ASSIGN_MIGRATION_URL='postgresql://assign_cpu_owner@127.0.0.1:25432/assign_cpu_preview'
+$env:ASSIGN_CPU_DATABASE_URL='postgresql://assign_cpu_app@127.0.0.1:25432/assign_cpu_preview'
+$env:ASSIGN_CPU_DATA=Join-Path (Get-Location) 'assign_runs/preview'
+```
+
 Use a new local database and standard PostgreSQL authentication. Use integrated authentication or a protected PostgreSQL password file. Keep credentials out of shell histories. The migration account owns the new schema. Run the API with a separate account scoped to the new database and its tables. The database URI, artifact directory, interpreter and ports are instance settings. Application code accepts no client-supplied executable or storage root.
 
 ```powershell
@@ -43,4 +59,4 @@ The explicit structure and model settings are optional. To render Chinese PDF re
 
 ### Research integrity
 
-The source-freeze commit and MANIFEST describe the earlier private preservation snapshot. M1 changes have their own Git commits and release acceptance. Track the scientific method revision with each result; RDKit properties, simulated evidence and experimentally measured activity have different meanings.
+Each branch commit has its own manifest. The original freeze is preserved in Git. M1 changes have their own Git commits and release acceptance. Track the scientific method revision with each result; RDKit properties, simulated evidence and experimentally measured activity have different meanings.
