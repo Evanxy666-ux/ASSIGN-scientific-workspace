@@ -59,7 +59,7 @@ def _arguments(directory):
         check(re.fullmatch("[A-Za-z]:", p.drive), "PLIP_REQUIRES_LOCAL_FILES")
         return "/mnt/" + p.drive[0].lower() + p.as_posix()[2:]
     wsl = Path(os.environ["SystemRoot"]) / "System32" / "wsl.exe"
-    return [str(wsl), "-d", distro, "--exec", "/usr/bin/timeout", "-k", "5", "105",
+    return [str(wsl), "-d", distro, "--cd", "/", "--exec", "/usr/bin/timeout", "-k", "5", "105",
             interpreter, "-I", "-B", mounted(script), mounted(directory)]
 
 
@@ -73,7 +73,7 @@ def analyze(payload, directory):
     check(len(raw) <= 5_000_000, "PLIP_INPUT_TOO_LARGE")
     (directory / "input.json").write_bytes(raw)
     try:
-        run = subprocess.run(args, capture_output=True, timeout=115, cwd=directory, check=False,
+        run = subprocess.run(args, capture_output=True, timeout=115, cwd=directory.parent, check=False,
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.TimeoutExpired):
         raise ValueError("PLIP_RUNTIME_FAILED_OR_TIMED_OUT") from None
