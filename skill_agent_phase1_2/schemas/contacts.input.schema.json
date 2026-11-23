@@ -1,0 +1,206 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "operation": {
+      "const": "contacts"
+    },
+    "evidence_scope": {
+      "enum": [
+        "ISOLATED_FIXTURE",
+        "FROZEN_RESULT_REPLAY"
+      ]
+    },
+    "payload": {
+      "type": "object",
+      "properties": {
+        "molecule_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reference_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "target": {
+          "type": "string",
+          "minLength": 1
+        },
+        "construct": {
+          "type": "string",
+          "minLength": 1
+        },
+        "protocol": {
+          "type": "string",
+          "minLength": 1
+        },
+        "plip_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "seeds": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "poses": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "seed": {
+                "type": "integer"
+              },
+              "contacts": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[^|]+\\|[^|]+$"
+                }
+              },
+              "coverage": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "tier": {
+                "enum": [
+                  "TIER1",
+                  "TIER2_CONDITIONAL"
+                ]
+              },
+              "pose_sha256": {
+                "type": "string",
+                "pattern": "^[a-fA-F0-9]{64}$"
+              },
+              "qa": {
+                "enum": [
+                  "PASS",
+                  "FAIL",
+                  "UNRESOLVED"
+                ]
+              },
+              "target": {
+                "type": "string",
+                "minLength": 1
+              },
+              "construct": {
+                "type": "string",
+                "minLength": 1
+              },
+              "protocol": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "seed",
+              "contacts",
+              "coverage",
+              "tier",
+              "pose_sha256",
+              "qa",
+              "target",
+              "construct",
+              "protocol"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "reference_consensus": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[^|]+\\|[^|]+$"
+          }
+        },
+        "reference_coverage": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "anchors": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "reference_residue_consensus": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "reference_provenance": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string"
+            },
+            "construct": {
+              "type": "string"
+            },
+            "protocol": {
+              "type": "string"
+            },
+            "tier": {
+              "enum": [
+                "TIER1",
+                "TIER2_CONDITIONAL"
+              ]
+            },
+            "consensus_source_sha256": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            }
+          },
+          "required": [
+            "target",
+            "construct",
+            "protocol",
+            "tier",
+            "consensus_source_sha256"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "molecule_id",
+        "reference_id",
+        "target",
+        "construct",
+        "protocol",
+        "plip_version",
+        "seeds",
+        "poses",
+        "reference_consensus",
+        "reference_coverage",
+        "anchors",
+        "reference_residue_consensus",
+        "reference_provenance"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schema_version",
+    "operation",
+    "evidence_scope",
+    "payload"
+  ],
+  "additionalProperties": false
+}

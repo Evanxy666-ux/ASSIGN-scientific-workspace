@@ -1,0 +1,71 @@
+"""Loopback Host + same-origin browser boundary and per-session CSRF nonce."""
+import secrets
+import re
+import time
+from urllib.parse import urlparse
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.responses import JSONResponse
+
+COOKIE = 'assign_local_session'
+
+
+class Sessions:
+    def __init__(self):
+        self.entries = {}
+
+    def issue(self):
+        now = time.monotonic()
+        self.entries = {key: value for key, value in self.entries.items() if value[1] > now}
+        session, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+        self.entries[session] = (csrf, now + 43200)
+        return session, csrf
+
+    def get(self, session):
+        entry = self.entries.get(session or '')
+        return entry[0] if entry and entry[1] > time.monotonic() else None
+
+
+class LocalBoundary(BaseHTTPMiddleware):
+    async def dispatch(self, request, call_next):
+        settings = request.app.state.settings
+        expected_host = urlparse(settings.origin).netloc
+        if request.headers.get('host', '').lower() not in {expected_host.lower(), settings.api_host}:
+            return JSONResponse({'detail': 'HOST_NOT_ALLOWED'}, status_code=403)
+        origin = request.headers.get('origin')
+        if origin and origin != settings.origin:
+            return JSONResponse({'detail': 'ORIGIN_NOT_ALLOWED'}, status_code=403)
+        if request.headers.get('sec-fetch-site') in {'cross-site', 'same-site'}:
+            return JSONResponse({'detail': 'CROSS_ORIGIN_REQUEST_DENIED'}, status_code=403)
+        public_health = request.method == 'GET' and request.url.path in {'/api/v1/health/live','/api/v1/health/local-review'}
+        if request.url.path.startswith('/api/') and request.url.path != '/api/v1/session' and not public_health:
+            csrf = request.app.state.sessions.get(request.cookies.get(COOKIE))
+            if not csrf:
+                return JSONResponse({'detail': 'LOCAL_SESSION_REQUIRED'}, status_code=401)
+            if request.method not in {'GET', 'HEAD', 'OPTIONS'}:
+                if not secrets.compare_digest(request.headers.get('x-csrf-token', ''), csrf):
+                    return JSONResponse({'detail': 'CSRF_TOKEN_REQUIRED'}, status_code=403)
+                if settings.instance_mode=='local-review':
+                    allowed = (request.method=='POST' and re.fullmatch(
+                        r'/api/v1/(?:researches|inputs|imports/drugclip(?:/screening)?|runs/preflight|researches/[0-9a-f-]{36}/'
+                        r'(?:metadata|screening-versions|calculation-scope|candidate-recommendations|selection-decisions|optimization-portfolios/[0-9a-f-]{36}/reports|'
+                        r'prospective-protocols(?:/(?:sources|reviews|reviews/prospective-draft-[0-9a-f]{64}/(?:admit|signed-review)|'
+                        r'prospective-[0-9a-f]{64}/(?:preview|prepare|executions/[0-9a-f-]{36}/tasks/[0-9a-f-]{36}/package)))?))',
+                        request.url.path))
+                    if not allowed:
+                        return JSONResponse({'detail':'LOCAL_CPU_REVIEW_ACTION_UNAVAILABLE'}, status_code=403)
+                size = request.headers.get('content-length', '0')
+                scientific_source=re.fullmatch(r'/api/v1/researches/[0-9a-f-]{36}/prospective-protocols/sources',request.url.path)
+                size_limit=(8 if scientific_source else 4)*1024*1024
+                if not size.isdigit() or int(size) > size_limit:
+                    return JSONResponse({'detail': 'REQUEST_TOO_LARGE'}, status_code=413)
+                # Enforce the actual length too (chunked clients cannot bypass this).
+                if len(await request.body()) > size_limit:
+                    return JSONResponse({'detail': 'REQUEST_TOO_LARGE'}, status_code=413)
+        response = await call_next(request)
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+        response.headers['Referrer-Policy'] = 'no-referrer'
+        # Retain private-response protection and prohibit SSE compression/buffering.
+        streaming = response.headers.get('content-type', '').startswith('text/event-stream')
+        response.headers['Cache-Control'] = 'no-store, no-transform' if streaming else 'no-store'
+        response.headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        return response

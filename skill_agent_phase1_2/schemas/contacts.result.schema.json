@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "molecule_id": {
+      "type": "string"
+    },
+    "reference_id": {
+      "type": "string"
+    },
+    "target": {
+      "type": "string"
+    },
+    "construct": {
+      "type": "string"
+    },
+    "protocol": {
+      "type": "string"
+    },
+    "consensus_residues": {
+      "type": "array"
+    },
+    "consensus_interactions": {
+      "type": "array"
+    },
+    "J_RES": {},
+    "J_INT": {},
+    "anchors_retained": {
+      "type": "integer"
+    },
+    "anchor_total": {
+      "type": "integer"
+    },
+    "structure_evidence": {
+      "enum": [
+        "TIER1",
+        "CONDITIONAL_STRUCTURE_EVIDENCE"
+      ]
+    },
+    "not_binding_mode_proof": {
+      "const": true
+    }
+  },
+  "required": [
+    "molecule_id",
+    "reference_id",
+    "target",
+    "construct",
+    "protocol",
+    "consensus_residues",
+    "consensus_interactions",
+    "J_RES",
+    "J_INT",
+    "anchors_retained",
+    "anchor_total",
+    "structure_evidence",
+    "not_binding_mode_proof"
+  ],
+  "additionalProperties": true
+}

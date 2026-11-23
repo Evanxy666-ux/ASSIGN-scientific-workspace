@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "records": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "gate": {
+            "type": "string"
+          },
+          "experimental_potency": {
+            "enum": [
+              true,
+              false
+            ]
+          },
+          "strict_potency": {
+            "enum": [
+              true,
+              false
+            ]
+          },
+          "tier": {
+            "type": "string"
+          },
+          "experimental_discussion_eligible": {
+            "enum": [
+              true,
+              false
+            ]
+          },
+          "experimental_validation": {
+            "const": "NOT_ESTABLISHED"
+          }
+        },
+        "required": [
+          "id",
+          "gate",
+          "experimental_potency",
+          "strict_potency",
+          "tier",
+          "experimental_discussion_eligible",
+          "experimental_validation"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "ranked": {
+      "const": false
+    },
+    "policy_id": {
+      "type": "string"
+    },
+    "selectivity": {
+      "const": "NOT_HARMONIZED"
+    }
+  },
+  "required": [
+    "records",
+    "ranked",
+    "policy_id",
+    "selectivity"
+  ],
+  "additionalProperties": true
+}

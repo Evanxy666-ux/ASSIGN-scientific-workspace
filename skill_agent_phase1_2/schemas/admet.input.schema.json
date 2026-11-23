@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "operation": {
+      "const": "admet"
+    },
+    "evidence_scope": {
+      "enum": [
+        "ISOLATED_FIXTURE",
+        "FROZEN_RESULT_REPLAY"
+      ]
+    },
+    "payload": {
+      "type": "object",
+      "properties": {
+        "records": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "smiles": {
+                "type": "string",
+                "minLength": 1
+              },
+              "expected_inchikey": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sdf_path": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sdf_sha256": {
+                "type": "string",
+                "pattern": "^[a-fA-F0-9]{64}$"
+              }
+            },
+            "required": [
+              "id",
+              "smiles"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 24
+        }
+      },
+      "required": [
+        "records"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schema_version",
+    "operation",
+    "evidence_scope",
+    "payload"
+  ],
+  "additionalProperties": false
+}

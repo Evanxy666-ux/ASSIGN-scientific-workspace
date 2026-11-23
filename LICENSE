@@ -1,0 +1,15 @@
+ASSIGN source release candidate — rights approval pending
+
+No open-source license for ASSIGN's own contributions is granted by this
+candidate notice. Publication and external archival of the candidate require
+the authorized rights holder's approval. Recipients' pre-existing rights and
+the licenses of separately identified third-party materials are unaffected.
+
+The proposed permissive license for eligible first-party source is the BSD
+3-Clause License. Before distribution, identify the legal rights holder,
+confirm the source manifest and the covered files, record any exceptions, and
+replace this notice with the approved license and accurate copyright notice.
+An existing manuscript author list or a license in an earlier example package
+does not establish ownership of this distribution.
+
+See THIRD_PARTY_NOTICES.md for dependencies and separate material rights.

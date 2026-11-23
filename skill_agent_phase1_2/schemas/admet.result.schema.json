@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "records": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "MW": {
+            "type": "number"
+          },
+          "cLogP": {
+            "type": "number"
+          },
+          "TPSA": {
+            "type": "number"
+          },
+          "QED": {
+            "type": "number"
+          },
+          "SA_Score": {
+            "type": "number"
+          },
+          "Lipinski_violations": {
+            "type": "integer"
+          },
+          "PAINS": {
+            "type": "array"
+          },
+          "Brenk": {
+            "type": "array"
+          },
+          "hERG": {
+            "const": "NOT_RUN"
+          },
+          "DILI": {
+            "const": "NOT_RUN"
+          },
+          "clinical_developability": {
+            "const": "NOT_ESTABLISHED"
+          }
+        },
+        "required": [
+          "id",
+          "MW",
+          "cLogP",
+          "TPSA",
+          "QED",
+          "SA_Score",
+          "Lipinski_violations",
+          "PAINS",
+          "Brenk",
+          "hERG",
+          "DILI",
+          "clinical_developability"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "scope": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "records",
+    "scope"
+  ],
+  "additionalProperties": true
+}

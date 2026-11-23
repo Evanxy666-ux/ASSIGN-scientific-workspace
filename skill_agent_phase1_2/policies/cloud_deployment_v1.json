@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "deployment_id": "OPERATOR_CONFIGURATION_TEMPLATE",
+  "host_alias": "assign-gpu",
+  "environment": {
+    "python": "/opt/assign/boltz/bin/python",
+    "site_packages": "/opt/assign/boltz/lib/python3.10/site-packages",
+    "chemistry_and_weights_cache": "/srv/assign/models"
+  },
+  "storage": {
+    "job_root": "/srv/assign/jobs/assign_platform_runs",
+    "historical_root": "/srv/assign/jobs/history",
+    "data_mount": "/srv/assign",
+    "projects_mount": "/srv/assign/jobs",
+    "expected_block_partition": "/dev/operator-storage",
+    "expected_filesystem": "xfs"
+  },
+  "source": {
+    "assets_manifest": "configs/operator-assets.json",
+    "assets_manifest_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "provenance": {
+    "qualification": "UNCONFIGURED_OFFLINE_EXAMPLE"
+  }
+}

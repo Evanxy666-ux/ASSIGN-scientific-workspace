@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "snapshot": {
+      "type": "object"
+    },
+    "live_status": {
+      "const": "NOT_CHECKED"
+    },
+    "source_mtime_ns": {
+      "type": "integer"
+    },
+    "execution_authorized": {
+      "const": false
+    },
+    "remote_connected": {
+      "const": false
+    },
+    "prediction_executed": {
+      "const": false
+    }
+  },
+  "required": [
+    "snapshot",
+    "live_status",
+    "source_mtime_ns",
+    "execution_authorized",
+    "remote_connected",
+    "prediction_executed"
+  ],
+  "additionalProperties": true
+}

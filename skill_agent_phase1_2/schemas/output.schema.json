@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "status": {
+      "const": "LOCAL_COMPLETED"
+    },
+    "operation": {
+      "enum": [
+        "identity",
+        "admet",
+        "contacts",
+        "evidence",
+        "d2-replay"
+      ]
+    },
+    "evidence_scope": {
+      "enum": [
+        "ISOLATED_FIXTURE",
+        "FROZEN_RESULT_REPLAY"
+      ]
+    },
+    "result": {
+      "type": "object"
+    },
+    "provenance": {
+      "type": "object"
+    }
+  },
+  "required": [
+    "schema_version",
+    "status",
+    "operation",
+    "evidence_scope",
+    "result",
+    "provenance"
+  ],
+  "additionalProperties": false
+}

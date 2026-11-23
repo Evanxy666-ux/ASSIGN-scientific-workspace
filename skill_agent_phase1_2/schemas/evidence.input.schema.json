@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "operation": {
+      "const": "evidence"
+    },
+    "evidence_scope": {
+      "enum": [
+        "ISOLATED_FIXTURE",
+        "FROZEN_RESULT_REPLAY"
+      ]
+    },
+    "payload": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "string",
+          "minLength": 1
+        },
+        "construct": {
+          "type": "string",
+          "minLength": 1
+        },
+        "policy_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "records": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "best_J_RES": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "anchors_retained": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 7
+              },
+              "anchor_total": {
+                "type": "integer",
+                "const": 7
+              },
+              "integrity": {
+                "enum": [
+                  "PASS",
+                  "CONDITIONAL",
+                  "FAIL",
+                  "UNRESOLVED"
+                ]
+              },
+              "tier": {
+                "enum": [
+                  "TIER1",
+                  "TIER2_CONDITIONAL"
+                ]
+              },
+              "predicted_IC50_nM": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "id",
+              "best_J_RES",
+              "anchors_retained",
+              "anchor_total",
+              "integrity",
+              "tier",
+              "predicted_IC50_nM"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 24
+        }
+      },
+      "required": [
+        "target",
+        "construct",
+        "policy_id",
+        "records"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schema_version",
+    "operation",
+    "evidence_scope",
+    "payload"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "records": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "input_identity": {
+            "enum": [
+              "PASS",
+              "PARSED_NOT_EXTERNALLY_VERIFIED"
+            ]
+          },
+          "canonical_isomeric_smiles": {
+            "type": "string"
+          },
+          "InChIKey": {
+            "type": "string"
+          },
+          "explicit_tetrahedral": {
+            "type": "array"
+          },
+          "explicit_double_bond": {
+            "type": "array"
+          },
+          "unspecified": {
+            "type": "array"
+          },
+          "output_coordinate_qc": {
+            "const": "NOT_ASSESSED"
+          }
+        },
+        "required": [
+          "id",
+          "input_identity",
+          "canonical_isomeric_smiles",
+          "InChIKey",
+          "explicit_tetrahedral",
+          "explicit_double_bond",
+          "unspecified",
+          "output_coordinate_qc"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "scope": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "records",
+    "scope"
+  ],
+  "additionalProperties": true
+}
