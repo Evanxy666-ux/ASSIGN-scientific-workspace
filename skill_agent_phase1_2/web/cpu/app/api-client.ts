@@ -1,5 +1,11 @@
+export type Guidance=Partial<Record<'zh'|'en',{matched?:boolean;title?:string;action?:string}>>;
+export function guidedText(guidance:Guidance|undefined,en:boolean) {
+  const line=guidance?.[en?'en':'zh'];
+  return line?.matched===true && typeof line.title==='string' && typeof line.action==='string'
+    ? line.title.slice(0,200)+' · '+line.action.slice(0,800) : '';
+}
 export class ApiError extends Error {
-  constructor(public readonly status:number, public readonly code:string, public readonly detail:unknown) {
+  constructor(public readonly status:number, public readonly code:string, public readonly detail:unknown,public readonly guidance?:Guidance) {
     super(code || ('HTTP ' + status));
   }
 }
@@ -9,7 +15,7 @@ async function parse<T>(response: Response): Promise<T> {
   if (!response.ok) {
     const detail = body.detail;
     const code = typeof detail === 'string' ? detail : detail?.code;
-    throw new ApiError(response.status, typeof code === 'string' ? code : '', detail);
+    throw new ApiError(response.status, typeof code === 'string' ? code : '', detail, body.guidance);
   }
   return body as T;
 }
@@ -35,7 +41,7 @@ export async function get<T>(path:string) {
 }
 export async function getFile(path:string) {
   const response=await read(path);
-  if(!response.ok) throw new ApiError(response.status,'DOWNLOAD_FAILED',undefined);
+  if(!response.ok) await parse<never>(response);
   return response;
 }
 export async function post<T>(path:string, body:unknown, key:string) {
@@ -47,6 +53,7 @@ export async function post<T>(path:string, body:unknown, key:string) {
 }
 export function explain(error:unknown, en:boolean) {
   if (error instanceof ApiError) {
+    const help=guidedText(error.guidance,en);if(help)return help;
     if (error.status===401 || error.status===403) return en?'Local session expired or access denied. Refresh this page, then retry.':'本机会话已过期或无权操作。请刷新页面后重试。';
     if (error.status===413) return en?'The file exceeds the upload limit.':'文件超过上传大小限制。';
     if (error.status===422 || error.status===400) return en?'Check the input fields and file format.':'请检查输入字段和文件格式。';

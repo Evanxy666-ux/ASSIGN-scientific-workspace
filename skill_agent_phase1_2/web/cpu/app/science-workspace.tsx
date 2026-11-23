@@ -1,6 +1,6 @@
 'use client';
 import {useCallback,useEffect,useRef,useState} from 'react';
-import {ApiError,explain,get,post} from './api-client';
+import {ApiError,explain,get,guidedText,post} from './api-client';
 import {Chemistry,Rows} from './chemistry-view';
 import {columns,fileKind,filePayload,matchedColumns,metric} from './science-types';
 import type {Columns,SourceKind,Workspace,Translate} from './science-types';
@@ -10,6 +10,7 @@ const htmlId=(s:string)=>encodeURIComponent(s);
 function getPreference(key:string){return new URL(location.href).searchParams.get(key)||'';}
 function preference(key:string,value:string){const url=new URL(location.href);if(value)url.searchParams.set(key,value);else url.searchParams.delete(key);history.replaceState(null,'',url);}
 function fieldError(e:unknown,en:boolean) {
+  if(e instanceof ApiError && guidedText(e.guidance,en))return guidedText(e.guidance,en);
   if(e instanceof ApiError && e.code){
     const t:Translate=(z,a)=>en?a:z;
     if(/^ADMET_/.test(e.code))return t('ADMET 来源、身份、单位或模型元数据未通过检查。','The ADMET source, identity, units or model metadata failed validation.');
@@ -21,7 +22,7 @@ function fieldError(e:unknown,en:boolean) {
   }
   return explain(e,en);
 }
-export default function ScienceWorkspace({study,en}:{study:string;en:boolean}){
+export default function ScienceWorkspace({study,en,admetAvailable}:{study:string;en:boolean;admetAvailable:boolean}){
   const base='/researches/'+htmlId(study)+'/cpu';
   const t:Translate=(z,a)=>en?a:z;
   const [data,setData]=useState<Workspace|null>(null),[error,setError]=useState<unknown>(null),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
@@ -46,7 +47,7 @@ export default function ScienceWorkspace({study,en}:{study:string;en:boolean}){
       if(path==='/sources'&&typeof result.id==='string')selectSource(result.id);
       if(path==='/screenings'&&typeof result.id==='string')selectVersion(result.id);
       await reload();setNotice(message);pending.current={signature:'',key:''};return result;
-    }catch(e){setError(e);}
+    }catch(e){setError(e);try{await reload();}catch{/* Preserve the original action failure. */}}
     finally{setBusy(false);running.current=false;}
   }
   async function upload(){if(!file)return;setError(null);
@@ -77,9 +78,12 @@ export default function ScienceWorkspace({study,en}:{study:string;en:boolean}){
       </section>
       {version&&<section className="panel"><h2>{t('筛选结果','Screening results')}</h2><label>{t('筛选版本','Screening version')}<select value={version.id} onChange={e=>selectVersion(e.target.value)}>{availableVersions.map((v,i)=><option key={v.id} value={v.id}>{v.threshold!=null?'Vina < '+v.threshold:t('全部记录','All records')} · {v.hit_count}/{v.row_count} · {v.id.slice(0,8)}</option>)}</select></label>
       <dl className="metrics">{[[t('原始行','Source rows'),version.row_count],[t('阈值命中','Threshold hits'),version.hit_count],[t('合格身份','Qualified identities'),version.unique_count],[t('异常行','Invalid rows'),version.error_count]].map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
-      <Rows version={version} t={t}/><Chemistry key={version.id} base={base} admetResults={data.admet_results||[]} version={version} selections={data.selections} derivatives={data.derivatives} submit={submit} busy={busy} t={t}/></section>}
+      <Rows version={version} t={t}/><Chemistry key={version.id} admetAvailable={admetAvailable} base={base} admetResults={data.admet_results||[]} version={version} selections={data.selections} derivatives={data.derivatives} submit={submit} busy={busy} t={t}/></section>}
       <section className="panel"><h2>{t('合成示例证据','Synthetic example evidence')}</h2>{data.demo?<><p><strong>{t('合成示例','Simulated example')} · SIMULATED</strong></p><dl className="metrics"><div><dt>Predicted IC50-like (nM)</dt><dd>{metric(data.demo.predicted_ic50_like_nm)}</dd></div><div><dt>Binder probability</dt><dd>{metric(data.demo.binder_probability)}</dd></div></dl><small>{t('示例与本研究的候选分子分开保存。','The example is stored separately from study candidates.')}</small></>:<button disabled={busy} onClick={()=>void submit('/demo',{},t('已登记合成示例。','Synthetic example registered.'))}>{t('载入有来源的合成示例','Load verified synthetic example')}</button>}</section>
       <Contacts studyBase={base} data={data.contacts} submit={submit} busy={busy} t={t}/>
+      {!!data.failures?.length&&<section className="panel"><details><summary>{t('历史失败操作','Previous failed operations')} ({data.failures.length})</summary>
+      <ul>{data.failures.map((f,i)=><li key={f.operation+':'+f.reason+':'+i} data-testid="saved-operation-failure"><strong>{({sources:t('导入原件','Import source'),screenings:t('保存筛选','Save screening'),selection:t('母体选择','Parent selection'),edits:t('编辑衍生物','Edit derivative'),contacts:t('结构接触','Structure contacts'),compare:t('接触比较','Compare contacts'),reports:t('保存报告','Save report'),'admet-results':t('读取 ADMET','Read ADMET'),'admet-predictions':t('计算 ADMET','Compute ADMET')} as Record<string,string>)[f.operation]||t('研究操作','Study action')}</strong> · {f.status==='FAILED'?t('失败','Failed'):f.status}
+      <p>{guidedText(f.guidance,en)||fieldError(new ApiError(422,f.reason,undefined),en)}</p><code>{f.reason}</code></li>)}</ul></details></section>}
       <section className="panel"><h2>{t('科研报告','Research reports')}</h2><p>{t('按当前筛选版本保存研究快照。下载包内含逐文件 SHA-256 清单。','Save a research snapshot for the current screening version. The ZIP includes per-file SHA-256 hashes.')}</p>
       <button disabled={!version||busy} onClick={()=>version&&void submit('/reports',{version_id:version.id},t('报告快照已保存。','Report snapshot saved.'))}>{t('生成并保存报告','Generate and save report')}</button>
       {data.reports.map(r=><ReportDownload key={r.snapshot_id} row={r} base={base} en={en} t={t}/>)}
