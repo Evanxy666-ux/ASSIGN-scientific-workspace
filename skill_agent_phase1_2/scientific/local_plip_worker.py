@@ -59,7 +59,7 @@ def run(input_path):
     input_path=Path(input_path).resolve();root=input_path.parent
     if not root.is_relative_to(Path(os.environ['ASSIGN_INSTANCE_DATA_ROOT']).resolve()):raise ValueError('PLIP_OUTPUT_OUTSIDE_PLATFORM')
     request=json.loads(input_path.read_text())
-    if request.get('scope') not in {'NEW_LOCAL_PLIP_ON_FROZEN_SELECTED_POSE','NEW_LOCAL_PLIP_ON_NEW_D2_SELECTED_POSE'}:raise ValueError('PLIP_SCOPE_NOT_REGISTERED')
+    if request.get('scope') not in {'NEW_LOCAL_PLIP_ON_FROZEN_SELECTED_POSE','NEW_LOCAL_PLIP_ON_NEW_D2_SELECTED_POSE','CPU_USER_SUPPLIED_POSE'}:raise ValueError('PLIP_SCOPE_NOT_REGISTERED')
     if importlib.metadata.version('plip')!=request['expected_plip_version']:raise ValueError('PLIP_VERSION_MISMATCH')
     def blocked(*args,**kwargs):raise RuntimeError('LOCAL_PLIP_NETWORK_DISABLED')
     socket.socket.connect=blocked;socket.socket.connect_ex=blocked;socket.create_connection=blocked
@@ -112,6 +112,8 @@ def run(input_path):
     receipt={'mode':request['scope'],'tool_version':importlib.metadata.version('plip'),'openbabel_version':ob.OBReleaseVersion(),'rdkit_version':importlib.metadata.version('rdkit'),'input_sha256':sha(pdb),'input_request_sha256':sha(input_path),'sdf_sha256':sha(sdf),'xml_sha256':sha(xml_file),'selected_coordinate_sha256':request['selected_coordinate_sha256'],'exit_code':0,'graph_binding':'FROZEN_SDF','graph_validation':'PASS' if graph_ok else 'MISMATCH','coordinate_adapter_change':False,'network_disabled':True,'new_d2_prediction':False,'stereo_recomputed':False,'scientific_eligibility':'CONTACT_REGRESSION_WITH_HISTORICAL_QC' if graph_ok else 'HOLD_GRAPH_MISMATCH'}
     if request['scope']=='NEW_LOCAL_PLIP_ON_NEW_D2_SELECTED_POSE':
         receipt.update(coordinate_provenance='NEW_D2_SELECTED_POSE_PARENT_QC',scientific_eligibility='CONTACTS_NEW_D2_SELECTED_POSE' if graph_ok else 'HOLD_GRAPH_MISMATCH',new_d2_prediction=False,historical_fallback=False)
+    if request['scope']=='CPU_USER_SUPPLIED_POSE':
+        receipt.update(coordinate_provenance='LOCAL_USER_SUPPLIED_SINGLE_POSE', scientific_eligibility='SELECTED_LOCAL_CONTACTS' if graph_ok else 'HOLD_GRAPH_MISMATCH')
     with (root/'receipt.json').open('x') as f:json.dump(receipt,f,indent=2)
     print(json.dumps(receipt))
     if not graph_ok:raise ValueError('PLIP_GRAPH_MISMATCH_CONTACTS_NOT_ELIGIBLE')
