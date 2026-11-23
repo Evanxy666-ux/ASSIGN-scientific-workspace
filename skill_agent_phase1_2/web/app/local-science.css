@@ -1,0 +1,29 @@
+.science details{margin:.85rem 0}.science summary{cursor:pointer;color:var(--green);font-weight:600}.science code,.mono,.codecell{font-family:ui-monospace,Consolas,monospace;overflow-wrap:anywhere}.science small,.sub{color:var(--muted);font-weight:400;display:block}.science h3{font-size:1.03rem;margin:1.4rem 0 .5rem}.table-wrap{overflow:auto}.science table{width:100%;border-collapse:collapse;font-size:.9rem}.science th,.science td{text-align:left;padding:.55rem .6rem;border-bottom:1px solid var(--rule);vertical-align:top}.science th{color:var(--muted);background:#f3f6f4;font-weight:560}.textbtn{border:0;padding:0;color:var(--green);text-decoration:underline;background:transparent}.textbtn[aria-pressed=true]{font-weight:bold}.inline,.fields,.metrics,.molecule{display:flex;align-items:end;gap:1rem;flex-wrap:wrap}.fields>label{min-width:9rem;flex:1}.compact,.inline label{width:fit-content}.metrics{align-items:stretch;gap:.75rem;margin:1rem 0}.metrics div{padding:.55rem .8rem;border-left:2px solid #91b4a8;background:#eff5f1;min-width:6rem}.metrics dt{font-size:.83rem;color:var(--muted)}.metrics dd{margin:0;font-weight:bold;font-size:1.15rem}.molecule{align-items:center;justify-content:space-between}.molecule>div{flex:1;min-width:200px}.mol-image{width:min(210px,100%);height:145px;object-fit:contain}.science textarea{display:block;margin-top:.25rem;width:100%;max-width:46rem;padding:.7rem;font:inherit}.notice{padding:.65rem 1rem;background:#e4f0ea;border-left:3px solid var(--green)}.report{padding:.8rem 0;border-top:1px solid var(--rule);margin-top:1rem}.report a{color:var(--green)}.study-meta{margin-bottom:1.3rem}
+
+.research-shell{--rule:var(--line);--green:var(--teal)}
+.research-nav .unified-nav-group+.unified-nav-group{border-top:1px solid var(--line);padding-top:8px;margin-top:8px}
+.research-nav nav a{min-height:34px}
+.context-controls,.title,.actions,.row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.context-controls{margin-left:auto;flex-wrap:wrap}
+.context-controls button,.context-controls a{background:none;border:0;padding:4px;color:var(--teal);font-weight:550}
+.research-shell main .panel{background:#fff;border:1px solid var(--line);border-radius:7px;padding:clamp(14px,2vw,26px);margin:18px 0}
+.research-shell main h2{margin:0 0 12px}
+.research-shell main h3{margin:16px 0 6px}
+.research-shell main button{padding:7px 13px;background:#fff;border:1px solid #b4c8cb;border-radius:5px}
+.research-shell main button.primary{background:var(--teal);border-color:var(--teal);color:#fff;font-weight:600}
+.research-shell main .textbtn,.research-shell main .back{border:0;padding:2px;background:transparent;color:var(--teal)}
+.research-shell main label{display:block;margin:12px 0 7px;font-weight:550}
+.research-shell main input,.research-shell main select{display:block;margin-top:4px;width:min(32rem,100%);padding:7px 9px;border-radius:4px;border-color:#adc2c6}
+.research-shell main .inline select,.research-shell main .compact select{width:auto}
+.research-shell main .actions{justify-content:flex-start;flex-wrap:wrap;margin:14px 0}
+.research-shell main .row{padding:12px 16px;background:white;width:100%;text-align:left;border:1px solid var(--line);border-radius:5px;margin:6px 0}
+.research-shell main .row small,.study-meta{display:block;color:var(--muted)}
+.research-shell main .study:hover{border-color:var(--teal);background:#f7fbfb}
+.end{text-align:right}.error{background:#fff3ed;color:#813d29;border-left:3px solid #b86345;padding:10px}
+.context-return,.research-shell main a{color:var(--teal);text-decoration:underline;text-underline-offset:3px}
+.research-shell main .empty{padding:16px;border:1px dashed var(--line);color:var(--muted)}
+@media(max-width:700px){.context-controls{gap:4px}.context-controls a{display:none}.research-shell main .title,.research-shell main .row{flex-wrap:wrap}.research-topbar{gap:6px}}
+
+.stage-links{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));margin-top:28px;border-top:1px solid var(--line);border-left:1px solid var(--line)}
+.research-shell main .stage-links a{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:13px 14px;color:var(--ink);border-right:1px solid var(--line);border-bottom:1px solid var(--line);text-decoration:none}
+.stage-links span{color:var(--teal)}.stage-links a:hover{background:var(--teal-soft)}

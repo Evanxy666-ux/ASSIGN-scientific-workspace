@@ -2,9 +2,9 @@ import {dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const root = dirname(fileURLToPath(import.meta.url));
-const apiPort = process.env.ASSIGN_LOOPBACK_API_PORT || '19771';
+const apiPort = process.env.ASSIGN_LOOPBACK_API_PORT || '20771';
 if (!/^\d{4,5}$/.test(apiPort) || Number(apiPort) < 1024 || Number(apiPort) > 65535 ||
-    ['18770', '18771', '18881', '18882', '18883'].includes(apiPort)) {
+    ['19770','19771','18770', '18771', '18881', '18882', '18883'].includes(apiPort)) {
   throw new Error('Choose an isolated local CPU API port.');
 }
 export default {

@@ -1,0 +1,69 @@
+'use client';
+import {useEffect,useRef,useState} from 'react';
+import type {ReactNode} from 'react';
+import {Icon} from '../icons';
+import type {Translate} from './science-types';
+
+const routes={
+  overview:['研究工作台','Research workspace','dashboard'],
+  tasks:['任务中心','Task center','workflow'],
+  research:['研究管理','Study management','table'],
+  workflow:['科研流程','Scientific workflow','workflow'],
+  candidates:['候选筛选','Candidate screening','table'],
+  nominations:['母体优选','Parent prioritization','molecule'],
+  constructs:['结构与构建体','Structure and construct','molecule'],
+  interactions:['结构接触','Structure contacts','molecule'],
+  admet:['ADMET','ADMET','table'],
+  'target-fishing':['靶点反钓','Target fishing','search'],
+  syncraft:['SynCraft 化学编辑','SynCraft editing','molecule'],
+  reports:['科研报告','Research reports','report'],
+  evidence:['科学证据','Scientific evidence','report'],
+  history:['研究历史','Research history','workflow'],
+  literature:['文献证据','Literature evidence','search'],
+  approvals:['执行授权','Execution authorization','lock'],
+  replay:['预测与回放','Predictions and replay','workflow'],
+  system:['本地科学工具','Local scientific tools','lock'],
+  'historical-record':['历史记录','Historical record','report']
+} as const;
+export type View=keyof typeof routes;
+export function label(view:View,t:Translate){return t(routes[view][0],routes[view][1]);}
+export function destination(view:View,study:string){
+  const path=view==='overview'?'/':'/'+view;
+  if(!study)return path;
+  const query=new URLSearchParams({study});
+  if(typeof window!=='undefined'){
+    const here=new URLSearchParams(window.location.search);
+    if((here.get('study')||here.get('research'))===study){
+      for(const key of ['source','version']){const value=here.get(key);if(value)query.set(key,value);}
+    }
+  }
+  return path+'?'+query.toString();
+}
+export function Navigation({view,study,studyName,t,en,onLanguage,onStudies,children}:{view:View;study:string;studyName?:string;t:Translate;en:boolean;onLanguage:()=>void;onStudies:()=>void;children:ReactNode}){
+  const [open,setOpen]=useState(false);
+  const menu=useRef<HTMLButtonElement>(null),drawer=useRef<HTMLElement>(null);
+  useEffect(()=>{
+    if(!open)return;
+    const previous=document.body.style.overflow; document.body.style.overflow='hidden';
+    drawer.current?.querySelector<HTMLElement>('.research-close')?.focus();
+    function key(e:KeyboardEvent){
+      if(e.key==='Escape'){setOpen(false);menu.current?.focus();}
+      if(e.key==='Tab'){const links=drawer.current?.querySelectorAll<HTMLElement>('a,button');
+        if(!links?.length)return; const first=links[0],last=links[links.length-1];
+        if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}
+        else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}
+    }
+    window.addEventListener('keydown',key);return()=>{document.body.style.overflow=previous;window.removeEventListener('keydown',key);};
+  },[open]);
+  const groups:View[][]=[['overview','tasks','research','workflow'],['candidates','nominations'],['constructs','interactions','admet'],['target-fishing','syncraft'],['reports','evidence'],['history','literature','approvals','replay','system']];
+  return <div className="research-shell"><a href="#main" className="skip-link">{t('跳到内容','Skip to content')}</a>
+    {open&&<button className="research-scrim" aria-label={t('关闭菜单','Close navigation')} onClick={()=>{setOpen(false);menu.current?.focus();}}/>}
+    <aside className={'research-nav '+(open?'is-open':'')} id="research-navigation" ref={drawer}>
+      <div className="research-brand"><a href={destination('overview',study)}>ASSIGN<span>Scientific Workspace</span></a><button className="research-close" onClick={()=>{setOpen(false);menu.current?.focus();}} aria-label={t('关闭菜单','Close navigation')}>×</button></div>
+      <nav aria-label={t('科研导航','Research navigation')}>{groups.map(group=><div className="unified-nav-group" key={group[0]}>{group.map(item=><a key={item} href={destination(item,study)} aria-current={view===item?'page':undefined}><Icon name={routes[item][2]} size={17}/>{label(item,t)}</a>)}</div>)}</nav>
+    </aside><div className="research-main"><header className="research-topbar">
+      <button className="research-menu" ref={menu} aria-label={t('打开菜单','Open navigation')} aria-controls="research-navigation" aria-expanded={open} onClick={()=>setOpen(true)}>☰</button>
+      <span>{studyName??t('科研工作区','Research')} / <b>{label(view,t)}</b></span>
+      <div className="context-controls"><button onClick={onStudies}>{t('全部研究','Studies')}</button><a href={destination('system',study)}>{t('工具状态','Local tools')}</a><button onClick={onLanguage} lang={en?'zh-CN':'en'}>{en?'中文':'English'}</button></div>
+    </header><main id="main" tabIndex={-1}>{children}</main></div></div>;
+}

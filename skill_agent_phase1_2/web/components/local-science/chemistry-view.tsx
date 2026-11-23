@@ -20,7 +20,7 @@ export function Rows({version,t}:{version:Version;t:Translate}){
   <tbody>{version.rows.map((r,i)=><tr key={i}><td>{r.ordinal}</td><td>{r.mol_id||'—'}</td><td className="codecell">{r.smiles||'—'}</td><td>{rowStatus(r.status,t)}{r.error&&<small>{rowIssue(r.error,t)} <code>{r.error}</code></small>}</td></tr>)}</tbody></table></div></details>;
 }
 function metricOf(c:Candidate,k:string){return k==='formula'?(c.identity.molecular_formula??c.identity.formula??c.descriptors.MolecularFormula??c.descriptors.Formula??c.descriptors.formula):c.descriptors[k];}
-export function Chemistry({base,admetAvailable,admetResults,version,selections,derivatives,submit,busy,t}:{base:string;admetAvailable:boolean;admetResults:AdmetResult[];version:Version;selections:Selection[];derivatives:Derivative[];submit:Submit;busy:boolean;t:Translate}){
+export function Chemistry({view,base,admetAvailable,admetResults,version,selections,derivatives,submit,busy,t}:{view:string;base:string;admetAvailable:boolean;admetResults:AdmetResult[];version:Version;selections:Selection[];derivatives:Derivative[];submit:Submit;busy:boolean;t:Translate}){
   const [focus,setFocus]=useState(''),[sort,setSort]=useState('input'),[reason,setReason]=useState(''),[site,setSite]=useState(''),[editOrigin,setEditOrigin]=useState('MANUAL');
   const ordered=[...version.candidates];
   if(sort!=='input')ordered.sort((a,b)=>{const x=metricOf(a,sort),y=metricOf(b,sort);return (typeof x==='number'?x:Infinity)-(typeof y==='number'?y:Infinity);});
@@ -38,12 +38,12 @@ export function Chemistry({base,admetAvailable,admetResults,version,selections,d
     <form onSubmit={e=>{e.preventDefault();void submit('/selection',{version_id:version.id,identity_hash:c.identity_hash,reason:reason.trim()},t('已保存母体选择。','Parent selection saved.'));}}>
       <h3>{t('人工母体选择','Manual parent selection')}</h3>{selection&&<p>{t('已登记的理由','Saved rationale')} · {selection.reason}</p>}
       <label>{t('选择理由','Selection rationale')}<input required maxLength={500} value={reason} onChange={e=>setReason(e.target.value)}/></label><button disabled={!reason.trim()||busy}>{t('保存母体选择','Save parent selection')}</button></form>
-    <Admet key={c.identity_hash} localAvailable={admetAvailable} base={base} version={version.id} candidate={c} results={admetResults} submit={submit} busy={busy} t={t}/>
-    <details><summary>{t('确定性化学编辑','Deterministic chemical editing')}</summary>
+    {['admet','overview','research'].includes(view)&&<Admet key={c.identity_hash} localAvailable={admetAvailable} base={base} version={version.id} candidate={c} results={admetResults} submit={submit} busy={busy} t={t}/>}
+    {['syncraft','overview','research'].includes(view)&&<details><summary>{t('确定性化学编辑','Deterministic chemical editing')}</summary>
       {!chosen?<p>{t('该分子没有适用于已核验编辑规则的位点。','No sites qualify under the verified editing rules.')}</p>:
        <form onSubmit={e=>{e.preventDefault();void submit('/edits',{version_id:version.id,identity_hash:c.identity_hash,origin:editOrigin,rule:chosen.rule,atom_index:chosen.atom_index},t('衍生物及母子关系已登记。','Derivative and lineage saved.'));}}>
        <label>{t('编辑来源','Edit origin')}<select value={editOrigin} onChange={e=>setEditOrigin(e.target.value)}><option value="MANUAL">{t('人工选择','Manual selection')}</option><option value="RULE">{t('规则枚举','Rule enumeration')}</option></select></label><label>{t('编辑位点','Editing site')}<select value={chosen.atom_index+':'+chosen.rule} onChange={e=>setSite(e.target.value)}>{sites.map(s=><option key={s.atom_index+':'+s.rule} value={s.atom_index+':'+s.rule}>{t('原子索引','Atom index')} {s.atom_index} · {ruleName(s.rule)}</option>)}</select></label>
        <button disabled={busy}>{t('执行规则编辑','Apply rule edit')}</button></form>}
-      {derivatives.filter(d=>d.parent_identity_hash===c.identity_hash).map((d,i)=><DerivativeView key={d.child_identity_hash+i} record={d} t={t}/>)}</details>
+      {derivatives.filter(d=>d.parent_identity_hash===c.identity_hash).map((d,i)=><DerivativeView key={d.child_identity_hash+i} record={d} t={t}/>)}</details>}
   </div>;
 }
