@@ -36,12 +36,11 @@ if (!$DataRoot) {$DataRoot=Join-Path $WorkspaceRoot 'runtime/artifacts'}
 if (![IO.Path]::IsPathRooted($DataRoot)) {throw 'CPU instance directory must be absolute.'}
 $DataRoot=[IO.Path]::GetFullPath($DataRoot)
 if(!$DataRoot.StartsWith($WorkspaceRoot.TrimEnd('\','/')+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){throw 'Artifact directory must be inside the unified workspace.'}
-for($part=[IO.DirectoryInfo]::new($DataRoot);$null -ne $part; $part=$part.Parent) {
-  if ($part.Exists -and ($part.Attributes -band [IO.FileAttributes]::ReparsePoint)) {throw 'Indirect artifact directory rejected.'}
-}
+Assert-UnifiedPath $DataRoot
 if ($DataRoot -eq $projectRoot -or $DataRoot -eq [IO.Path]::GetPathRoot($DataRoot)) {throw 'Select an isolated data directory.'}
 New-Item -ItemType Directory -Force -Path $DataRoot | Out-Null
 $marker=Join-Path $DataRoot '.assign-cpu-instance'
+Assert-UnifiedPath $marker
 if (!(Test-Path -LiteralPath $marker)) {
   if (Get-ChildItem -Force -LiteralPath $DataRoot | Select-Object -First 1) {throw 'Use an empty dedicated CPU instance directory.'}
   [IO.File]::WriteAllText($marker,'ASSIGN_LOCAL_CPU_V1')

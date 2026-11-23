@@ -22,12 +22,14 @@ if($WebPort -eq $ApiPort -or $DatabasePort -in @($ApiPort,$WebPort) -or $WebPort
 if($DatabaseName -notmatch '^[a-z][a-z0-9_]+$' -or $DatabaseName -in @('postgres','template0','template1','assign','assign_m1') -or $AppRole -notmatch '^[a-z][a-z0-9_]+$'){throw 'Invalid isolated database configuration.'}
 $runtime=Join-Path $root 'runtime'
 $journal=Join-Path $runtime 'service'
+Assert-UnifiedPath $journal
 [IO.Directory]::CreateDirectory($journal)|Out-Null
 if(!$PgBin){$PgBin=Join-Path $root 'environments/postgresql/bin'}
 if($ManagedDatabase -and $Action -ne 'Verify') {
     & (Join-Path $PSScriptRoot 'unified-postgres.ps1') -Action Start -WorkspaceRoot $root -PgBin $PgBin -Port $DatabasePort
 }
 if($SettingsFile){
+    Assert-UnifiedPath $SettingsFile
     $trusted=Get-Content -Raw -LiteralPath $SettingsFile|ConvertFrom-Json
     $keys=@('ASSIGN_PLIP_PYTHON','ASSIGN_PLIP_WSL_DISTRO','ASSIGN_PLIP_WSL_PYTHON','ASSIGN_ADMET_PYTHON','ASSIGN_ADMET_WSL_DISTRO','ASSIGN_ADMET_WSL_PYTHON','ASSIGN_REPORT_CJK_FONT')
     foreach($prop in $trusted.psobject.Properties){
@@ -65,6 +67,7 @@ function Ready([int]$number) {
 }
 function EnsureRole([string]$Role,[int]$number) {
     $receipt=Join-Path $journal "$Role.json"
+    Assert-UnifiedPath $receipt
     $listener=PortOwner $number
     if($listener -gt 0){
         if(!(Test-Path -LiteralPath $receipt)){throw "Port $number is occupied outside this launcher."}
@@ -80,7 +83,11 @@ function EnsureRole([string]$Role,[int]$number) {
                   '-WebPort',[string]$WebPort,'-ApiPort',[string]$ApiPort)
         $stamp=[DateTime]::UtcNow.ToString('yyyyMMddHHmmssfff')
         $exe=(Get-Process -Id $PID).Path
-        $proc=Start-Process -FilePath $exe -ArgumentList $params -WorkingDirectory $repo -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $journal "$Role-$stamp.out") -RedirectStandardError (Join-Path $journal "$Role-$stamp.err")
+        $stdout=Join-Path $journal "$Role-$stamp.out"
+        $stderr=Join-Path $journal "$Role-$stamp.err"
+        Assert-UnifiedPath $stdout
+        Assert-UnifiedPath $stderr
+        $proc=Start-Process -FilePath $exe -ArgumentList $params -WorkingDirectory $repo -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
         $old=[PSCustomObject]@{role=$Role;pid=$proc.Id;started=$proc.StartTime.ToUniversalTime().Ticks.ToString();port=$number;repo=$repo}
         $old | ConvertTo-Json | Set-Content -LiteralPath $receipt
     }

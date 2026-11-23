@@ -1,3 +1,20 @@
+function Assert-UnifiedPath {
+    param([Parameter(Mandatory)][string]$Path)
+    $item = [IO.Path]::GetFullPath($Path)
+    while ($item) {
+        try {
+            $attrs = [IO.File]::GetAttributes($item)
+            if ($attrs -band [IO.FileAttributes]::ReparsePoint) {
+                throw 'Indirect unified runtime path rejected.'
+            }
+        } catch {
+            $reason = $_.Exception.GetBaseException()
+            if ($reason -isnot [IO.FileNotFoundException] -and $reason -isnot [IO.DirectoryNotFoundException]) { throw }
+        }
+        $item = [IO.Path]::GetDirectoryName($item)
+    }
+}
+
 function Set-UnifiedEnvironment {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$WorkspaceRoot)
@@ -14,11 +31,7 @@ function Set-UnifiedEnvironment {
     }
     foreach ($name in $locations.Keys) {
         $path = Join-Path $cache $locations[$name]
-        for ($part=[IO.DirectoryInfo]::new($path); $null -ne $part; $part=$part.Parent) {
-            if ($part.Exists -and ($part.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-                throw 'An indirect workspace or cache path was rejected.'
-            }
-        }
+        Assert-UnifiedPath $path
         [IO.Directory]::CreateDirectory($path) | Out-Null
         [Environment]::SetEnvironmentVariable($name,$path,'Process')
     }

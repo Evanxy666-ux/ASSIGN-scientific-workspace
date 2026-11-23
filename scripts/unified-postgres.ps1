@@ -13,10 +13,9 @@ $PgBin=(Resolve-Path -LiteralPath $PgBin).Path
 $runtime=Join-Path $root 'runtime/postgres'
 $data=Join-Path $runtime 'data'
 $marker=Join-Path $runtime 'unified-cluster.json'
-foreach ($p in $runtime,$data,$marker) {
-    if (Test-Path -LiteralPath $p) {
-        if ((Get-Item -Force -LiteralPath $p).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Indirect cluster location rejected.' }
-    }
+foreach ($p in $runtime,$data,$marker,(Join-Path $runtime 'server.log')) { Assert-UnifiedPath $p }
+foreach ($name in 'pg_hba.conf','pg_ident.conf','postgresql.conf','postgresql.auto.conf','postmaster.pid','postmaster.opts','PG_VERSION') {
+    Assert-UnifiedPath (Join-Path $data $name)
 }
 if ($Port -in @(5432,15432,18770,18771,19770,19771,19872,19880,19881)) {throw 'Choose an isolated PostgreSQL port.'}
 function CheckExit([string]$Label) {if($LASTEXITCODE -ne 0){throw "$Label failed (exit $LASTEXITCODE)."}}
