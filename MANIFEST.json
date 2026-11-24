@@ -1,6 +1,6 @@
 {
   "format": "ASSIGN-unified-source-v1",
-  "status": "M1.7 scientific evidence workspace",
+  "status": "M1.7.1 structural visualization and scientific interaction",
   "source_freeze": "c6a993922a54e5637a61f017950aa2239e964243",
   "m1_baseline": "1e679cccff4589f7c316eb4a1a9086fdf8026af9",
   "files": [
@@ -51,8 +51,8 @@
     },
     {
       "path": "THIRD_PARTY_NOTICES.md",
-      "bytes": 6135,
-      "sha256": "b934e5f9f5020185b43faa53ab883baa407fc5f43d6798261d0ca70a3130c733"
+      "bytes": 7415,
+      "sha256": "7dc6726415ce177ffecbb955ee7294299b1162588cf6ba062ac9fd91b0cc97c9"
     },
     {
       "path": "docs/ARCHITECTURE.md",
@@ -133,6 +133,11 @@
       "path": "docs/M1_6_CASE_LIBRARY.md",
       "bytes": 2934,
       "sha256": "2955a6ba9e3e470df943db85cd7e8e298d4d19148d31a237a7f3102b27b0c12e"
+    },
+    {
+      "path": "docs/M1_7_1_GUIDE_CN.md",
+      "bytes": 1748,
+      "sha256": "1c7639c0c44ed4cfdf620904593f1a3253af917e8d8851546553fa4e2da232b4"
     },
     {
       "path": "docs/M1_INCIDENT_GUIDANCE.md",
@@ -288,6 +293,11 @@
       "path": "scripts/configure_cpu_role.sql",
       "bytes": 4242,
       "sha256": "8671f85d06d92041e24cf03bed0b007d1bf4232da8ac7c0d9a4ed1c1d3e570a3"
+    },
+    {
+      "path": "scripts/import-reviewed-contact-method.py",
+      "bytes": 1381,
+      "sha256": "9eb446c1ec99a751be1ade8e2d48f8de6199635d8adfc6cc38edef84b149a5b1"
     },
     {
       "path": "scripts/import-reviewed-poses.py",
@@ -531,13 +541,18 @@
     },
     {
       "path": "skill_agent_phase1_2/backend/cpu_app.py",
-      "bytes": 14928,
-      "sha256": "7e2d15a3fb99d8a986dc7b2f2b3933240f25f92d2b3a473287007b0a06db012c"
+      "bytes": 15031,
+      "sha256": "4bc07320d615605e8e1fe74cb240f7d89db9fdccd701f3097afcf69a4f8d9dad"
     },
     {
       "path": "skill_agent_phase1_2/backend/cpu_byok.py",
       "bytes": 3409,
       "sha256": "947799f25c21852cd04c72d9a5bc28461de5c1d29366089def71b7dde1e9fd60"
+    },
+    {
+      "path": "skill_agent_phase1_2/backend/cpu_contact_analyses.py",
+      "bytes": 13640,
+      "sha256": "bdbe08a2420418bf41c1c8739557b98cfad350aedc46a5e668b94df2f1104445"
     },
     {
       "path": "skill_agent_phase1_2/backend/cpu_contacts.py",
@@ -561,8 +576,8 @@
     },
     {
       "path": "skill_agent_phase1_2/backend/cpu_evidence_report.py",
-      "bytes": 6602,
-      "sha256": "472c83822e408eabc04d235013604a9093c1d898476d84705e5f36df36e968a5"
+      "bytes": 11274,
+      "sha256": "6c173744e859084b6d152cfe713a88eb5c9f4184cfbbfb82cf3b9caa758e9cec"
     },
     {
       "path": "skill_agent_phase1_2/backend/cpu_fishing.py",
@@ -576,8 +591,8 @@
     },
     {
       "path": "skill_agent_phase1_2/backend/cpu_pose_evidence.py",
-      "bytes": 9779,
-      "sha256": "0a75720ea5f038dbe34797cf180b4575c93e9c91bb888f9aa359c89f0a6257e8"
+      "bytes": 10092,
+      "sha256": "c4d6f33876856fef77a0f3d546875ce6f0a11650ac789308c802ef390e7b921c"
     },
     {
       "path": "skill_agent_phase1_2/backend/cpu_references.py",
@@ -1385,6 +1400,11 @@
       "sha256": "5dc4a64a9b31bd6ac9774e34e242706c7326e33b9b0d8f908885355bcf37d49d"
     },
     {
+      "path": "skill_agent_phase1_2/scientific/contact_comparison.py",
+      "bytes": 5061,
+      "sha256": "d3d59065d0880a0966a395ae1aafb40a62c47484ed3b14364de3dfd927ea328d"
+    },
+    {
       "path": "skill_agent_phase1_2/scientific/contracts.py",
       "bytes": 5133,
       "sha256": "78be36150150ff9e7f307a4e8844e427dda2f8526628eda037e4033ee64a0326"
@@ -1430,9 +1450,24 @@
       "sha256": "9690b50206edc05f25e44880473caf2e21767711a3981b399943824172c2db93"
     },
     {
+      "path": "skill_agent_phase1_2/scientific/experimental_cif.py",
+      "bytes": 4565,
+      "sha256": "30494607fe1e20e1f605d897d4cf28e6ac03c3dc1f3a3f5233d3799516f073d4"
+    },
+    {
       "path": "skill_agent_phase1_2/scientific/fishing_importer.py",
       "bytes": 3980,
       "sha256": "5d50b72d74cfe83676d02e834563e5e550874125b1fc02240bfacbf42f880c47"
+    },
+    {
+      "path": "skill_agent_phase1_2/scientific/geometry_contacts.py",
+      "bytes": 7325,
+      "sha256": "bb6f412e028040f15ba664a0f3be19d2ade978479423aecd2b30cb7855de1b91"
+    },
+    {
+      "path": "skill_agent_phase1_2/scientific/geometry_worker.py",
+      "bytes": 2457,
+      "sha256": "b52abf3c40b87e4c841d6312c631a3eaec58845f6bfadd6e94ec52833a66c576"
     },
     {
       "path": "skill_agent_phase1_2/scientific/independent_provenance.py",
@@ -1845,6 +1880,11 @@
       "sha256": "db4cd3858625f0fa344d2354b60179b1e3a736783e2c07770acf6e73f4d97fa1"
     },
     {
+      "path": "skill_agent_phase1_2/tests/test_reviewed_contacts.py",
+      "bytes": 9119,
+      "sha256": "6bb1e29e6d124b0bb378764b7aa69f5824b47dba8779acd927c73f5caf873ad6"
+    },
+    {
       "path": "skill_agent_phase1_2/web/app/admet/page.tsx",
       "bytes": 135,
       "sha256": "87483ae3efd73622084906e0c8fb1620b7878a6f54ce77529d6b3df58b6ff8d0"
@@ -2071,18 +2111,18 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/case-browser.tsx",
-      "bytes": 7102,
-      "sha256": "4021a7ec3e214cb8b2736b41f8b1ab4ab02043a5b0ef6aacb056319bc85ba0c5"
+      "bytes": 8237,
+      "sha256": "7fc10cf35be7bc90db594266265a3ae217f193dfe309b6b140fe56495383410c"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/chemistry-view.tsx",
-      "bytes": 10421,
-      "sha256": "e3f27e3d6b5bb4a39c4bd45bcdd768451e127433ed92da214a5d0ba502973d5d"
+      "bytes": 10636,
+      "sha256": "b1075551947c62bee38655d26b80910cfcbe46a695b62cc465e8a5ec6bcaca7e"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/coordinate-view.tsx",
-      "bytes": 10184,
-      "sha256": "11ab60eab21e8edebe43ae539eb9898e6a38a12b0c9e3c79cc4a401d16d2ad31"
+      "bytes": 8542,
+      "sha256": "3de7ff6338cdf6edb664b356a6b342dad54bf51983cfe12c33f83111ac524278"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/derivative-view.tsx",
@@ -2106,8 +2146,18 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/literature-workspace.tsx",
-      "bytes": 12206,
-      "sha256": "0613cfb0eec62a481064958a88f994011123983ffbea494367b57c9684423529"
+      "bytes": 12966,
+      "sha256": "5cdebb1a2e0c33a4fbf7e6738425a44eba2929ed930f4be610d7faa1ff073385"
+    },
+    {
+      "path": "skill_agent_phase1_2/web/components/local-science/mol-runtime.ts",
+      "bytes": 10812,
+      "sha256": "32527379f82cef208923623895d64f5fbc73bf6d2873e3aae9e1d000a29310ce"
+    },
+    {
+      "path": "skill_agent_phase1_2/web/components/local-science/mol-view.css",
+      "bytes": 1727,
+      "sha256": "d12f6d0e88bb3142c2bf0ef2b55746ef2aaa6b01c611e1e5ff81dfe0591372c6"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/navigation.tsx",
@@ -2115,9 +2165,14 @@
       "sha256": "0963d2989efe30ff538f9a45c9fb38d8bdeedb37572e31e3b3cc459cdd84ad3d"
     },
     {
+      "path": "skill_agent_phase1_2/web/components/local-science/pose-comparison.tsx",
+      "bytes": 12525,
+      "sha256": "7b0df78968a1901c348ead695ef36b910a20cc7ac8af7c6288b04dd7374bce8f"
+    },
+    {
       "path": "skill_agent_phase1_2/web/components/local-science/pose-workspace.tsx",
-      "bytes": 9485,
-      "sha256": "9c5dabfdd9c200baf4f23ff6c130958cfc6b05a874d82cd16b1d957781321df5"
+      "bytes": 13922,
+      "sha256": "ff1104e6c933f5a19bbba1ad57b4947480a8d6270bcc989c17c69dd57f985bc0"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/report-download.tsx",
@@ -2136,8 +2191,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/science-workspace.tsx",
-      "bytes": 24297,
-      "sha256": "2bd58f458d70b532c25726f1932937d4c6c6af4987ca34f6da7b5de9c81e926b"
+      "bytes": 24786,
+      "sha256": "185eb2156718ff877a655f53a1b4a4dfffb7d5ef8e5a136d9da6006f97496721"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/structure-view.tsx",
@@ -2161,8 +2216,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/syncraft-view.tsx",
-      "bytes": 8954,
-      "sha256": "d52892763260a0732665c2f77dafb04097bfbe443020e4ad044fe43269e79ba2"
+      "bytes": 9275,
+      "sha256": "078ba36eb15350cb23ef560fc9cf8e578d5e722e967a3afc23732eefd207fc56"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/workspace.tsx",
@@ -2461,13 +2516,13 @@
     },
     {
       "path": "skill_agent_phase1_2/web/package-lock.json",
-      "bytes": 34234,
-      "sha256": "e54bd142a4f5f189a088b0b623e8a7b69b73cf544b4cc637c04e5d52dede44c7"
+      "bytes": 140847,
+      "sha256": "bb8fb56af3ee1667e33a29e41a3a34ceec8dd1e19bd5ca7f33036469d84072e1"
     },
     {
       "path": "skill_agent_phase1_2/web/package.json",
-      "bytes": 534,
-      "sha256": "51d73ab5853d87463bebc7d8ada2fd507895d15ca0f21c07181a9746c9636d59"
+      "bytes": 559,
+      "sha256": "1c1677c761db73c7392abedf9d5b3ace4760aad467f67046af5c817fa1078b0a"
     },
     {
       "path": "skill_agent_phase1_2/web/tests/platform-session.test.mjs",
@@ -2503,5 +2558,6 @@
   "unified_baseline": "2b442bcd24e892fa815b36ce3428de20806c71c7",
   "m15_baseline": "b755360f9925ea5b541bdee42fbecadc42675353",
   "m16_baseline": "f08b71dccadcb3b485aa2f9e85dac56d5263e296",
-  "m17_baseline": "af20001e1251082874cdf61c2597bb5e1dd60f6f"
+  "m17_baseline": "af20001e1251082874cdf61c2597bb5e1dd60f6f",
+  "m171_baseline": "a7ed9386a56ac11f661807cc15ad2870400be6b1"
 }

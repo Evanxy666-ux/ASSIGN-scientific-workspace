@@ -41,8 +41,14 @@ def report_evidence(conn, rid, version_id):
     limitations = _records(conn, rid, AUDIT, version_id)
     if not poses and not limitations:
         return {}
-    return {"poses":poses, "comparisons":_records(conn,rid,COMPARISON,version_id),
-            "limitations":limitations}
+    result={"poses":poses, "comparisons":_records(conn,rid,COMPARISON,version_id),"limitations":limitations}
+    for name,kind in (("method_analyses","CPU_POSE_METHOD_RESULT"),
+                      ("method_qualifications","CPU_POSE_METHOD_REVIEW"),
+                      ("method_comparisons","CPU_METHOD_COMPARISON")):
+        rows=_records(conn,rid,kind,version_id)
+        if rows:
+            result[name]=rows
+    return result
 
 
 def import_reviewed(conn, manifest_file, expected_sha256):

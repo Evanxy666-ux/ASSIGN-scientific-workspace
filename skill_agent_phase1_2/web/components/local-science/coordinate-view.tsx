@@ -2,140 +2,92 @@
 import {useEffect,useRef,useState} from 'react';
 import {getFile} from './api-client';
 import type {Translate} from './science-types';
+import type {Mode,MolRuntime,View} from './mol-runtime';
+import viewerPackage from 'molstar/package.json';
+import './mol-view.css';
 
 export type ResidueSite={chain:string;auth_seq_id:number;insertion_code:string};
-const residueKey=(chain:string,pos:number,code:string)=>JSON.stringify([chain,pos,code]);
-export type ContactLine={ligand_serial:number; protein_serial:number; canonical_position:number};
-type Atom={serial:number;x:number;y:number;z:number;name:string;element:string;residue:number;chain:string;insertion:string;ligand:boolean};
-type Model={atoms:Atom[];bonds:[number,number][];trace:[number,number][]};
-const emptyContacts:ContactLine[]=[];
-const emptyResidues:number[]=[];
-
-function parsePdb(pdb:string):Model{
-  const atoms:Atom[]=[], bonds:[number,number][]=[], trace:[number,number][]=[];
-  const ids=new Set<number>(), bondKeys=new Set<string>();
-  let lastCa:Atom|undefined;
-  for(const line of pdb.split(/\r?\n/)){
-    const record=line.slice(0,6).trim();
-    if(record==='TER'){lastCa=undefined;continue;}
-    if(record==='CONECT'){
-      const fields=line.slice(6).match(/.{1,5}/g)?.map(n=>Number(n.trim()))||[];
-      for(const other of fields.slice(1)){
-        const from=fields[0], key=[Math.min(from,other),Math.max(from,other)].join('-');
-        if(from&&other&&from!==other&&!bondKeys.has(key)){bonds.push([from,other]);bondKeys.add(key);}
-      }
-      continue;
-    }
-    if(record!=='ATOM'&&record!=='HETATM')continue;
-    const coords=[30,38,46].map(i=>line.slice(i,i+8).trim());
-    if(coords.some(n=>!/^[-+]?\d+(?:\.\d+)?$/.test(n)))throw Error('Invalid coordinate');
-    const [x,y,z]=coords.map(Number),serial=Number(line.slice(6,11));
-    if(!Number.isInteger(serial)||!serial||ids.has(serial)||atoms.length>=50000)throw Error('Invalid atom');
-    const a={serial,x,y,z,name:line.slice(12,16).trim(),element:line.slice(76,78).trim().toUpperCase(),
-      residue:Number(line.slice(22,26)),chain:line[21],insertion:line[26].trim(),ligand:record==='HETATM'};
-    ids.add(serial);atoms.push(a);
-    if(!a.ligand&&a.name==='CA'){
-      if(lastCa&&a.chain===lastCa.chain&&a.residue===lastCa.residue+1&&Math.hypot(a.x-lastCa.x,a.y-lastCa.y,a.z-lastCa.z)<4.6)
-        trace.push([lastCa.serial,a.serial]);
-      lastCa=a;
-    }
-  }
-  if(!atoms.length||bonds.some(([a,b])=>!ids.has(a)||!ids.has(b)))throw Error('Invalid model');
-  return {atoms,bonds,trace};
+export type ContactLine={ligand_serial:number;protein_serial:number;canonical_position:number;site?:ResidueSite;protein_atom?:string;ligand_atom?:string};
+export type ViewEvidence={label?:string;research?:string;molecule?:string;pose?:string;analysis?:string;method?:string;threshold?:number|null;source?:string};
+const noLinks:ContactLine[]=[];
+export const digestHex=async(data:ArrayBuffer)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),v=>v.toString(16).padStart(2,'0')).join('');
+export function downloadFile(blob:Blob,name:string){
+  const url=URL.createObjectURL(blob),a=document.createElement('a');
+  a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);
 }
-
-type Display={protein:boolean;ligand:boolean;contacts:boolean;zoom:number;focus:boolean};
-const defaultDisplay:Display={protein:true,ligand:true,contacts:true,zoom:1,focus:false};
-function draw(canvas:HTMLCanvasElement,model:Model,yaw:number,pitch:number,view:Display,links:ContactLine[],residues:number[],active:number|null,sites?:ResidueSite[],selected?:ResidueSite){
-  const context=canvas.getContext('2d');if(!context)return;
-  const ctx:CanvasRenderingContext2D=context;
-  const {atoms}=model,ligand=atoms.filter(a=>a.ligand);
-  const focused=selected?atoms.filter(a=>!a.ligand&&a.chain===selected.chain&&a.residue===selected.auth_seq_id&&a.insertion===selected.insertion_code):[];
-  const centerAtoms=focused.length?focused:view.focus&&ligand.length?ligand:atoms;
-  const center=centerAtoms.reduce((p,a)=>[p[0]+a.x,p[1]+a.y,p[2]+a.z],[0,0,0]).map(v=>v/centerAtoms.length);
-  const radius=Math.max(4,...centerAtoms.map(a=>Math.hypot(a.x-center[0],a.y-center[1],a.z-center[2])));
-  const scale=(view.focus||focused.length?152:181)*view.zoom/(focused.length?Math.max(10,radius):radius);
-  const u=yaw*Math.PI/180,v=pitch*Math.PI/180,cu=Math.cos(u),su=Math.sin(u),cv=Math.cos(v),sv=Math.sin(v);
-  const points=atoms.map(a=>{
-    const x=a.x-center[0],y=a.y-center[1],z=a.z-center[2],rotZ=-x*su+z*cu;
-    return {...a,sx:360+scale*(x*cu+z*su),sy:210-scale*(y*cv-rotZ*sv),depth:y*sv+rotZ*cv};
-  }).sort((a,b)=>a.depth-b.depth);
-  const index=new Map(points.map(p=>[p.serial,p]));
-  ctx.fillStyle='#f1f7f6';ctx.fillRect(0,0,720,420);ctx.lineCap='round';
-  function segment(from:number,to:number,color:string,width:number){
-    const a=index.get(from),b=index.get(to);if(!a||!b)return;
-    ctx.strokeStyle=color;ctx.lineWidth=width;ctx.beginPath();ctx.moveTo(a.sx,a.sy);ctx.lineTo(b.sx,b.sy);ctx.stroke();
-  }
-  function dot(x:number,y:number,r:number,color:string){
-    ctx.fillStyle=color;ctx.beginPath();ctx.arc(x,y,r,0,2*Math.PI);ctx.fill();
-  }
-  if(view.protein){
-    for(const p of points)if(!p.ligand)dot(p.sx,p.sy,p.name==='CA'?1.8:0.8,p.name==='CA'?'#3c676c':'#b8cece');
-    for(const [a,b] of model.trace)segment(a,b,'#4c7d80',2.3);
-    if(view.contacts){
-      const marked=new Set(residues);
-      const markedSites=new Set(sites?.map(r=>residueKey(r.chain,r.auth_seq_id,r.insertion_code)));
-      for(const p of points)if(!p.ligand&&p.name==='CA'&&(sites?markedSites.has(residueKey(p.chain,p.residue,p.insertion)):marked.has(p.residue)))dot(p.sx,p.sy,4.5,'#13668f');
-    }
-  }
-  if(view.ligand){
-    for(const [a,b] of model.bonds)if(index.get(a)?.ligand&&index.get(b)?.ligand)segment(a,b,'#775634',2.2);
-    const colors:Record<string,string>={C:'#bd6025',O:'#c73b46',N:'#395eaa',S:'#b88c0a',CL:'#388758'};
-    for(const p of points)if(p.ligand)dot(p.sx,p.sy,3.6,colors[p.element]||'#735544');
-  }
-  if(view.contacts&&view.protein&&view.ligand){
-    for(const l of links){
-      const selected=active===null||active===l.canonical_position;
-      if(!selected)continue;
-      const p=index.get(l.protein_serial);if(!p)continue;
-      ctx.setLineDash([4,3]);segment(l.protein_serial,l.ligand_serial,'#7848ac',2);ctx.setLineDash([]);
-      dot(p.sx,p.sy,3.1,'#13668f');
-    }
-  }
+export function downloadJson(value:unknown,name:string){downloadFile(new Blob([JSON.stringify(value,null,2)],{type:'application/json'}),name);}
+async function verifiedText(path:string,hash:string){
+  if(!/^\/(researches|cases)\/[a-zA-Z0-9-]+\//.test(path)||path.includes('..')||/[?#\\]/.test(path))throw Error('Invalid local structure resource');
+  const r=await getFile(path);
+  if(!/^[a-f\d]{64}$/.test(hash)||r.headers.get('X-Content-SHA256')!==hash)throw Error('Artifact digest mismatch');
+  const bytes=await r.arrayBuffer();
+  if(bytes.byteLength>16*1024*1024||await digestHex(bytes)!==hash)throw Error('Structure size or digest check failed');
+  return new TextDecoder('utf-8',{fatal:true}).decode(bytes);
 }
-
-export function CoordinateView({path,expected,t,links=emptyContacts,residues=emptyResidues,active=null,auto=false,sites,selected}:{
-  path:string;expected:string;t:Translate;links?:ContactLine[];residues?:number[];active?:number|null;auto?:boolean;sites?:ResidueSite[];selected?:ResidueSite}){
-  const [requested,setRequested]=useState(auto),[revision,setRevision]=useState(0);
-  const [model,setModel]=useState<Model|null>(null),[error,setError]=useState(false);
-  const [yaw,setYaw]=useState(0),[pitch,setPitch]=useState(0),[view,setView]=useState<Display>(defaultDisplay);
-  const canvas=useRef<HTMLCanvasElement>(null),drag=useRef<{x:number;y:number;yaw:number;pitch:number}|null>(null);
+type Props={path:string;expected:string;t:Translate;links?:ContactLine[];residues?:number[];active?:number|null;auto?:boolean;sites?:ResidueSite[];selected?:ResidueSite;coordinates?:{path:string;sha:string};evidence?:ViewEvidence;compact?:boolean};
+export function CoordinateView(props:Props){
+  return <BoundViewer key={[props.path,props.expected,props.coordinates?.sha].join(':')} {...props}/>;
+}
+function BoundViewer({path,expected,t,links=noLinks,active=null,auto=false,selected,coordinates,evidence,compact}:Props){
+  const [requested,setRequested]=useState(auto),[revision,retry]=useState(0);
+  const [run,setRun]=useState<MolRuntime|null>(null),[error,setError]=useState(''),[problem,setProblem]=useState('');
+  const [mode,setMode]=useState<Mode>('cartoon'),[surface,setSurface]=useState(false),[show,setShow]=useState(true),[view,setView]=useState<View>('whole');
+  const [receipt,setReceipt]=useState<Record<string,unknown>|null>(null),[busy,setBusy]=useState(false);
+  const host=useRef<HTMLDivElement>(null),canvas=useRef<HTMLCanvasElement>(null),current=useRef<MolRuntime|null>(null);
+  const queue=useRef<Promise<void>>(Promise.resolve());
+  const selection=selected?JSON.stringify(selected):'',lines=JSON.stringify(links);
+  const cifPath=coordinates?.path,cifSha=coordinates?.sha;
   useEffect(()=>{
-    let current=true;
-    setModel(null);setError(false);
-    if(requested)void (async()=>{
-      try{
-        const r=await getFile(path);
-        if(!/^[0-9a-f]{64}$/.test(expected)||r.headers.get('X-Content-SHA256')!==expected)throw Error('Digest mismatch');
-        const buf=await r.arrayBuffer();if(buf.byteLength>5000000)throw Error('Size limit');
-        const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',buf)),v=>v.toString(16).padStart(2,'0')).join('');
-        if(hash!==expected)throw Error('Digest mismatch');
-        const data=parsePdb(new TextDecoder('utf-8',{fatal:true}).decode(buf));
-        if(current)setModel(data);
-      }catch{if(current)setError(true);}
-    })();
-    return ()=>{current=false;};
-  },[requested,revision,path,expected]);
-  useEffect(()=>{if(canvas.current&&model)draw(canvas.current,model,yaw,pitch,view,links,residues,active,sites,selected);},[model,yaw,pitch,view,links,residues,active,sites,selected]);
-  return <div className="coord">
-    {(!requested||error)&&<button type="button" onClick={()=>{setRequested(true);setRevision(n=>n+1);}}>{t('查看已核验的三维坐标','View verified 3D coordinates')}</button>}
-    {requested&&!model&&!error&&<p role="status">{t('正在核验结构坐标…','Verifying coordinates…')}</p>}
-    {error&&<p className="error" role="alert">{t('坐标文件读取或校验失败。','The coordinate file could not be read or verified.')}</p>}
-    {model&&<figure style={{margin:'12px 0'}}>
-      <canvas ref={canvas} width={720} height={420} data-testid="verified-coordinate-preview" data-yaw={yaw} data-pitch={pitch}
-        aria-label={t('可旋转的蛋白与配体原子坐标。下方滑块可用键盘操作。','Rotatable protein and ligand coordinates. Use the sliders for keyboard control.')}
-        style={{width:'100%',maxWidth:850,height:'auto',touchAction:'none',cursor:'grab',borderRadius:10}}
-        onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);drag.current={x:e.clientX,y:e.clientY,yaw,pitch};}}
-        onPointerMove={e=>{const p=drag.current;if(p){setYaw(Math.round(((p.yaw+(e.clientX-p.x)*.6+540)%360+360)%360-180));setPitch(Math.max(-90,Math.min(90,Math.round(p.pitch+(e.clientY-p.y)*.5))));}}}
-        onPointerUp={()=>{drag.current=null;}} onLostPointerCapture={()=>{drag.current=null;}}/>
-      <figcaption>{model.atoms.length} {t('个原子 · 青色为蛋白 Cα 轨迹，配体按元素着色。','atoms · Teal shows the protein Cα trace. Ligand atoms are colored by element.')}{links.length>0&&t(' 紫色虚线为 PLIP 记录的原子对。',' Purple dashes connect PLIP atom pairs.')}</figcaption>
-      <div className="inline">{(['protein','ligand','contacts','focus'] as const).map((key,i)=>
-        <label key={key} style={{display:'inline-flex',alignItems:'center',gap:5}}><input style={{width:'auto'}} type="checkbox" checked={view[key]} onChange={e=>setView({...view,[key]:e.target.checked})}/>
-          {[t('蛋白','Protein'),t('配体','Ligand'),t('接触','Contacts'),t('聚焦配体','Focus on ligand')][i]}</label>)}</div>
-      <div className="fields"><label>{t('水平旋转','Horizontal rotation')} ({yaw}°)<input type="range" min="-180" max="180" step="1" value={yaw} onChange={e=>setYaw(Number(e.target.value))}/></label>
-        <label>{t('垂直旋转','Vertical rotation')} ({pitch}°)<input type="range" min="-90" max="90" step="1" value={pitch} onChange={e=>setPitch(Number(e.target.value))}/></label>
-        <label>{t('缩放','Zoom')} ({view.zoom.toFixed(1)}×)<input type="range" min=".5" max="3" step=".1" value={view.zoom} onChange={e=>setView({...view,zoom:Number(e.target.value)})}/></label></div>
-      <button type="button" className="quiet" onClick={()=>{setYaw(0);setPitch(0);setView(defaultDisplay);}}>{t('重置视角','Reset view')}</button>
-    </figure>}
-  </div>;
+    const ctl=new AbortController();let instance:MolRuntime|undefined;
+    setError('');setRun(null);setReceipt(null);
+    if(requested)void(async()=>{
+      const [mod,pdb,cif]=await Promise.all([import('./mol-runtime'),verifiedText(path,expected),cifPath&&cifSha?verifiedText(cifPath,cifSha):Promise.resolve(null)]);
+      if(ctl.signal.aborted||!canvas.current||!host.current)return;
+      instance=await mod.startViewer(canvas.current,host.current,cif??pdb,pdb,!!cif,evidence?.label||'Protein–ligand complex',ctl.signal);
+      if(ctl.signal.aborted){instance.close();return;}current.current=instance;setRun(instance);
+    })().catch(e=>{if(!ctl.signal.aborted)setError(e instanceof Error?e.message:'Structure unavailable');});
+    return()=>{ctl.abort();current.current=null;instance?.close();};
+  },[path,expected,cifPath,cifSha,requested,revision,evidence?.label]);
+  function command(fn:(r:MolRuntime)=>Promise<void>){
+    const r=current.current;if(!r)return;
+    queue.current=queue.current.catch(()=>{}).then(async()=>{if(current.current===r)await fn(r);}).catch(()=>{if(current.current===r)setProblem(t('视图更新失败。','View update failed.'));});
+  }
+  useEffect(()=>{if(run)command(r=>r.display(mode,surface));},[run,mode,surface]);
+  useEffect(()=>{if(run)command(r=>r.contacts(show?JSON.parse(lines):[]));},[run,show,lines]);
+  useEffect(()=>{if(run){const s=selection?JSON.parse(selection):undefined;const serial=active===null?undefined:(JSON.parse(lines) as ContactLine[]).find(l=>l.canonical_position===active)?.protein_serial;command(r=>r.select(s,serial));if(s||serial)setView('residue');}},[run,selection,active,lines]);
+  const focus=(v:View)=>{if(run){run.focus(v);setView(v);}};
+  async function capture(){
+    if(!run||busy)return;setBusy(true);setProblem('');setReceipt(null);
+    try{
+      await queue.current;
+      const {uri,width,height,camera}=await run.png(),raw=atob(uri.split(',')[1]),bytes=Uint8Array.from(raw,c=>c.charCodeAt(0)),sha=await digestHex(bytes.buffer);
+      if(current.current!==run)return;
+      const meta={...evidence,resource:path,structure_sha256:cifSha||expected,scope_sha256:expected,ligand_instance:run.ligandIdentity,model:1,renderer:'Mol* '+viewerPackage.version,secondary_structure_source:run.secondarySource,view,representation:mode,surface,contact_lines:show?links:[],selected_residue:selected||null,canonical_position:active,camera,width,height,png_sha256:sha,utc:new Date().toISOString(),alignment:'none'};
+      setReceipt(meta);downloadFile(new Blob([bytes],{type:'image/png'}),'ASSIGN-'+(evidence?.molecule||'complex')+'-'+view+'-'+sha.slice(0,10)+'.png');
+    }catch(e){if(current.current===run)setProblem(e instanceof Error?e.message:'Export failed');}
+    finally{if(current.current===run)setBusy(false);}
+  }
+  return <section className={'mol-pane'+(compact?' compact':'')} aria-label={evidence?.label||t('复合物查看器','Complex viewer')}>
+    {!requested&&<button onClick={()=>setRequested(true)}>{t('查看已核验的三维坐标','View verified 3D coordinates')}</button>}
+    {requested&&<><div ref={host} className="mol-viewport" onContextMenu={e=>e.preventDefault()}>
+      <canvas ref={canvas} data-testid="verified-coordinate-preview" data-state={run?'ready':error?'error':'loading'} aria-label={evidence?.label||'Protein–ligand structure'} />
+      {!run&&<div role={error?'alert':'status'} className="mol-status">{error||t('正在载入结构','Loading structure')}{error&&<button onClick={()=>retry(i=>i+1)}>{t('重试','Retry')}</button>}</div>}
+    </div>
+    <fieldset disabled={!run||busy} className="mol-toolbar">
+      <legend className="mol-sr">{t('相机和表示','Camera and representations')}</legend>
+      <button type="button" onClick={()=>focus('whole')}>{t('全景 / 复位','Whole / reset')}</button>
+      <button type="button" onClick={()=>focus('pocket')}>{t('口袋','Pocket')}</button>
+      {links.length>0&&<button type="button" onClick={()=>focus('interactions')}>{t('接触特写','Interaction focus')}</button>}
+      <button type="button" onClick={()=>focus('ligand')}>{t('配体','Ligand')}</button>
+      <select aria-label={t('蛋白表示','Protein representation')} value={mode} onChange={e=>setMode(e.target.value as Mode)}><option value="cartoon">Cartoon</option><option value="ball-and-stick">Ball &amp; stick</option><option value="backbone">Backbone</option></select>
+      <select aria-label={t('聚焦链','Focus chain')} value="" onChange={e=>run?.focusChain(e.target.value)}><option value="">{t('链','Chain')}</option>{run?.chains.map(c=><option key={c} value={c}>{c||'∅'}</option>)}</select>
+      <label><input type="checkbox" checked={surface} onChange={e=>setSurface(e.target.checked)}/>{t('表面','Surface')}</label>
+      {links.length>0&&<label><input type="checkbox" checked={show} onChange={e=>setShow(e.target.checked)}/>{t('接触线','Contacts')}</label>}
+      <button type="button" onClick={()=>void capture()}>{t('导出 PNG','Export PNG')}</button>
+    </fieldset>
+    {error&&path.startsWith('/researches/')&&<a download href={'/api/v1'+(cifPath||path)}>{t('下载结构','Download structure')}</a>}
+    {receipt&&<button type="button" onClick={()=>downloadJson(receipt,'ASSIGN-figure-'+String(receipt.png_sha256).slice(0,12)+'.json')}>{t('下载图件来源','Download figure manifest')}</button>}
+    {problem&&<p role="alert">{problem}</p>}</>}
+  </section>;
 }
+

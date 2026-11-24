@@ -1,0 +1,157 @@
+import {PluginContext} from 'molstar/lib/mol-plugin/context';
+import {DefaultPluginSpec} from 'molstar/lib/mol-plugin/spec';
+import {PluginConfig} from 'molstar/lib/mol-plugin/config';
+import {Structure, StructureElement, StructureProperties as P, Unit} from 'molstar/lib/mol-model/structure';
+import {OrderedSet} from 'molstar/lib/mol-data/int';
+import {setSubtreeVisibility} from 'molstar/lib/mol-plugin/behavior/static/state';
+import {Color} from 'molstar/lib/mol-util/color';
+
+import type {ContactLine, ResidueSite} from './coordinate-view';
+
+export type Mode = 'cartoon'|'ball-and-stick'|'backbone';
+export type View = 'whole'|'pocket'|'ligand'|'residue'|'interactions';
+
+/** The reviewed PDB view supplies the exact instance scope when rendering the deposited mmCIF. */
+function identity(text:string) {
+  const protein=new Set<string>(), ligand=new Set<string>();
+  let models=0;
+  for(const line of text.split(/\r?\n/)){
+    if(line.startsWith('MODEL '))models++;
+    const group=line.slice(0,6).trim();
+    if(group!=='ATOM'&&group!=='HETATM')continue;
+    const name=line.slice(17,20).trim();
+    if(['HOH','DOD','WAT'].includes(name))continue;
+    const chain=line.slice(21,22).trim(), num=Number(line.slice(22,26)), ins=line.slice(26,27).trim();
+    if(!Number.isInteger(num))throw Error('Invalid author residue number');
+    const key=JSON.stringify([chain,num,ins,name]);
+    (group==='ATOM'?protein:ligand).add(key);
+  }
+  if(models>1||!protein.size||ligand.size!==1)throw Error('A unique reviewed ligand instance and receptor are required');
+  return {protein,ligand:[...ligand][0]};
+}
+type Atom = {serial:number; index:number; chain:string; number:number; ins:string; name:string; key:string; atom:string; alt:string; unit:Unit.Atomic};
+function loci(s:Structure, atoms:Atom[]){
+  const groups=new Map<Unit.Atomic,number[]>();
+  for(const a of atoms){const list=groups.get(a.unit)||[];list.push(a.index);groups.set(a.unit,list);}
+  return StructureElement.Loci(s,[...groups].map(([unit,indices])=>({unit,indices:OrderedSet.ofSortedArray(indices as StructureElement.UnitIndex[])})));
+}
+export async function startViewer(canvas:HTMLCanvasElement, host:HTMLDivElement, source:string, pdbScope:string, cif:boolean, label:string, signal:AbortSignal){
+  const scope=identity(pdbScope),plugin=new PluginContext({...DefaultPluginSpec(),actions:[],config:[[PluginConfig.VolumeStreaming.Enabled,false]]});
+  let disposed=false;
+  function check(){if(disposed||signal.aborted)throw Error('Viewer closed');}
+  const close=()=>{if(!disposed){disposed=true;plugin.dispose();}};
+  try{
+    await plugin.init();check();
+    if(!await plugin.initViewerAsync(canvas,host))throw Error('WebGL unavailable');
+    check();
+    plugin.canvas3d!.setProps({renderer:{backgroundColor:Color(0xffffff)},transparentBackground:false,cameraResetDurationMs:0});
+    const raw=await plugin.builders.data.rawData({data:source,label});
+    const tr=await plugin.builders.structure.parseTrajectory(raw,cif?'mmcif':'pdb');
+    if(tr.obj?.data.frameCount!==1)throw Error('Expected one reviewed model');
+    const model=await plugin.builders.structure.createModel(tr);
+    const root=await plugin.builders.structure.createStructure(model,{name:'model',params:{}});
+    const s=root.obj?.data;
+    if(!s)throw Error('Empty structure');
+    const protein:Atom[]=[],ligand:Atom[]=[];
+    for(const unit of s.units){
+      if(!Unit.isAtomic(unit))continue;
+      const at=StructureElement.Location.create(s,unit);
+      for(let i=0;i<unit.elements.length;i++){
+        at.element=unit.elements[i];
+        const chain=P.chain.auth_asym_id(at),number=P.residue.auth_seq_id(at),ins=P.residue.pdbx_PDB_ins_code(at),name=P.atom.auth_comp_id(at);
+        const key=JSON.stringify([chain,number,ins,name]);
+        if(key!==scope.ligand&&!scope.protein.has(key))continue;
+        const entry={chain,number,ins,name,key,atom:P.atom.auth_atom_id(at),alt:P.atom.label_alt_id(at),serial:P.atom.id(at),index:i,unit};
+        (key===scope.ligand?ligand:protein).push(entry);
+      }
+    }
+    if(!ligand.length||!protein.length)throw Error('Reviewed ligand or receptor instance missing in source');
+    const build=plugin.builders.structure;
+    async function component(name:string,atoms:Atom[]){
+      return build.tryCreateComponent(root,{type:{name:'bundle',params:StructureElement.Bundle.fromLoci(loci(s!,atoms))},nullIfEmpty:true,label:name},name);
+    }
+    const prot=await component('Reviewed receptor',protein),lig=await component('Reviewed ligand',ligand);
+    if(!prot||!lig)throw Error('Empty receptor or ligand selection');
+    const reps=new Map<string,string>();
+    const teal=Color(0x44959b);
+    const proteinRep=async(mode:Mode|'molecular-surface')=>{
+      if(!reps.has(mode)){
+        const r=await build.representation.addRepresentation(prot,{type:mode,color:'uniform',colorParams:{value:teal},typeParams:mode==='molecular-surface'?{alpha:0.19}:{}});
+        reps.set(mode,r.ref);
+      }
+    };
+    await proteinRep('cartoon');
+    const translucent=await build.representation.addRepresentation(prot,{type:'cartoon',color:'uniform',colorParams:{value:teal},typeParams:{alpha:0.23}});
+    setSubtreeVisibility(plugin.state.data,translucent.ref,true);
+    await build.representation.addRepresentation(lig,{type:'ball-and-stick',color:'element-symbol',colorParams:{carbonColor:{name:'uniform',params:{value:Color(0xc96c20)}}}});
+    check();
+    const L=loci(s,ligand),all=loci(s,[...protein,...ligand]);
+    let selected:Atom[]=[], marked:string|undefined, pocketRef:string|undefined, distances:string[]=[], cameraView:View='whole',proteinMode:Mode='cartoon',surfaceEnabled=false;
+    const sync=()=>{
+      const pocket=cameraView!=='whole';
+      for(const [kind,ref] of reps)setSubtreeVisibility(plugin.state.data,ref,kind==='molecular-surface'?!surfaceEnabled:kind!==proteinMode||(kind==='cartoon'&&pocket));
+      setSubtreeVisibility(plugin.state.data,translucent.ref,proteinMode!=='cartoon'||!pocket);
+      if(pocketRef)setSubtreeVisibility(plugin.state.data,pocketRef,!pocket);
+    };
+    const focus=(v:View)=>{
+      cameraView=v;sync();
+      const target=v==='whole'?all:v==='residue'&&selected.length?loci(s,selected):L;
+      plugin.managers.camera.focusLoci(target,{durationMs:0,minRadius:v==='pocket'?11:v==='interactions'?9:5,extraRadius:v==='pocket'?3:v==='interactions'?2:0});
+    };
+    focus('whole');
+    return {
+      close,focus,plugin,chains:[...new Set(protein.map(a=>a.chain))],atomCount:protein.length+ligand.length,
+      ligandIdentity:JSON.parse(scope.ligand) as [string,number,string,string],
+      secondarySource:model.obj?.data.properties.structAsymMap && (/^(HELIX |SHEET )/m.test(source)||/_struct_conf\.conf_type_id/.test(source)||/_struct_sheet_range\./.test(source))?'Deposited annotations / Mol* secondary structure assignment':'Mol* secondary structure assignment',
+      async display(mode:Mode,surface:boolean){
+        check();await proteinRep(mode);if(surface)await proteinRep('molecular-surface');check();
+        proteinMode=mode;surfaceEnabled=surface;sync();
+      },
+      focusChain(chain:string){const a=protein.filter(x=>x.chain===chain);if(a.length)plugin.managers.camera.focusLoci(loci(s,a),{durationMs:0});},
+      async select(site?:ResidueSite,serial?:number){
+        check();if(marked){await plugin.build().delete(marked).commit();marked=undefined;}
+        plugin.managers.interactivity.lociHighlights.clearHighlights();selected=[];
+        const target=site||protein.find(a=>a.serial===serial);
+        if(!target)return;
+        const exact='auth_seq_id' in target?{chain:target.chain,number:target.auth_seq_id,ins:target.insertion_code}:target;
+        selected=protein.filter(a=>a.chain===exact.chain&&a.number===exact.number&&a.ins===exact.ins);
+        if(new Set(selected.map(a=>a.unit.id+':'+a.key)).size!==1){selected=[];return;}
+        const mark=await component('Selected residue',selected);
+        if(mark){marked=mark.ref;await build.representation.addRepresentation(mark,{type:'ball-and-stick',color:'element-symbol',colorParams:{carbonColor:{name:'uniform',params:{value:Color(0x526ca8)}}}});}
+        check();focus('residue');
+      },
+      async contacts(rows:ContactLine[]){
+        check();if(pocketRef||distances.length){const update=plugin.build();for(const ref of distances)update.delete(ref);if(pocketRef)update.delete(pocketRef);await update.commit();distances=[];pocketRef=undefined;}
+        const pocketSites=new Set<string>();
+        for(const row of rows){
+          const pa=protein.filter(a=>row.site ? a.chain===row.site.chain && a.number===row.site.auth_seq_id && a.ins===row.site.insertion_code && a.atom===row.protein_atom : a.serial===row.protein_serial),la=ligand.filter(a=>row.site ? a.atom===row.ligand_atom : a.serial===row.ligand_serial);
+          if(pa.length!==1||la.length!==1)continue;
+          pocketSites.add(pa[0].key);
+          const d=await plugin.managers.structure.measurement.addDistance(loci(s,pa),loci(s,la),{visualParams:{visuals:['lines'],linesColor:Color(0x814582)}});
+          if(d)distances.push(d.selection.ref);
+          check();
+        }
+        if(pocketSites.size){
+          const pocket=await component('Evidence-linked residue side chains',protein.filter(a=>pocketSites.has(a.key)));
+          if(pocket){pocketRef=pocket.ref;await build.representation.addRepresentation(pocket,{type:'ball-and-stick',typeParams:{sizeFactor:0.12},color:'element-symbol',colorParams:{carbonColor:{name:'uniform',params:{value:Color(0x71acaa)}}}});sync();}
+        }
+      },
+      async png(){
+        check();const shot=plugin.helpers.viewportScreenshot,view=plugin.canvas3d!;
+        if(!shot)throw Error('PNG export unavailable');
+        const camera=view.camera.getSnapshot(),w=view.webgl.gl.drawingBufferWidth,h=view.webgl.gl.drawingBufferHeight;
+        if(!w||!h)throw Error('Empty WebGL viewport');
+        const width=3200,height=2500;
+        const previous=shot.values,crop=shot.behaviors.relativeCrop.value,cropParams=shot.behaviors.cropParams.value;
+        try{
+          shot.behaviors.values.next({...previous,resolution:{name:'custom',params:{width,height}},format:{name:'png',params:{}},transparent:false});
+          shot.behaviors.cropParams.next({...cropParams,auto:false});shot.resetCrop();
+          const uri=await shot.getImageDataUri();check();
+          if(JSON.stringify(camera)!==JSON.stringify(view.camera.getSnapshot()))throw Error('Camera changed during export');
+          return {uri,width,height,camera};
+        }finally{if(!disposed){shot.behaviors.values.next(previous);shot.behaviors.cropParams.next(cropParams);shot.behaviors.relativeCrop.next(crop);}}
+      }
+    };
+  }catch(e){close();throw e;}
+}
+export type MolRuntime=Awaited<ReturnType<typeof startViewer>>;
