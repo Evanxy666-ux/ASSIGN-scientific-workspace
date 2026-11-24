@@ -1,5 +1,19 @@
 # Unified research workspace
 
+## Research interaction standard
+
+Avoid unnecessary auxiliary labels and explanations.
+Let the layout explain itself.
+
+避免不必要的辅助标签与说明。
+让布局本身发挥解释作用。
+
+Show the current scientific result and primary action first. Group related structures, measures and actions. Use alignment, space and typography to establish hierarchy. Keep repeated labels, decorative badges, raw JSON and internal IDs out of the main view. Open technical receipts through progressive disclosure. Use consistent interaction patterns across tools, persistent research context and stable links to minimize repeated input.
+
+For scientific review preserve units, provenance, prediction versus experiment, method and applicability, observable coverage and accessible control names. Distinguish unavailable data, computation failure, historical replay and measured zero. Follow [root development instructions](../AGENTS.md).
+
+Independent frontend review begins at the ordinary homepage. Record clicks and repeated selections, verify the selected molecule and exported evidence, use keyboard and mobile navigation, and check browser history, multiple tabs, refresh and reopening. Examine the initial viewport and remove duplicated explanatory copy while retaining scientific qualifications. No character-count threshold applies.
+
 The review branch is based on M1 commit `1e679cccff4589f7c316eb4a1a9086fdf8026af9`. The source freeze is `c6a993922a54e5637a61f017950aa2239e964243`. Development, database, artifacts, exports and QA use a separately provisioned workspace. Roll back a development instance by directing its launcher to a previously validated build paired with its database and artifact store. Preserve new work with a logical backup and a verified copy of the store before changing versions.
 
 | User action | Data contract | Qualification |

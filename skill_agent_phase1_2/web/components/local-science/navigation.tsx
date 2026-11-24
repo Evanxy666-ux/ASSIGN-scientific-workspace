@@ -3,6 +3,8 @@ import {useEffect,useRef,useState} from 'react';
 import type {ReactNode} from 'react';
 import {Icon} from '../icons';
 import type {Translate} from './science-types';
+import {scopeKeys,useSearch} from './research-context';
+export {contextEvent} from './research-context';
 
 const routes={
   overview:['研究工作台','Research workspace','dashboard'],
@@ -31,34 +33,36 @@ export function label(view:View,t:Translate){return t(routes[view][0],routes[vie
 export function currentContext(){
   const {search,pathname}=window.location;
   const query=new URLSearchParams(search);
-  const ids=['study','research','source','version'];
+  const ids=['study','research',...scopeKeys];
   const invalid=ids.some(k=>query.has(k)&&(query.getAll(k).length!==1||!query.get(k)?.trim())) ||
     (query.has('study')&&query.has('research')&&query.get('study')!==query.get('research')) ||
-    query.has('run')||query.has('task')||((query.has('source')||query.has('version'))&&!query.get('study')&&!query.get('research'));
+    query.has('run')||query.has('task')||(scopeKeys.some(k=>query.has(k))&&!query.get('study')&&!query.get('research'));
   return {study:query.get('study')||query.get('research')||'',source:query.get('source')||'',version:query.get('version')||'',invalid,pathname,tools:query.get('view')==='tools'};
 }
 export function contextToken(){
   const {pathname,study,source,version,invalid,tools}=currentContext();
   return JSON.stringify([pathname,study,source,version,invalid,tools]);
 }
-export const contextEvent='assign-study-context';
+
 export function scopedDate(value:string|undefined,en:boolean){
   if(!value||!Number.isFinite(Date.parse(value)))return en?'Date unavailable':'时间未登记';
   return new Date(value).toLocaleString(en?'en':'zh-CN');
 }
-export function destination(view:View,study:string){
+export function destination(view:View,study:string,changes:Record<string,string|null>={}){
   const path=view==='overview'?'/':'/'+view;
   if(!study||view==='cases')return path;
   const query=new URLSearchParams({study});
   if(typeof window!=='undefined'){
     const here=new URLSearchParams(window.location.search);
     if(!currentContext().invalid&&(here.get('study')||here.get('research'))===study){
-      for(const key of ['source','version']){const value=here.get(key);if(value)query.set(key,value);}
+      for(const key of [...scopeKeys,'generation','proposal']){const value=here.get(key);if(value)query.set(key,value);}
     }
   }
+  for(const [key,val] of Object.entries(changes))if(val)query.set(key,val);else query.delete(key);
   return path+'?'+query.toString();
 }
 export function Navigation({view,study,studyName,t,en,onLanguage,onStudies,children}:{view:View;study:string;studyName?:string;t:Translate;en:boolean;onLanguage:()=>void;onStudies:()=>void;children:ReactNode}){
+  useSearch();
   const [open,setOpen]=useState(false);
   const menu=useRef<HTMLButtonElement>(null),drawer=useRef<HTMLElement>(null);
   useEffect(()=>{
