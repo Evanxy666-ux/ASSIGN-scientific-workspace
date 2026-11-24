@@ -25,6 +25,28 @@ def csv_cell(value):
     return value
 
 
+def report_summary(snapshot):
+    """Display only evidence captured in the immutable report payload."""
+    if not snapshot:
+        return None
+    screening = snapshot["screening"]
+    admet = snapshot.get("admet_results", [])
+    returns = [r for handoff in snapshot.get("target_fishing", []) for r in handoff["returns"]]
+    records = [*admet, *returns, *snapshot.get("contacts", []), *snapshot.get("derivatives", [])]
+    if snapshot.get("demo"):
+        records.append(snapshot["demo"])
+    sources = {item["provenance"] for item in records if item.get("provenance")}
+    sources.update(c["provenance"] for c in screening["candidates"] if c.get("provenance"))
+    return {
+        "study_name": snapshot["study"]["name"], "source_filename": snapshot["source"]["filename"],
+        "threshold": screening["threshold"], "row_count": screening["row_count"],
+        "qualified": screening["unique_count"], "parents": len(snapshot.get("selections", [])),
+        "derivatives": len(snapshot.get("derivatives", [])), "admet": len(admet),
+        "structures": len(snapshot.get("contacts", [])), "fishing_returns": len(returns),
+        "provenance": sorted(sources)
+    }
+
+
 def render(snapshot,sid,lang):
     en=lang=="en"
     def tr(zh,eng): return eng if en else zh

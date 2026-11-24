@@ -261,11 +261,34 @@ def workspace(conn,rid):
     result={k:[] for k in ("sources","versions","selections","derivatives","contacts","reports","admet_results","contact_comparisons","failures")}
     result["demo"]=None
     kinds={"CPU_FAILURE":"failures","CPU_SOURCE":"sources","CPU_SCREEN":"versions","CPU_SELECTION":"selections","CPU_EDIT":"derivatives","CPU_CONTACTS":"contacts","CPU_REPORT":"reports","CPU_ADMET_RESULT":"admet_results","CPU_CONTACT_COMPARE":"contact_comparisons"}
-    for row in conn.execute("SELECT kind,metadata FROM input_batches WHERE research_id=%s AND kind=ANY(%s) ORDER BY created_at DESC,id DESC",(rid,[*kinds,"CPU_DEMO"])):
+    result["research_id"]=str(rid)
+    for row in conn.execute("""
+            SELECT b.kind,b.metadata,b.created_at,s.payload AS report_snapshot
+            FROM input_batches b LEFT JOIN study_stage_reports s
+              ON b.kind='CPU_REPORT' AND s.research_id=b.research_id AND s.snapshot_id=b.content_sha256
+            WHERE b.research_id=%s AND b.kind=ANY(%s)
+            ORDER BY b.created_at DESC,b.id DESC""", (rid,[*kinds,"CPU_DEMO"])):
         if row["kind"]=="CPU_DEMO":
             result["demo"]=row["metadata"]
         elif row["kind"] in kinds:
-            result[kinds[row["kind"]]].append(row["metadata"])
+            record = row["metadata"]
+            if row["kind"] == "CPU_REPORT":
+                from .cpu_reports import report_summary
+                record = {**record, "created_at": row["created_at"].isoformat(),
+                          "summary": report_summary(row["report_snapshot"])}
+            result[kinds[row["kind"]]].append(record)
+    # Keep the overview lightweight even for handoffs with large returned CSVs.
+    from .cpu_fishing import CONTRACT
+    result["fishing_handoffs"] = conn.execute("""
+        SELECT id::text, manifest->>'version_id' AS version_id, state
+        FROM external_handoffs WHERE research_id=%s AND manifest->>'contract'=%s
+        ORDER BY created_at DESC,id""", (rid, CONTRACT)).fetchall()
+    result["fishing_returns"] = conn.execute("""
+        SELECT id::text, metadata->>'version_id' AS version_id, metadata->>'mol_id' AS mol_id,
+            metadata->>'provenance' AS provenance, metadata->>'source_sha256' AS source_sha256,
+            metadata->>'binding_status' AS binding_status
+        FROM input_batches WHERE research_id=%s AND kind='CPU_FISHING_RETURN'
+        ORDER BY created_at DESC,id""", (rid,)).fetchall()
     from .cpu_guidance import lookup as guidance
     for failure in result["failures"]:
         failure["guidance"] = {lang:guidance(failure["reason"],lang) for lang in ("zh","en")}

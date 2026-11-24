@@ -27,13 +27,31 @@ const routes={
 } as const;
 export type View=keyof typeof routes;
 export function label(view:View,t:Translate){return t(routes[view][0],routes[view][1]);}
+export function currentContext(){
+  const {search,pathname}=window.location;
+  const query=new URLSearchParams(search);
+  const ids=['study','research','source','version'];
+  const invalid=ids.some(k=>query.has(k)&&(query.getAll(k).length!==1||!query.get(k)?.trim())) ||
+    (query.has('study')&&query.has('research')&&query.get('study')!==query.get('research')) ||
+    query.has('run')||query.has('task')||((query.has('source')||query.has('version'))&&!query.get('study')&&!query.get('research'));
+  return {study:query.get('study')||query.get('research')||'',source:query.get('source')||'',version:query.get('version')||'',invalid,pathname,tools:query.get('view')==='tools'};
+}
+export function contextToken(){
+  const {pathname,study,source,version,invalid,tools}=currentContext();
+  return JSON.stringify([pathname,study,source,version,invalid,tools]);
+}
+export const contextEvent='assign-study-context';
+export function scopedDate(value:string|undefined,en:boolean){
+  if(!value||!Number.isFinite(Date.parse(value)))return en?'Date unavailable':'时间未登记';
+  return new Date(value).toLocaleString(en?'en':'zh-CN');
+}
 export function destination(view:View,study:string){
   const path=view==='overview'?'/':'/'+view;
   if(!study)return path;
   const query=new URLSearchParams({study});
   if(typeof window!=='undefined'){
     const here=new URLSearchParams(window.location.search);
-    if((here.get('study')||here.get('research'))===study){
+    if(!currentContext().invalid&&(here.get('study')||here.get('research'))===study){
       for(const key of ['source','version']){const value=here.get(key);if(value)query.set(key,value);}
     }
   }
@@ -63,7 +81,7 @@ export function Navigation({view,study,studyName,t,en,onLanguage,onStudies,child
       <nav aria-label={t('科研导航','Research navigation')}>{groups.map(group=><div className="unified-nav-group" key={group[0]}>{group.map(item=><a key={item} href={destination(item,study)} aria-current={view===item?'page':undefined}><Icon name={routes[item][2]} size={17}/>{label(item,t)}</a>)}</div>)}</nav>
     </aside><div className="research-main"><header className="research-topbar">
       <button className="research-menu" ref={menu} aria-label={t('打开菜单','Open navigation')} aria-controls="research-navigation" aria-expanded={open} onClick={()=>setOpen(true)}>☰</button>
-      <span>{studyName??t('科研工作区','Research')} / <b>{label(view,t)}</b></span>
+      <span className="context-crumb">{studyName??t('科研工作区','Research')} <span aria-hidden="true">/</span> <b>{label(view,t)}</b></span>
       <div className="context-controls"><button onClick={onStudies}>{t('全部研究','Studies')}</button><a href={destination('system',study)}>{t('工具状态','Local tools')}</a><button onClick={onLanguage} lang={en?'zh-CN':'en'}>{en?'中文':'English'}</button></div>
     </header><main id="main" tabIndex={-1}>{children}</main></div></div>;
 }

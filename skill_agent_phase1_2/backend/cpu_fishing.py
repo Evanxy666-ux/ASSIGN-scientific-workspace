@@ -247,9 +247,11 @@ def router(db, mutate):
     api = APIRouter(prefix="/api/v1/researches/{rid}/cpu/fishing/handoffs")
 
     @api.get("")
-    def listing(rid:UUID):
+    def listing(rid:UUID, version_id:UUID | None = None):
         with db.transaction() as conn:
-            return {"items":summary(conn,rid)}
+            if version_id is not None:
+                owned(conn, rid, version_id, "CPU_SCREEN")
+            return {"items":summary(conn,rid,version_id=version_id)}
 
     @api.post("")
     async def create(rid:UUID, body:Parent, request:Request):
