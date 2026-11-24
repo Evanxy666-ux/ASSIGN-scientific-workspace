@@ -3,8 +3,10 @@ import {useEffect,useRef,useState} from 'react';
 import {getFile} from './api-client';
 import type {Translate} from './science-types';
 
+export type ResidueSite={chain:string;auth_seq_id:number;insertion_code:string};
+const residueKey=(chain:string,pos:number,code:string)=>JSON.stringify([chain,pos,code]);
 export type ContactLine={ligand_serial:number; protein_serial:number; canonical_position:number};
-type Atom={serial:number;x:number;y:number;z:number;name:string;element:string;residue:number;chain:string;ligand:boolean};
+type Atom={serial:number;x:number;y:number;z:number;name:string;element:string;residue:number;chain:string;insertion:string;ligand:boolean};
 type Model={atoms:Atom[];bonds:[number,number][];trace:[number,number][]};
 const emptyContacts:ContactLine[]=[];
 const emptyResidues:number[]=[];
@@ -30,7 +32,7 @@ function parsePdb(pdb:string):Model{
     const [x,y,z]=coords.map(Number),serial=Number(line.slice(6,11));
     if(!Number.isInteger(serial)||!serial||ids.has(serial)||atoms.length>=50000)throw Error('Invalid atom');
     const a={serial,x,y,z,name:line.slice(12,16).trim(),element:line.slice(76,78).trim().toUpperCase(),
-      residue:Number(line.slice(22,26)),chain:line[21],ligand:record==='HETATM'};
+      residue:Number(line.slice(22,26)),chain:line[21],insertion:line[26].trim(),ligand:record==='HETATM'};
     ids.add(serial);atoms.push(a);
     if(!a.ligand&&a.name==='CA'){
       if(lastCa&&a.chain===lastCa.chain&&a.residue===lastCa.residue+1&&Math.hypot(a.x-lastCa.x,a.y-lastCa.y,a.z-lastCa.z)<4.6)
@@ -44,14 +46,15 @@ function parsePdb(pdb:string):Model{
 
 type Display={protein:boolean;ligand:boolean;contacts:boolean;zoom:number;focus:boolean};
 const defaultDisplay:Display={protein:true,ligand:true,contacts:true,zoom:1,focus:false};
-function draw(canvas:HTMLCanvasElement,model:Model,yaw:number,pitch:number,view:Display,links:ContactLine[],residues:number[],active:number|null){
+function draw(canvas:HTMLCanvasElement,model:Model,yaw:number,pitch:number,view:Display,links:ContactLine[],residues:number[],active:number|null,sites?:ResidueSite[],selected?:ResidueSite){
   const context=canvas.getContext('2d');if(!context)return;
   const ctx:CanvasRenderingContext2D=context;
   const {atoms}=model,ligand=atoms.filter(a=>a.ligand);
-  const centerAtoms=view.focus&&ligand.length?ligand:atoms;
+  const focused=selected?atoms.filter(a=>!a.ligand&&a.chain===selected.chain&&a.residue===selected.auth_seq_id&&a.insertion===selected.insertion_code):[];
+  const centerAtoms=focused.length?focused:view.focus&&ligand.length?ligand:atoms;
   const center=centerAtoms.reduce((p,a)=>[p[0]+a.x,p[1]+a.y,p[2]+a.z],[0,0,0]).map(v=>v/centerAtoms.length);
   const radius=Math.max(4,...centerAtoms.map(a=>Math.hypot(a.x-center[0],a.y-center[1],a.z-center[2])));
-  const scale=(view.focus?152:181)*view.zoom/radius;
+  const scale=(view.focus||focused.length?152:181)*view.zoom/(focused.length?Math.max(10,radius):radius);
   const u=yaw*Math.PI/180,v=pitch*Math.PI/180,cu=Math.cos(u),su=Math.sin(u),cv=Math.cos(v),sv=Math.sin(v);
   const points=atoms.map(a=>{
     const x=a.x-center[0],y=a.y-center[1],z=a.z-center[2],rotZ=-x*su+z*cu;
@@ -71,7 +74,8 @@ function draw(canvas:HTMLCanvasElement,model:Model,yaw:number,pitch:number,view:
     for(const [a,b] of model.trace)segment(a,b,'#4c7d80',2.3);
     if(view.contacts){
       const marked=new Set(residues);
-      for(const p of points)if(!p.ligand&&p.name==='CA'&&marked.has(p.residue))dot(p.sx,p.sy,3.4,'#13668f');
+      const markedSites=new Set(sites?.map(r=>residueKey(r.chain,r.auth_seq_id,r.insertion_code)));
+      for(const p of points)if(!p.ligand&&p.name==='CA'&&(sites?markedSites.has(residueKey(p.chain,p.residue,p.insertion)):marked.has(p.residue)))dot(p.sx,p.sy,4.5,'#13668f');
     }
   }
   if(view.ligand){
@@ -90,8 +94,8 @@ function draw(canvas:HTMLCanvasElement,model:Model,yaw:number,pitch:number,view:
   }
 }
 
-export function CoordinateView({path,expected,t,links=emptyContacts,residues=emptyResidues,active=null,auto=false}:{
-  path:string;expected:string;t:Translate;links?:ContactLine[];residues?:number[];active?:number|null;auto?:boolean}){
+export function CoordinateView({path,expected,t,links=emptyContacts,residues=emptyResidues,active=null,auto=false,sites,selected}:{
+  path:string;expected:string;t:Translate;links?:ContactLine[];residues?:number[];active?:number|null;auto?:boolean;sites?:ResidueSite[];selected?:ResidueSite}){
   const [requested,setRequested]=useState(auto),[revision,setRevision]=useState(0);
   const [model,setModel]=useState<Model|null>(null),[error,setError]=useState(false);
   const [yaw,setYaw]=useState(0),[pitch,setPitch]=useState(0),[view,setView]=useState<Display>(defaultDisplay);
@@ -112,7 +116,7 @@ export function CoordinateView({path,expected,t,links=emptyContacts,residues=emp
     })();
     return ()=>{current=false;};
   },[requested,revision,path,expected]);
-  useEffect(()=>{if(canvas.current&&model)draw(canvas.current,model,yaw,pitch,view,links,residues,active);},[model,yaw,pitch,view,links,residues,active]);
+  useEffect(()=>{if(canvas.current&&model)draw(canvas.current,model,yaw,pitch,view,links,residues,active,sites,selected);},[model,yaw,pitch,view,links,residues,active,sites,selected]);
   return <div className="coord">
     {(!requested||error)&&<button type="button" onClick={()=>{setRequested(true);setRevision(n=>n+1);}}>{t('查看已核验的三维坐标','View verified 3D coordinates')}</button>}
     {requested&&!model&&!error&&<p role="status">{t('正在核验结构坐标…','Verifying coordinates…')}</p>}

@@ -5,6 +5,8 @@ import type {Generation,Proposal} from './ai-editing';
 import {Chemistry} from './chemistry-view';
 import {useRecord} from './syncraft-data';
 import {ResultPanel} from './syncraft-result';
+import {updateLocation} from './research-context';
+import {currentContext,destination} from './navigation';
 import type {Version,Selection,Derivative,Submit,Translate} from './science-types';
 import type {AdmetResult} from './admet-view';
 
@@ -18,7 +20,7 @@ function navigate(changes:Record<string,string|null>){
   for(const [key,value] of Object.entries(changes)){
     if(value)url.searchParams.set(key,value);else url.searchParams.delete(key);
   }
-  if(url.href!==location.href){history.pushState(null,'',url);window.dispatchEvent(new Event(event));}
+  if(url.href!==location.href){updateLocation(changes);window.dispatchEvent(new Event(event));}
 }
 export function History({rows,t,show}:{rows:Generation[];t:Translate;show:(g:Generation,p:Proposal)=>void}){
   return <section className="panel" data-testid="generation-history"><h2>{t('生成历史','Generation history')}</h2>
@@ -27,7 +29,7 @@ export function History({rows,t,show}:{rows:Generation[];t:Translate;show:(g:Gen
     <p>{g.objective}</p>{g.reason&&<p>{reasonText(g.reason,t)} <code>{g.reason}</code></p>}
     {g.proposals?.map(p=><div key={p.proposal_id}><b>{p.status}</b>{p.reason&&<span>{reasonText(p.reason,t)} <code>{p.reason}</code></span>}{p.receipt&&<button onClick={()=>show(g,p)}>{t('查看结果','View result')}</button>}</div>)}</article>)}</section>;
 }
-type Props={base:string;version:Version;selections:Selection[];derivatives:Derivative[];admetResults:AdmetResult[];admetAvailable:boolean;submit:Submit;busy:boolean;t:Translate;en:boolean};
+type Props={edits?:{generation_id:string;proposal_id:string;child_identity_hash:string}[];base:string;version:Version;selections:Selection[];derivatives:Derivative[];admetResults:AdmetResult[];admetAvailable:boolean;submit:Submit;busy:boolean;t:Translate;en:boolean};
 const tabs=[
  ['comparison','结构比较','Comparison'],['validation','科学验证','Scientific validation'],['admet','ADMET','ADMET'],['exports','导出与候选','Exports & candidates'],
  ['new','新建改构','New generation'],['history','生成历史','Generation history'],['evidence','技术证据','Technical evidence']
@@ -38,22 +40,26 @@ export function SynCraft(props:Props){
   const q=new URLSearchParams(search);
   const [revision,refresh]=useState(0);
   const history=useRecord<{items:Generation[]}>(base+'/syncraft/generations?version_id='+encodeURIComponent(version.id),revision);
-  const parentHash=q.get('parent')??selections.find(s=>version.candidates.some(c=>c.identity_hash===s.identity_hash))?.identity_hash;
+  const parentHash=q.get('candidate')??q.get('parent')??selections.find(s=>version.candidates.some(c=>c.identity_hash===s.identity_hash))?.identity_hash;
   const c=version.candidates.find(c=>c.identity_hash===parentHash);
   const rows=(history.data?.items||[]).filter(g=>g.identity_hash===c?.identity_hash);
   const accepted=rows.flatMap(g=>(g.proposals||[]).filter(p=>p.receipt?.child?.identity&&['ACCEPTED','DUPLICATE','REGISTERED'].includes(p.status)).map(p=>({g,p})));
   const choices=accepted.filter((a,i)=>accepted.findIndex(b=>b.p.receipt?.child?.identity?.full_inchikey===a.p.receipt?.child?.identity?.full_inchikey)===i);
   const explicit=q.has('generation')||q.has('proposal');
-  const item=explicit?accepted.find(a=>a.g.id===q.get('generation')&&a.p.proposal_id===q.get('proposal')):choices[0];
+  const derivativeFor=(g:Generation,p:Proposal)=>props.edits?.find(e=>e.generation_id===g.id&&e.proposal_id===p.proposal_id)?.child_identity_hash||p.receipt?.child?.identity?.identity_hash;
+  const item=explicit?accepted.find(a=>a.g.id===q.get('generation')&&a.p.proposal_id===q.get('proposal')&&(!q.get('derivative')||derivativeFor(a.g,a.p)===q.get('derivative'))):
+    q.get('derivative')?choices.find(a=>derivativeFor(a.g,a.p)===q.get('derivative')):choices[0];
+  const childHash=item?derivativeFor(item.g,item.p):undefined;
   const mode=q.get('mode')??(item?'AI':'LOCAL'),tab=q.get('tab')??(item?'comparison':'new');
-  const invalid=(parentHash&&!c)||(explicit&&history.data&&!item)||['parent','generation','proposal','mode','tab'].some(k=>q.getAll(k).length>1);
-  function select(g:Generation,p:Proposal){navigate({parent:g.identity_hash,generation:g.id,proposal:p.proposal_id,tab:'comparison'});}
-  const reset=()=>navigate({parent:null,generation:null,proposal:null,tab:null,mode:null});
+  const invalid=(parentHash&&!c)||((explicit||q.has('derivative'))&&history.data&&!item)||['parent','generation','proposal','mode','tab'].some(k=>q.getAll(k).length>1);
+  function select(g:Generation,p:Proposal){navigate({candidate:null,parent:g.identity_hash,derivative:derivativeFor(g,p)||null,pose:null,construct:null,generation:g.id,proposal:p.proposal_id,tab:'comparison'});}
+  const reset=()=>navigate({candidate:null,parent:null,derivative:null,pose:null,construct:null,generation:null,proposal:null,tab:null,mode:null});
   return <div className="sc-workbench" data-testid="syncraft-results">
-    <div className="sc-controls"><label>{t('选择母体','Selected parent')}<select aria-label={t('选择母体','Selected parent')} value={c?.identity_hash||''} onChange={e=>navigate({parent:e.target.value,generation:null,proposal:null,tab:null,mode:null})}><option disabled value="">{t('选择合格母体','Choose a qualified parent')}</option>{version.candidates.map(m=><option key={m.identity_hash} value={m.identity_hash}>{m.mol_id}</option>)}</select></label>
+    <div className="sc-controls"><label>{t('选择母体','Selected parent')}<select aria-label={t('选择母体','Selected parent')} value={c?.identity_hash||''} onChange={e=>navigate({candidate:e.target.value,parent:null,derivative:null,pose:null,construct:null,generation:null,proposal:null,tab:null,mode:null})}><option disabled value="">{t('选择合格母体','Choose a qualified parent')}</option>{version.candidates.map(m=><option key={m.identity_hash} value={m.identity_hash}>{m.mol_id}</option>)}</select></label>
       {choices.length>0&&<label>{t('已接纳衍生物','Accepted derivative')}<select aria-label={t('已接纳衍生物','Accepted derivative')} value={item?.p.receipt?.child?.identity?.full_inchikey||''} onChange={e=>{const a=choices.find(x=>x.p.receipt?.child?.identity?.full_inchikey===e.target.value);if(a)select(a.g,a.p);}}><option disabled value="">{t('选择衍生物','Choose derivative')}</option>{choices.map(({p})=>{const key=p.receipt!.child!.identity!.full_inchikey;return <option key={p.proposal_id} value={key}>{key}</option>;})}</select></label>}
       {c&&<small>{selections.some(s=>s.identity_hash===c.identity_hash)?t('已保存的母体选择','Saved parent selection'):t('筛选候选','Screened candidate')} · {choices.length} {t('个已登记衍生物','registered derivatives')}</small>}
     </div>
+    {item&&childHash&&<nav className="actions" aria-label={t('衍生物分析','Derivative analyses')}>{([['admet','ADMET','ADMET'],['literature','参考物比较','Reference comparison'],['constructs','可用结构','Available structures']] as const).map(([view,z,en])=><a key={view} href={destination(view,currentContext().study,{version:version.id,source:version.source_id,parent:item.g.identity_hash,candidate:null,derivative:childHash,pose:null,construct:null,generation:item.g.id,proposal:item.p.proposal_id,tab:view==='literature'?'comparison':null})}>{t(z,en)}</a>)}</nav>}
     {invalid?<div role="alert">{t('此选择与当前研究或筛选版本不一致。','This selection is unavailable in the current study or screening version.')} <button onClick={reset}>{t('恢复已登记结果','Restore saved selection')}</button></div>:
     !c?<p>{t('选择合格分子后可查看改构记录或开始本地编辑。','Select a qualified parent to review results or start editing.')}</p>:
     history.error?<p role="alert">{history.error} <button onClick={()=>refresh(n=>n+1)}>{t('重新读取','Reload')}</button></p>:

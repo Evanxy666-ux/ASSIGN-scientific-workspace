@@ -102,12 +102,14 @@ def _parse_structure(payload):
         raise ValueError("PLIP_STRUCTURE_FORMAT")
     check(len(structure) == 1, "PLIP_EXACTLY_ONE_MODEL_REQUIRED")
     model = structure[0]
-    protein = [c for c in model if c.name == payload["protein_chain"]]
+    # mmCIF may store a ligand in a separate label_asym_id with the same author chain.
+    same_author = [c for c in model if c.name == payload["protein_chain"]]
+    protein = [c for c in same_author if any(r.het_flag == "A" for r in c)]
     check(len(protein) == 1, "PLIP_RECEPTOR_CHAIN_AMBIGUOUS")
     residues = [r for r in protein[0] if r.het_flag == "A"]
     check(0 < len(residues) <= 5000, "PLIP_POLYMER_CHAIN_REQUIRED")
     # Fail closed if a modified amino acid would have been dropped.
-    check(not any(r.het_flag != "A" and gemmi.find_tabulated_residue(r.name).is_amino_acid() for r in protein[0]),
+    check(not any(r.het_flag != "A" and gemmi.find_tabulated_residue(r.name).is_amino_acid() for c in same_author for r in c),
           "PLIP_MODIFIED_POLYMER_UNSUPPORTED")
     selected = [r for c in model if c.name == payload["ligand_chain"] for r in c
                 if r.het_flag != "A" and r.name == payload["ligand_resname"]

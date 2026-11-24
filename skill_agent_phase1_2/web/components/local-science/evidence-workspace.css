@@ -1,0 +1,9 @@
+.evidence-molecules{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(18rem,100%),1fr));gap:1rem;margin-block:1rem}
+.evidence-molecules figure{margin:0;border:1px solid var(--border,#d5dcdf);border-radius:.5rem;padding:1rem}
+.evidence-molecules img{display:block;width:100%;height:clamp(12rem,25vh,20rem);object-fit:contain}
+.evidence-molecules figcaption{margin-top:.6rem;overflow-wrap:anywhere}
+.literature-workspace ol{padding-inline-start:1.5rem}
+.literature-workspace .sc-tabs{margin-bottom:1rem}
+.literature-workspace td,.literature-workspace th{vertical-align:top}
+[data-testid="admet-workspace"] .table-wrap{max-height:58vh;overflow:auto}
+[data-testid="admet-workspace"] thead th{position:sticky;top:0;background:var(--panel,#fff)}

@@ -68,7 +68,7 @@ export default function Workspace({view}:{view:View}){
   }
   function move(id:string){
     const url=new URL(location.href);
-    for(const key of ['study','research','run','task','source','version','view','parent','generation','proposal','mode','tab'])url.searchParams.delete(key);
+    for(const key of ['study','research','run','task','source','version','view','candidate','derivative','construct','pose','reference','parent','generation','proposal','mode','tab'])url.searchParams.delete(key);
     if(id)url.searchParams.set('study',id);
     history.pushState(null,'',url);window.dispatchEvent(new Event(contextEvent));
   }
@@ -117,7 +117,7 @@ export default function Workspace({view}:{view:View}){
   }
   const back=()=>{if(index){move('');}else location.assign('/research');};
   const activity=view==='tasks'||view==='history';
-  const external=view==='literature'||view==='approvals'||view==='replay';
+  const external=view==='approvals'||view==='replay';
   const displayName=study?.display_name||study?.name;
   const guardScope=(children:ReactNode)=>study&&scope&&scope!=='["",""]'?<ScienceWorkspace key={study.id+view+scope} study={study.id} view={view} en={en} admetAvailable={false}>{children}</ScienceWorkspace>:children;
   return <Navigation view={toolsView?'system':view} study={!historical&&study?study.id:''} studyName={!historical?displayName:undefined} en={en} t={t} onStudies={back} onLanguage={language}>
@@ -142,7 +142,7 @@ export default function Workspace({view}:{view:View}){
     </fieldset></form></section>:
     study?<section><div className="study-meta">{!index&&<><strong>{displayName}</strong> · </>}{t('靶点','Target')} <strong>{study.target_accession}</strong>{study.species&&' · '+study.species} · {t('创建于','Created')} {scopedDate(study.created_at,en)}{study.objective&&index&&<p>{study.objective}</p>}</div>
       {activity?guardScope(<Activity mode={view==='tasks'?'tasks':'history'} key={study.id} study={study.id} en={en} t={t}/>):
-       external?guardScope(<section className="panel"><h2>{t('当前可用范围','Current availability')}</h2><p>{view==='literature'?t('此 CPU 实例尚未配置外部文献检索。可在科学证据页审阅本地记录。','External literature retrieval is unconfigured. Review local records in Scientific evidence.'):view==='replay'?t('本地可审阅带来源的合成示例。外部 Boltz-2 结果导入和 GPU 计算尚未启用。','Review the labeled synthetic example locally. External Boltz-2 import and GPU computation are unavailable.'):t('此 CPU 实例的外部计算授权和机构审核尚未配置。','External compute authorization and institutional review are unconfigured in this CPU instance.')}</p><a href={destination(view==='approvals'?'system':'evidence',study.id)}>{view==='approvals'?t('查看工具状态','View tool status'):t('查看科学证据','View scientific evidence')}</a></section>):
+       external?guardScope(<section className="panel"><h2>{t('当前可用范围','Current availability')}</h2><p>{view==='replay'?t('本地可审阅带来源的合成示例。外部 Boltz-2 结果导入和 GPU 计算尚未启用。','Review the labeled synthetic example locally. External Boltz-2 import and GPU computation are unavailable.'):t('此 CPU 实例的外部计算授权和机构审核尚未配置。','External compute authorization and institutional review are unconfigured in this CPU instance.')}</p><a href={destination(view==='approvals'?'system':'evidence',study.id)}>{view==='approvals'?t('查看工具状态','View tool status'):t('查看科学证据','View scientific evidence')}</a></section>):
        <ScienceWorkspace key={study.id+view+scope} view={view} study={study.id} en={en} admetAvailable={caps.some(c=>c.id==='admet'&&c.status==='AVAILABLE')}/>}</section>:
     <section><h2>{t('已保存的研究','Saved studies')}</h2>{!index&&<p>{t('请选择要查看的研究。','Select a study to open this stage.')}</p>}
       {studies.length===0&&<p className="empty">{index?t('暂无研究。选择“新建研究”开始。','No studies yet. Select Create study to begin.'):<a href="/research">{t('前往研究管理创建研究','Create a study in Study management')}</a>}</p>}
