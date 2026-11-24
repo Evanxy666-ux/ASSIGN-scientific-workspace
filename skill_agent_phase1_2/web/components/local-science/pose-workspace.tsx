@@ -61,6 +61,8 @@ export function PoseWorkspace({base,study,view,search,t}:{base:string;study:stri
   const comparable=p&&p.contact_status==='QUALIFIED'?data.poses.filter(x=>x.id!==p.id&&x.contact_status==='QUALIFIED'): [];
   const comparison=comp&&comp.input_ids.includes(p?.id||'')?comp:data.comparisons.find(c=>c.input_ids.includes(p?.id||''));
   return <section className="panel"><h2>{t('结构证据与残基','Structural evidence and residues')}</h2>
+    {(candidate||ref)&&data.poses.length>0&&<button type="button" onClick={()=>updateLocation({candidate:null,reference:null,derivative:null,pose:null,construct:null,generation:null,proposal:null,version})}>
+      {t('浏览本研究全部复合物','Browse all study complexes')}</button>}
     {!!poses.length&&<label>{t('复合物','Complex')}<select value={p?.id||''} onChange={e=>changePose(e.target.value)}>{!p&&<option value="">{t('选择结构','Choose structure')}</option>}{poses.map(x=><option key={x.id} value={x.id}>{x.label}</option>)}</select></label>}
     {p?<ContactsView key={p.id} p={p} base={base} t={t}/>:<p>{t('此选择尚无可归属的合格复合物。','No qualified complex is bound to this selection.')}</p>}
     {p&&comparable.length>0&&<div><label>{t('比较接触','Compare contacts')}<select value={right} onChange={e=>{setRight(e.target.value);setFailure('');}}><option value="">—</option>{comparable.map(x=><option key={x.id} value={x.id}>{x.label}</option>)}</select></label>

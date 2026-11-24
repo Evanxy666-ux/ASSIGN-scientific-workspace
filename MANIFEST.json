@@ -2116,8 +2116,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/pose-workspace.tsx",
-      "bytes": 9194,
-      "sha256": "1676dd17c2b2d2cc0d460530e926607a6450c925d46462f0a04577edac2e2db1"
+      "bytes": 9485,
+      "sha256": "9c5dabfdd9c200baf4f23ff6c130958cfc6b05a874d82cd16b1d957781321df5"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/report-download.tsx",
