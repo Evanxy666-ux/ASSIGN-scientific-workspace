@@ -1,0 +1,66 @@
+'use client';
+import {useState,useSyncExternalStore} from 'react';
+import {AiEditing,reasonText} from './ai-editing';
+import type {Generation,Proposal} from './ai-editing';
+import {Chemistry} from './chemistry-view';
+import {useRecord} from './syncraft-data';
+import {ResultPanel} from './syncraft-result';
+import type {Version,Selection,Derivative,Submit,Translate} from './science-types';
+import type {AdmetResult} from './admet-view';
+
+const event='assign-syncraft-view';
+function listen(callback:()=>void){
+  window.addEventListener(event,callback);window.addEventListener('popstate',callback);
+  return ()=>{window.removeEventListener(event,callback);window.removeEventListener('popstate',callback);};
+}
+function navigate(changes:Record<string,string|null>){
+  const url=new URL(window.location.href);
+  for(const [key,value] of Object.entries(changes)){
+    if(value)url.searchParams.set(key,value);else url.searchParams.delete(key);
+  }
+  if(url.href!==location.href){history.pushState(null,'',url);window.dispatchEvent(new Event(event));}
+}
+export function History({rows,t,show}:{rows:Generation[];t:Translate;show:(g:Generation,p:Proposal)=>void}){
+  return <section className="panel" data-testid="generation-history"><h2>{t('生成历史','Generation history')}</h2>
+    {!rows.length&&<p>{t('此母体暂无生成记录。','No generations for this parent.')}</p>}
+    {rows.map((g,i)=><article className="sc-history" key={g.id} data-testid="ai-generation"><div><strong>{t('生成','Generation')} {rows.length-i}</strong><span>{g.response_model??g.model}</span>{g.usage?.total_tokens!=null&&<span>{g.usage.total_tokens} tokens</span>}<span>{g.status}</span></div>
+    <p>{g.objective}</p>{g.reason&&<p>{reasonText(g.reason,t)} <code>{g.reason}</code></p>}
+    {g.proposals?.map(p=><div key={p.proposal_id}><b>{p.status}</b>{p.reason&&<span>{reasonText(p.reason,t)} <code>{p.reason}</code></span>}{p.receipt&&<button onClick={()=>show(g,p)}>{t('查看结果','View result')}</button>}</div>)}</article>)}</section>;
+}
+type Props={base:string;version:Version;selections:Selection[];derivatives:Derivative[];admetResults:AdmetResult[];admetAvailable:boolean;submit:Submit;busy:boolean;t:Translate;en:boolean};
+const tabs=[
+ ['comparison','结构比较','Comparison'],['validation','科学验证','Scientific validation'],['admet','ADMET','ADMET'],['exports','导出与候选','Exports & candidates'],
+ ['new','新建改构','New generation'],['history','生成历史','Generation history'],['evidence','技术证据','Technical evidence']
+] as const;
+export function SynCraft(props:Props){
+  const {base,version,selections,t,en}=props;
+  const search=useSyncExternalStore(listen,()=>window.location.search,()=>'');
+  const q=new URLSearchParams(search);
+  const [revision,refresh]=useState(0);
+  const history=useRecord<{items:Generation[]}>(base+'/syncraft/generations?version_id='+encodeURIComponent(version.id),revision);
+  const parentHash=q.get('parent')??selections.find(s=>version.candidates.some(c=>c.identity_hash===s.identity_hash))?.identity_hash;
+  const c=version.candidates.find(c=>c.identity_hash===parentHash);
+  const rows=(history.data?.items||[]).filter(g=>g.identity_hash===c?.identity_hash);
+  const accepted=rows.flatMap(g=>(g.proposals||[]).filter(p=>p.receipt?.child?.identity&&['ACCEPTED','DUPLICATE','REGISTERED'].includes(p.status)).map(p=>({g,p})));
+  const choices=accepted.filter((a,i)=>accepted.findIndex(b=>b.p.receipt?.child?.identity?.full_inchikey===a.p.receipt?.child?.identity?.full_inchikey)===i);
+  const explicit=q.has('generation')||q.has('proposal');
+  const item=explicit?accepted.find(a=>a.g.id===q.get('generation')&&a.p.proposal_id===q.get('proposal')):choices[0];
+  const mode=q.get('mode')??(item?'AI':'LOCAL'),tab=q.get('tab')??(item?'comparison':'new');
+  const invalid=(parentHash&&!c)||(explicit&&history.data&&!item)||['parent','generation','proposal','mode','tab'].some(k=>q.getAll(k).length>1);
+  function select(g:Generation,p:Proposal){navigate({parent:g.identity_hash,generation:g.id,proposal:p.proposal_id,tab:'comparison'});}
+  const reset=()=>navigate({parent:null,generation:null,proposal:null,tab:null,mode:null});
+  return <div className="sc-workbench" data-testid="syncraft-results">
+    <div className="sc-controls"><label>{t('选择母体','Selected parent')}<select value={c?.identity_hash||''} onChange={e=>navigate({parent:e.target.value,generation:null,proposal:null,tab:null,mode:null})}><option disabled value="">{t('选择合格母体','Choose a qualified parent')}</option>{version.candidates.map(m=><option key={m.identity_hash} value={m.identity_hash}>{m.mol_id}</option>)}</select></label>
+      {choices.length>0&&<label>{t('已接纳衍生物','Accepted derivative')}<select value={item?.p.receipt?.child?.identity?.full_inchikey||''} onChange={e=>{const a=choices.find(x=>x.p.receipt?.child?.identity?.full_inchikey===e.target.value);if(a)select(a.g,a.p);}}><option disabled value="">{t('选择衍生物','Choose derivative')}</option>{choices.map(({p})=>{const key=p.receipt!.child!.identity!.full_inchikey;return <option key={p.proposal_id} value={key}>{key}</option>;})}</select></label>}
+      {c&&<small>{selections.some(s=>s.identity_hash===c.identity_hash)?t('已保存的母体选择','Saved parent selection'):t('筛选候选','Screened candidate')} · {choices.length} {t('个已登记衍生物','registered derivatives')}</small>}
+    </div>
+    {invalid?<div role="alert">{t('此选择与当前研究或筛选版本不一致。','This selection is unavailable in the current study or screening version.')} <button onClick={reset}>{t('恢复已登记结果','Restore saved selection')}</button></div>:
+    !c?<p>{t('选择合格分子后可查看改构记录或开始本地编辑。','Select a qualified parent to review results or start editing.')}</p>:
+    history.error?<p role="alert">{history.error} <button onClick={()=>refresh(n=>n+1)}>{t('重新读取','Reload')}</button></p>:
+    !history.data?<p role="status">{t('正在读取登记记录…','Loading registered results…')}</p>:
+    <><div className="sc-tabs" aria-label={t('SynCraft 工作区','SynCraft workspace')}>{tabs.filter(([id])=>item||id==='new'||id==='history').map(([id,zh,eng])=><button key={id} aria-pressed={tab===id} onClick={()=>navigate({tab:id})}>{t(zh,eng)}</button>)}</div>
+      {tab==='history'?<History rows={rows} t={t} show={select}/>:tab==='new'?<section className="panel sc-generate"><label>{t('优化模式','Optimization mode')}<select value={mode} onChange={e=>navigate({mode:e.target.value})}><option value="LOCAL">{t('本地编辑','Local editing')}</option><option value="AI">{t('AI 辅助编辑','AI-assisted editing')}</option></select></label>
+       {mode==='AI'?<AiEditing key={c.identity_hash} candidate={c} version={version.id} base={base} t={t} onSaved={()=>refresh(n=>n+1)}/>:<Chemistry key={c.identity_hash} view="local-edit" fixedParent={c} {...props}/>}</section>:
+       item?<ResultPanel key={item.p.proposal_id} path={base+'/syncraft/generations/'+encodeURIComponent(item.g.id)+'/proposals/'+encodeURIComponent(item.p.proposal_id)} base={base} tab={tab} parent={c} generation={item.g} proposal={item.p} versionId={version.id} admetAvailable={props.admetAvailable} en={en} t={t}/>:<p>{t('暂无已登记的衍生物。','No registered derivative available.')}</p>}</>}
+  </div>;
+}

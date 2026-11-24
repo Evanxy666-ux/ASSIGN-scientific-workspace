@@ -204,6 +204,9 @@ def dispatch(req):
         out = {"profiles": profiles(req.get("smiles"))}
     elif op == "sdf":
         out = sdf(req.get("content_base64"))
+    elif op == "mapped_comparison":
+        from .derivative_comparison import compare
+        out = compare(req)
     elif op in ("byok_parent", "byok_edit"):
         from . import byok_chemistry
         out = byok_chemistry.parent(req) if op == "byok_parent" else byok_chemistry.edit(req)

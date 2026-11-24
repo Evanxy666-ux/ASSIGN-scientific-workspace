@@ -31,9 +31,9 @@ def argv():
             "--exec", "/usr/bin/timeout", "-k", "5", "100", exe, "-I", "-B", mounted]
 
 
-def invoke(smiles=None, key=None):
+def invoke(smiles=None, key=None, *, contract=False):
     try:
-        result = subprocess.run(argv(),input=json.dumps({"smiles":smiles,"key":key}).encode(),
+        result = subprocess.run(argv(),input=json.dumps({"smiles":smiles,"key":key} if not contract else {"smiles":None,"key":None,"contract":True}).encode(),
                                 capture_output=True, timeout=110, check=False,
                                 creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
     except (OSError, subprocess.TimeoutExpired):
@@ -74,7 +74,7 @@ def execute(request):
     model_root=Path(dist.locate_file("admet_ai/resources/models")).resolve()
     if {f.resolve() for f in model_root.rglob("*.pt")}!={Path(dist.locate_file(f)).resolve() for f in model_files}:
         raise ValueError("ADMET_CHECKPOINT_SET_MISMATCH")
-    if request["smiles"] is None:
+    if request["smiles"] is None and not request.get("contract"):
         return {"version":dist.version,"checkpoint_count":len(model_files),"device":"cpu"}
     weights=[checked_file(dist,files[name])[1] for name in model_files]
     table, table_hash=checked_file(dist,files["admet_ai/resources/data/admet.csv"])
@@ -86,6 +86,11 @@ def execute(request):
     if torch.cuda.is_available() or torch.version.cuda is not None:
         raise ValueError("ADMET_CPU_REQUIRED")
     torch.set_num_threads(2)
+    provenance = {"device":"cpu","versions":versions,"checkpoint_hashes":weights,"endpoint_metadata_sha256":table_hash,
+                  "method_sha256":hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+                  "parameters":{"num_workers":0,"torch_threads":2,"include_physchem":False,"drugbank_reference":False}}
+    if request.get("contract"):
+        return provenance
     smiles=request["smiles"]
     mol=Chem.MolFromSmiles(smiles)
     if mol is None or Chem.MolToInchiKey(mol)!=request["key"]:
@@ -107,8 +112,7 @@ def execute(request):
                        "raw_value":v if finite else str(v),"status":status,"experimental_measurement":False}
     return {"model":"ADMET-AI 2.0.1","experimental_measurements":False,"new_local_model_inference":True,
             "execution_provenance":"REAL_COMPUTED","input_sha256":hashlib.sha256(json.dumps(request,sort_keys=True).encode()).hexdigest(),
-            "provenance":{"device":"cpu","versions":versions,"checkpoint_hashes":weights,"endpoint_metadata_sha256":table_hash,
-                          "method_sha256":hashlib.sha256(Path(__file__).read_bytes()).hexdigest()},
+            "provenance":provenance,
             "records":[{"canonical_isomeric_smiles":smiles,"full_inchikey":request["key"],"endpoints":outputs}]}
 
 

@@ -153,20 +153,13 @@ def router(db, mutate):
 
     @api.post("/admet-predictions")
     async def predict(rid:UUID,body:Prediction,request:Request):
-        from ..scientific.m1_admet import invoke
+        from .cpu_admet_comparison import model_result
         def execute(conn):
-            selected=current_candidate(conn,rid,body)
-            identity=selected["identity"]
+            selected = current_candidate(conn,rid,body)
             try:
-                result=invoke(identity["canonical_isomeric_smiles"],identity["full_inchikey"])
+                return model_result(conn,rid,selected,str(body.version_id),{"role":"screened_candidate"})
             except ValueError as exc:
                 raise HTTPException(422,str(exc)) from None
-            raw=json.dumps(result,sort_keys=True,allow_nan=False).encode()
-            data=extract(raw,[selected],selected)
-            put_blob(raw)
-            data.update(provenance="REAL_COMPUTED",execution_origin="LOCAL_CPU_INFERENCE",source_attestation="LOCAL_TOOL_RECEIPT",
-                        local_inference=True,version_id=str(body.version_id))
-            return ticket(conn,rid,KIND,digest([str(body.version_id),data["source_sha256"],"LOCAL_CPU"]),data)[0]
         return await mutate(request,execute)
 
     @api.post("/admet-results")
@@ -206,4 +199,6 @@ def router(db, mutate):
             return Response(raw, media_type="application/json", headers={
                 "Content-Disposition": 'attachment; filename="admet-source.json"',
                 "X-Content-Type-Options": "nosniff", "ETag": '"' + item["source_sha256"] + '"'})
+    from .cpu_admet_comparison import mount
+    mount(api,db,mutate)
     return api

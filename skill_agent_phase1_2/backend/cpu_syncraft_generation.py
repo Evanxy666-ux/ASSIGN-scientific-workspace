@@ -224,4 +224,6 @@ def router(db,vault):
                 record(conn,rid,gid,REPLY,reply)
         finish_candidates(db,rid,intent,parent,claim,reply)
         return get(rid,UUID(gid))
+    from .cpu_derivative_detail import routes as derivative_routes
+    api.include_router(derivative_routes(db))
     return api
