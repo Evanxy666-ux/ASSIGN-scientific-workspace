@@ -110,6 +110,9 @@ def router(db, mutate):
 
     @api.post("/contacts/compare")
     async def compare(rid: UUID, body: Pair, request: Request):
+        if body.left_id == body.right_id:
+            raise HTTPException(422, "PLIP_DISTINCT_ANALYSES_REQUIRED")
+
         def run(conn):
             left, right = [owned(conn, rid, k, "CPU_CONTACTS") for k in (body.left_id, body.right_id)]
             for item in (left, right):
