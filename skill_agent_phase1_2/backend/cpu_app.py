@@ -280,6 +280,8 @@ def create_app(settings=None):
     from . import cpu_context, cpu_references, cpu_pose_evidence
     app.include_router(cpu_context.router(db, mutate))
     app.include_router(cpu_references.router(db, mutate))
+    from . import cpu_contact_analyses
+    app.include_router(cpu_contact_analyses.router(db, mutate))
     app.include_router(cpu_pose_evidence.router(db, mutate))
     app.include_router(cpu_research.router(db,mutate))
     app.include_router(cpu_reports.router(db,mutate))

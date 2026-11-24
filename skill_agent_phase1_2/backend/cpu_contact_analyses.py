@@ -1,0 +1,251 @@
+"""Reviewed, study-owned contact evidence. Scientific inputs never come from a browser path."""
+import asyncio
+from hashlib import sha256
+import json
+from pathlib import Path
+import re
+from tempfile import TemporaryDirectory
+from typing import Literal
+from uuid import UUID
+
+import psycopg
+from fastapi import APIRouter, HTTPException, Request
+
+from .config import PLATFORM_ROOT
+from .cpu_research import owned, ticket
+from .cpu_storage import get_blob, put_blob
+from .models import StrictModel
+from ..scientific import contact_comparison, geometry_contacts, m1_plip
+from ..scientific.contracts import digest
+
+REVIEW = "CPU_POSE_METHOD_REVIEW"
+CLAIM = "CPU_POSE_METHOD_CLAIM"
+START = "CPU_POSE_METHOD_START"
+ANALYSIS = "CPU_POSE_METHOD_RESULT"
+PAIR = "CPU_METHOD_COMPARISON"
+POSE = "CPU_POSE_EVIDENCE"
+SCOPE = "assign.canonical-positive-decided-negative-unknown.v1"
+
+
+class Method(StrictModel):
+    method: Literal["HEAVY_ATOM_DISTANCE", "PLIP_CHEMICAL"]
+
+
+class Compare(StrictModel):
+    left_id: UUID
+    right_id: UUID
+    threshold: float | None = None
+
+
+def records(conn, rid, kind, field, value):
+    # Only the server supplies kind and field names; all values are bound parameters.
+    return [r["metadata"] for r in conn.execute(
+        "SELECT metadata FROM input_batches WHERE research_id=%s AND kind=%s AND metadata->>%s=%s ORDER BY created_at,id",
+        (rid,kind,field,str(value))).fetchall()]
+
+
+def qualify(conn, raw, expected_sha, *, check_only=False):
+    """Operator-only. The supplied SHA pins an independently reviewed, private local manifest."""
+    if len(raw)>2_000_000 or sha256(raw).hexdigest()!=expected_sha:
+        raise ValueError("REVIEW_DIGEST_MISMATCH")
+    q=json.loads(raw)
+    rid,pid=UUID(q["research_id"]),UUID(q["pose_id"])
+    pose=owned(conn,rid,pid,POSE)
+    owned(conn,rid,UUID(q["version_id"]),"CPU_SCREEN")
+    fmt = "mmcif" if pose["artifacts"].get("coordinates") else "pdb"
+    source = pose["artifacts"]["coordinates" if fmt=="mmcif" else "structure"]
+    for field in ("version_id","accession","sequence_sha256","ligand_inchikey","source_type"):
+        if not pose.get(field) or pose[field]!=q.get(field):
+            raise ValueError("REVIEW_POSE_IDENTITY_MISMATCH")
+    if q["source_sha256"]!=source or q["ligand_sha256"]!=pose["artifacts"]["ligand"]:
+        raise ValueError("REVIEW_POSE_HASH_MISMATCH")
+    for h in (q["freeze_sha256"],q["review_sha256"]):
+        if not re.fullmatch("[0-9a-f]{64}",h):
+            raise ValueError("REVIEW_PROVENANCE_MISSING")
+    if len({q["reviewers"].get(role) for role in ("structure","chemistry","methods")})!=3 or not all(
+            q["reviewers"].get(role) for role in ("structure","chemistry","methods")):
+        raise ValueError("INDEPENDENT_REVIEWERS_REQUIRED")
+    if q["method"] not in {"HEAVY_ATOM_DISTANCE","PLIP_CHEMICAL"} or q["status"] not in {"QUALIFIED","BLOCKED","REPLAY_ONLY"}:
+        raise ValueError("INVALID_REVIEW_METHOD_OR_VERDICT")
+    role={"HISTORICAL_PREDICTION":"CANDIDATE","EXPERIMENTAL_COMPLEX":"REFERENCE"}.get(pose["source_type"])
+    if q["role"]!=role or not q.get("region") or not q.get("reason"):
+        raise ValueError("REVIEW_SCOPE_REQUIRED")
+    if q["status"]=="QUALIFIED":
+        if q["method"]=="HEAVY_ATOM_DISTANCE" and q["protocol"]!=geometry_contacts.PROTOCOL:
+            raise ValueError("DISTANCE_PROTOCOL_MISMATCH")
+        positions=[s["canonical_position"] for s in q["mapping"]]
+        identifiers=[(s["chain"],s["auth_seq_id"],s["insertion_code"]) for s in q["mapping"] if s["auth_seq_id"] is not None]
+        if (not 0<len(positions)<=5000 or any(type(p) is not int or p<1 for p in positions)
+                or len(positions)!=len(set(positions)) or len(identifiers)!=len(set(identifiers))
+                or not set(pose["coverage"])<=set(positions)):
+            raise ValueError("REVIEW_CANONICAL_SCOPE_INVALID")
+        if any(s["aa"] not in m1_plip.AA.values() or s["chain"]!=q["receptor_chain"]
+               for s in q["mapping"]):
+            raise ValueError("REVIEW_RECEPTOR_MAPPING_INVALID")
+        get_blob(source)
+        get_blob(q["ligand_sha256"])
+    ref = expected_sha if check_only else put_blob(raw)
+    summary={k:q[k] for k in ("research_id","version_id","pose_id","method","status","reason","reviewers",
+                              "freeze_sha256","review_sha256","source_sha256","ligand_sha256","region","role")}
+    summary.update(manifest_sha256=ref,format=fmt)
+    if check_only:
+        return summary
+    return ticket(conn,rid,REVIEW,ref,summary)[0]
+
+
+def reserve(conn,rid,pid,method):
+    pose=owned(conn,rid,pid,POSE)
+    reviews=[q for q in records(conn,rid,REVIEW,"pose_id",pid) if q["method"]==method]
+    if not reviews or reviews[-1]["status"]!="QUALIFIED":
+        raise HTTPException(422,"METHOD_QUALIFICATION_REQUIRED")
+    review=reviews[-1]
+    key=digest([contact_comparison.CONTRACT,review["manifest_sha256"],SCOPE])
+    claims=records(conn,rid,CLAIM,"method",method)
+    for c in claims:
+        if c["key"]==key:
+            return c
+    if len(claims)>=3 or any(c["pose_id"]==str(pid) for c in claims):
+        raise HTTPException(409,"FORMAL_METHOD_JOB_LIMIT")
+    return ticket(conn,rid,CLAIM,key,{"pose_id":str(pid),"review_id":review["id"],"method":method,
+                        "version_id":pose["version_id"],"key":key,"status":"RESERVED"})[0]
+
+
+def calculate(q, fmt, workdir):
+    raw=get_blob(q["source_sha256"])
+    if q["method"]=="HEAVY_ATOM_DISTANCE":
+        import subprocess
+        import sys
+        with TemporaryDirectory(prefix="geometry-",dir=workdir,ignore_cleanup_errors=True) as scratch:
+            scratch=Path(scratch)
+            (scratch/"structure").write_bytes(raw)
+            (scratch/"review.json").write_text(json.dumps(q),encoding="utf-8")
+            from .config import PROJECT
+            process=subprocess.run([sys.executable,"-B","-m","skill_agent_phase1_2.scientific.geometry_worker",
+                                    str(scratch),fmt],cwd=PROJECT,timeout=300,capture_output=True,
+                                   creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+            if process.returncode:
+                error=process.stderr.decode("ascii","ignore").strip()
+                raise ValueError(error if re.fullmatch("[A-Z0-9_]{1,100}",error) else "DISTANCE_EXECUTION_FAILED")
+            f=scratch/"result.json"
+            if f.stat().st_size>16*1024**2:
+                raise ValueError("DISTANCE_RESULT_LIMIT")
+            result=json.loads(f.read_bytes())
+    else:
+        payload={k:q["strict_input"][k] for k in ("ligand_smiles","protein_chain","ligand_chain",
+                "ligand_resname","ligand_resseq","canonical_sequence","canonical_start")}
+        if (payload["protein_chain"]!=q["receptor_chain"] or payload["ligand_chain"]!=q["ligand"]["chain"]
+           or payload["ligand_resseq"]!=q["ligand"]["auth_seq_id"] or payload["ligand_resname"]!=q["ligand"]["resname"]):
+            raise ValueError("PLIP_POSE_BINDING_MISMATCH")
+        payload.update(structure_format=fmt,structure_text=raw.decode(),ligand_sdf=get_blob(q["ligand_sha256"]).decode())
+        with TemporaryDirectory(prefix="contacts-",dir=workdir,ignore_cleanup_errors=True) as scratch:
+            directory=Path(scratch)
+            ev=m1_plip.analyze(payload,directory)
+            artifacts={name:put_blob((directory/name).read_bytes()) for name in
+                       ("input.json","bound.pdb","report.xml","plip-evidence.json")}
+        contacts=ev["contacts"]
+        positive={r["canonical_position"] for r in contacts}
+        coverage=set(ev["canonical_coverage"])
+        binding={s["canonical_position"]:(s["chain"],s["auth_seq_id"],s["insertion_code"]) for s in q["mapping"]}
+        for s in ev["residue_mapping"]:
+            if binding.get(s["canonical_position"])!=(s["chain"],s["auth_seq_id"],s["insertion_code"]):
+                raise ValueError("PLIP_CANONICAL_MAPPING_DRIFT")
+        rows=[{**s,"observed":s["canonical_position"] in coverage,"states":{"plip":
+              geometry_contacts.POS if s["canonical_position"] in positive else
+              geometry_contacts.NEG if s["canonical_position"] in coverage else geometry_contacts.UNKNOWN}}
+              for s in q["mapping"]]
+        result={"method":q["method"],"status":"COMPUTED","provenance":"REAL_COMPUTED","thresholds":[],
+                "rows":rows,"contacts":contacts,"artifacts":artifacts,"tool_sha256":ev["tool_sha256"],
+                "tool_versions":ev["tool_versions"],"method_version":ev["method_version"]}
+    return result
+
+
+def dispatch(db, rid, claim):
+    """Session lock across CPU work; no long-lived write transaction. Never reissue a prior start."""
+    method=claim["method"]
+    with psycopg.connect(db.settings.dsn,autocommit=True,connect_timeout=5) as lock:
+        # All instances sharing this database serialize formal CPU contact jobs.
+        locked=lock.execute("SELECT pg_try_advisory_lock(hashtextextended(%s,0))",("assign:formal-contact-cpu",)).fetchone()[0]
+        if not locked:
+            return {**claim,"status":"BUSY","reason":"CPU_JOB_ACTIVE"}
+        with db.transaction() as conn:
+            old=records(conn,rid,ANALYSIS,"claim_id",claim["id"])
+            if old:
+                return old[-1]
+            review=owned(conn,rid,claim["review_id"],REVIEW)
+            latest=[r for r in records(conn,rid,REVIEW,"pose_id",claim["pose_id"]) if r["method"]==method]
+            if not latest or latest[-1]["id"]!=review["id"] or review["status"]!="QUALIFIED":
+                raise HTTPException(409,"METHOD_QUALIFICATION_SUPERSEDED")
+            q=json.loads(get_blob(review["manifest_sha256"]))
+            _,fresh=ticket(conn,rid,START,claim["key"],{"claim_id":claim["id"],"pose_id":claim["pose_id"]})
+            if not fresh:
+                return {**claim,"status":"UNKNOWN","reason":"START_WITHOUT_TERMINAL_RECEIPT"}
+        try:
+            result=calculate(q,review["format"],PLATFORM_ROOT)
+        except Exception as exc:
+            reason=str(exc)
+            result={"method":method,"status":"FAILED","reason":reason if re.fullmatch("[A-Z0-9_]{1,100}",reason)
+                    else type(exc).__name__,"rows":[],"thresholds":[],"provenance":"NOT_AVAILABLE"}
+        result.update({key:q[key] for key in ("research_id","version_id","pose_id","accession","sequence_sha256",
+                      "source_sha256","ligand_sha256","protocol","role","region","pose_label","source_type")})
+        result.update(claim_id=claim["id"],scope_contract=SCOPE,review_id=review["id"],
+                      manifest_sha256=review["manifest_sha256"],freeze_sha256=review["freeze_sha256"])
+        result["result_sha256"]=put_blob(json.dumps(result,sort_keys=True,allow_nan=False).encode())
+        with db.transaction() as conn:
+            return ticket(conn,rid,ANALYSIS,claim["key"],result)[0]
+
+
+def check_comparison_budget(existing, method, pair, threshold):
+    if len(existing) >= (12 if method=="HEAVY_ATOM_DISTANCE" else 3):
+        raise HTTPException(409,"CONTACT_COMPARISON_ROW_LIMIT")
+    if any(r["pose_pair"]==pair and r["threshold"]==threshold for r in existing):
+        raise HTTPException(409,"CONTACT_PAIR_THRESHOLD_BUDGET_ALREADY_USED")
+    if len({tuple(r["pose_pair"]) for r in existing}|{tuple(pair)})>3:
+        raise HTTPException(409,"CONTACT_COMPARISON_PAIR_LIMIT")
+
+
+def compare_registered(conn, rid, body):
+    inputs=[owned(conn,rid,k,ANALYSIS) for k in sorted((body.left_id,body.right_id))]
+    for a in inputs:
+        raw=get_blob(a["result_sha256"])
+        if json.loads(raw)!={k:v for k,v in a.items() if k not in {"result_sha256","id"}}:
+            raise HTTPException(409,"METHOD_RESULT_ARTIFACT_DRIFT")
+    key=digest([contact_comparison.CONTRACT,[(a["id"],a["result_sha256"]) for a in inputs],body.threshold])
+    existing=records(conn,rid,PAIR,"method",inputs[0]["method"])
+    for result in existing:
+        if result["key"]==key:
+            return contact_comparison.orient(result,body.left_id)
+    pair=sorted(a["pose_id"] for a in inputs)
+    check_comparison_budget(existing,inputs[0]["method"],pair,body.threshold)
+    try:
+        result=contact_comparison.compare(*inputs,body.threshold)
+    except ValueError as exc:
+        raise HTTPException(422,str(exc)) from None
+    result.update(key=key,pose_pair=pair,input_sha256=[a["result_sha256"] for a in inputs])
+    result["result_sha256"]=put_blob(json.dumps(result,sort_keys=True,allow_nan=False).encode())
+    return contact_comparison.orient(ticket(conn,rid,PAIR,key,result)[0],body.left_id)
+
+
+def router(db, mutate):
+    api=APIRouter(prefix="/api/v1/researches/{rid}/cpu")
+
+    @api.get("/poses/{pid}/analyses")
+    def list_analyses(rid:UUID,pid:UUID):
+        with db.transaction() as conn:
+            owned(conn,rid,pid,POSE)
+            return {"qualifications":records(conn,rid,REVIEW,"pose_id",pid),
+                    "analyses":records(conn,rid,ANALYSIS,"pose_id",pid)}
+
+    @api.post("/poses/{pid}/analyses")
+    async def analyze(rid:UUID,pid:UUID,body:Method,request:Request):
+        claim=await mutate(request,lambda conn:reserve(conn,rid,pid,body.method))
+        return await asyncio.to_thread(dispatch,db,rid,claim)
+
+    @api.post("/contact-comparisons")
+    async def comparison(rid:UUID,body:Compare,request:Request):
+        return await mutate(request,lambda conn:compare_registered(conn,rid,body))
+
+    @api.get("/contact-comparisons/{comparison_id}")
+    def comparison_snapshot(rid:UUID,comparison_id:UUID):
+        with db.transaction() as conn:
+            return owned(conn,rid,comparison_id,PAIR)
+    return api

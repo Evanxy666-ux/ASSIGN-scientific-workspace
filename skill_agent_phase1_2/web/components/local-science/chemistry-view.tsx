@@ -36,7 +36,9 @@ export function Chemistry({view,fixedParent,base,admetAvailable,admetResults,ver
     if(x==null||y==null)return Number(x==null)-Number(y==null);
     return (Number(x)-Number(y))*(sort==='drugclip'?-1:1);
   });
-  const c=fixedParent??ordered.find(m=>m.identity_hash===focus)??version.candidates[0];
+  const savedParent=view==='nominations' ? selections.find(s=>s.version_id===version.id) : undefined;
+  const c=fixedParent??ordered.find(m=>m.identity_hash===focus)
+    ??ordered.find(m=>m.identity_hash===savedParent?.identity_hash)??version.candidates[0];
   if(!c)return <p>{t('该版本没有合格分子。请查看原始行的处理结果。','No qualified molecules in this version. Review the source rows.')}</p>;
   const selection=selections.find(s=>s.version_id===version.id&&s.identity_hash===c.identity_hash);
   const edits=derivatives.filter(d=>d.version_id===version.id&&d.parent_identity_hash===c.identity_hash);
@@ -46,13 +48,17 @@ export function Chemistry({view,fixedParent,base,admetAvailable,admetResults,ver
   const newScope=(m:Candidate)=>({source:version.source_id,version:version.id,candidate:m.identity_hash,derivative:null,pose:null,construct:null,generation:null,proposal:null});
   function choose(m:Candidate){setReason('');setSite('');updateLocation(newScope(m));}
   return <div data-testid="candidate-comparison" data-version={version.id}>
+    {view==='nominations'&&<nav className="actions" aria-label={t('母体优选操作','Parent prioritization actions')}>
+      <strong>{c.mol_id}</strong>
+      <a href={destination('literature',study,{...newScope(c),tab:'comparison'})}>{t('与参考物比较','Compare with references')}</a>
+    </nav>}
     {!fixedParent&&<>
 {view!=='candidates'&&<h3>{t('候选比较','Candidate comparison')}</h3>}
     <label className="compact">{t('排序依据','Sort by')}<select value={sort} onChange={e=>setSort(e.target.value)}><option value="input">{t('来源顺序','Source order')}</option><option value="vina">Vina ↑</option><option value="drugclip">DrugCLIP ↓</option><option value="MW">MW ↑</option><option value="cLogP">cLogP ↑</option></select></label>
     {view!=='candidates'&&<p data-testid="candidate-threshold">{version.threshold===null?t('全部记录','All records'):'Vina < '+version.threshold+' kcal/mol'} · {t('阈值命中','Threshold hits')} {version.hit_count}/{version.row_count} · {t('合格身份','Qualified identities')} {version.unique_count}</p>}
     <div className="table-wrap"><table><thead><tr><th>Mol ID</th><th>{t('二维结构','2D structure')}</th><th>{t('来源行','Source row')}</th><th>Vina (kcal/mol)</th><th>DrugCLIP score</th><th>{t('分子式','Formula')}</th><th>MW (Da)</th><th>cLogP</th><th>TPSA (Å²)</th><th>{t('来源别名','Source aliases')}</th>{view==='candidates'&&<th>{t('分析','Analyze')}</th>}</tr></thead>
     <tbody>{ordered.map(m=>{const row=source.get(m.identity_hash);return <tr key={m.identity_hash} data-testid="candidate-row" data-identity={m.identity_hash}><td><button className="textbtn" aria-pressed={m.identity_hash===c.identity_hash} onClick={()=>choose(m)}>{m.mol_id}</button></td>
-    <td>{m.svg?<img loading="lazy" width={72} height={48} style={{objectFit:'contain'}} src={'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(m.svg)} alt={m.mol_id+' · 2D'}/>: '—'}</td><td>{metric(row?.ordinal)}</td><td>{metric(row?.vina)}</td><td>{metric(row?.drugclip)}</td><td>{formula(m)}</td><td>{metric(m.descriptors.MW)}</td><td>{metric(m.descriptors.cLogP)}</td><td>{metric(m.descriptors.TPSA)}</td><td>{Array.from(new Set(m.aliases)).filter(a=>a!==m.mol_id).join(', ')||'—'}</td>{view==='candidates'&&<td><a href={destination('admet',study,newScope(m))} aria-label={'ADMET · '+m.mol_id}>ADMET</a></td>}</tr>;})}</tbody></table></div>
+    <td>{m.svg?<img loading="lazy" width={72} height={48} style={{objectFit:'contain'}} src={'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(m.svg)} alt={m.mol_id+' · 2D'}/>: '—'}</td><td>{metric(row?.ordinal)}</td><td>{metric(row?.vina)}</td><td>{metric(row?.drugclip)}</td><td>{formula(m)}</td><td>{metric(m.descriptors.MW)}</td><td>{metric(m.descriptors.cLogP)}</td><td>{metric(m.descriptors.TPSA)}</td><td>{Array.from(new Set(m.aliases)).filter(a=>a!==m.mol_id).join(', ')||'—'}</td>{view==='candidates'&&<td><a href={destination('admet',study,newScope(m))} aria-label={'ADMET · '+m.mol_id}>ADMET</a><br/><a href={destination('literature',study,{...newScope(m),tab:'comparison'})} aria-label={t('与参考物比较','Compare with references')+' · '+m.mol_id}>{t('与参考物比较','Compare with references')}</a></td>}</tr>;})}</tbody></table></div>
     <p><small>{t('分数取自合格身份的首条来源记录。DrugCLIP 为无量纲模型分数。','Scores are from each identity’s first qualifying source row. The DrugCLIP model score is unitless.')}</small></p>
     {view==='candidates'&&<nav className="actions" aria-label={t('当前分子操作','Selected molecule actions')}><strong>{c.mol_id}</strong>
       <a href={destination('admet',study,newScope(c))}>ADMET</a>

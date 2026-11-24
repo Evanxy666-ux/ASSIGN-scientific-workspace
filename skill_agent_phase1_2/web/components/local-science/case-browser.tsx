@@ -1,8 +1,8 @@
 'use client';
 
 import {useEffect,useState} from 'react';
-import {ApiError,get} from './api-client';
-import {CoordinateView} from './coordinate-view';
+import {ApiError,get,getFile} from './api-client';
+import {CoordinateView,digestHex} from './coordinate-view';
 import type {ContactLine} from './coordinate-view';
 import {Navigation} from './navigation';
 
@@ -12,13 +12,13 @@ type Asset={permission:"VIEW"|"DOWNLOAD";distribution:"LOCAL_ONLY"|"SYNTHETIC_EX
 type Section={title:Localized;columns:Localized[];rows:string[][]};
 type RecordView={summary:Summary;source_ref:string;method:Localized;sections:Section[];assets:Asset[]};
 
-function Pose({base,files,en}:{base:string;files:Asset[];en:boolean}){
-  const [lines,setLines]=useState<ContactLine[]>([]),[error,setError]=useState(false);
+function Pose({base,files,en,entry}:{base:string;files:Asset[];en:boolean;entry:RecordView}){
+  const [lines,setLines]=useState<ContactLine[]>([]),[error,setError]=useState(false),[active,setActive]=useState<number|null>(null);
   const asset=files.find(a=>a.key==='structure'&&a.extension==='pdb');
   const mapped=files.find(a=>a.key==='pose-contacts'&&a.extension==='json');
   useEffect(()=>{
     let current=true;
-    if(mapped)void get<{contacts:ContactLine[]}>(base+'/'+mapped.key).then(data=>{if(current)setLines(data.contacts);})
+    if(mapped)void getFile(base+'/'+mapped.key).then(async response=>{const bytes=await response.arrayBuffer();if(await digestHex(bytes)!==mapped.sha256)throw Error('Contact mapping hash mismatch');const data=JSON.parse(new TextDecoder().decode(bytes)) as {contacts:ContactLine[]};if(current)setLines(data.contacts);})
       .catch(()=>{if(current)setError(true);});
     return ()=>{current=false;};
   },[base,mapped]);
@@ -26,7 +26,8 @@ function Pose({base,files,en}:{base:string;files:Asset[];en:boolean}){
   if(error)return <p role="alert">{en?'The verified contact map is unavailable.':'已核验的接触映射暂不可用。'}</p>;
   return <section className="panel"><h2>{en?'Selected predicted pose':'选定预测构象'}</h2>
     <CoordinateView auto t={(cn,english)=>en?english:cn} path={base+'/'+asset.key} expected={asset.sha256}
-      links={lines} residues={[...new Set(lines.map(line=>line.canonical_position))]} />
+      links={active===null?lines:lines.filter(row=>row.canonical_position===active)} active={active} evidence={{label:entry.summary.name.en,research:entry.summary.id,molecule:entry.sections.find(s=>s.columns.some(c=>c.en==='Ligand'))?.rows[0]?.[0]||entry.source_ref,pose:entry.source_ref,source:entry.summary.source.en,method:'PLIP_CHEMICAL · historical replay',analysis:mapped.sha256}} />
+    <div className="table-wrap"><table><caption>{en?'Mapped contact residues':'有映射的接触残基'}</caption><thead><tr><th>{en?'Canonical residue':'标准残基'}</th><th>{en?'Atom-pair events':'原子对事件'}</th></tr></thead><tbody>{[...new Set(lines.map(x=>x.canonical_position))].sort((a,b)=>a-b).map(n=><tr key={n}><th><button type="button" aria-pressed={active===n} onClick={()=>setActive(active===n?null:n)}>{n}</button></th><td>{lines.filter(x=>x.canonical_position===n).length}</td></tr>)}</tbody></table></div>
   </section>;
 }
 
@@ -82,7 +83,7 @@ export function CaseBrowser({caseId}:{caseId?:string}){
         <div style={{display:'flex',flexWrap:'wrap',gap:16}}>{entry.assets.filter(a=>a.extension==='png').map(a=>
           <figure key={a.key} style={{margin:0,maxWidth:270}}><img src={url(a)} width={240} height={150} alt={value(a.name)} style={{maxWidth:'100%',objectFit:'contain'}}/>
             <figcaption>{value(a.name)}</figcaption></figure>)}</div></section>}
-      <Pose key={base} base={base+'/view'} files={entry.assets} en={en}/>
+      <Pose key={base} base={base+'/view'} files={entry.assets} en={en} entry={entry}/>
       {entry.sections.map((section,i)=><section key={i} className="panel"><h2>{value(section.title)}</h2><div className="table-wrap">
         <table><thead><tr>{section.columns.map((col,index)=><th key={index} scope="col">{value(col)}</th>)}</tr></thead>
         <tbody>{section.rows.map((row,index)=><tr key={index}>{row.map((cell,n)=><td key={n}>{cell}</td>)}</tr>)}</tbody></table></div></section>)}
@@ -94,3 +95,4 @@ export function CaseBrowser({caseId}:{caseId?:string}){
     </>}
   </Navigation>;
 }
+

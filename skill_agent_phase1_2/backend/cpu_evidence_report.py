@@ -1,5 +1,47 @@
 """Research and screening scoped, immutable source and structural evidence for study exports."""
+import json
+
+from fastapi import HTTPException
+
 from . import cpu_pose_evidence, cpu_references
+from .cpu_storage import get_blob
+
+
+def verify_contact_sources(section, rid, version):
+    """Check study-owned IDs and immutable blobs before rendering a new report snapshot."""
+    poses={p["id"]:p for p in section.get("poses",[])}
+    reviews={r["id"]:r for r in section.get("method_qualifications",[])}
+    analyses={a["id"]:a for a in section.get("method_analyses",[])}
+    def same_scope(row):
+        return row.get("research_id")==str(rid) and row.get("version_id")==str(version)
+    for q in reviews.values():
+        raw=json.loads(get_blob(q["manifest_sha256"]))
+        pose=poses.get(q["pose_id"],{})
+        if (not same_scope(q) or not same_scope(raw) or raw.get("pose_id")!=q["pose_id"]
+                or q["source_sha256"] not in pose.get("artifacts",{}).values()
+                or pose.get("artifacts",{}).get("ligand")!=q["ligand_sha256"]
+                or any(raw.get(k)!=q[k] for k in ("method","status","freeze_sha256","review_sha256","source_sha256","ligand_sha256"))):
+            raise HTTPException(409,"REPORT_CONTACT_REVIEW_DRIFT")
+        get_blob(q["source_sha256"])
+        get_blob(q["ligand_sha256"])
+    for result in [*analyses.values(),*section.get("method_comparisons",[])]:
+        blob=json.loads(get_blob(result["result_sha256"]))
+        if not same_scope(result) or blob!={k:v for k,v in result.items() if k not in {"id","result_sha256"}}:
+            raise HTTPException(409,"REPORT_METHOD_RESULT_DRIFT")
+        if "review_id" in result:
+            review=reviews.get(result["review_id"],{})
+            if (result.get("manifest_sha256")!=review.get("manifest_sha256")
+                    or result.get("pose_id")!=review.get("pose_id") or result["method"]!=review.get("method")):
+                raise HTTPException(409,"REPORT_METHOD_REVIEW_DRIFT")
+            for checksum in result.get("artifacts",{}).values():
+                get_blob(checksum)
+        else:
+            sides=[result["left"],result["right"]]
+            linked=[analyses.get(s["analysis_id"],{}) for s in sides]
+            if ([a.get("result_sha256") for a in linked]!=result.get("input_sha256")
+                    or any(a.get("pose_id")!=s["pose_id"] or a.get("method")!=result["method"]
+                           for a,s in zip(linked,sides))):
+                raise HTTPException(409,"REPORT_METHOD_COMPARISON_DRIFT")
 
 
 def freeze(conn, rid, version_id):
@@ -7,6 +49,7 @@ def freeze(conn, rid, version_id):
         "references": cpu_references.report_evidence(conn, rid, version_id),
         "structures": cpu_pose_evidence.report_evidence(conn, rid, version_id),
     }
+    verify_contact_sources(collected["structures"],rid,version_id)
     return {key: value for key, value in collected.items() if value}
 
 
@@ -81,6 +124,34 @@ def append_tables(tables, snap, tr):
     table([tr("配对", "Pair"), tr("交集", "Intersection"), tr("并集", "Union"), "Jaccard"],
           [[str(c.get("input_ids")), c.get("intersection_size"), c.get("union_size"), c.get("j_res")]
            for c in structures.get("comparisons", [])])
+    method_rows = []
+    residue_rows = []
+    for record in structures.get("method_analyses", []):
+        method_rows.append([record["pose_label"], record["method"], record["status"],
+                            record["provenance"], record["result_sha256"]])
+        for row in record.get("rows", []):
+            if any(value == "OBSERVED_CONTACT" for value in row["states"].values()):
+                residue_rows.append([record["pose_label"], record["method"], row["canonical_position"],
+                                     row.get("distance_angstrom"), str(row["states"])])
+    table([tr("构象","Pose"), tr("方法","Method"), tr("状态","Status"), tr("来源","Provenance"), "SHA-256"],method_rows)
+    table([tr("构象","Pose"), tr("方法","Method"), tr("残基","Residue"), tr("最近距离 Å","Nearest distance Å"),
+           tr("逐阈值判定","Threshold states")],residue_rows)
+    for q in structures.get("method_qualifications",[]):
+        if q["status"] != "QUALIFIED":
+            table([tr("构象","Pose ID"),tr("方法","Method"),tr("资格","Qualification"),tr("原因","Reason")],
+                  [[q["pose_id"],q["method"],q["status"],q["reason"]]])
+    method_pairs = []
+    for result in structures.get("method_comparisons",[]):
+        for key in ("left","right"):
+            side=result[key]
+            method_pairs.append([result["comparison_role"],result["method"],result["threshold"],side["label"],side["role"],
+                                 len(side["observable"]),len(result["common_coverage"]),
+                                 result["intersection_size"],result["union_size"],result["jaccard"],
+                                 side["retained_count"],side["positive_count"],side["retention_ratio"],result["reason"]])
+    table([tr("配对","Comparison"),tr("方法","Method"),tr("阈值 Å","Threshold Å"),tr("构象","Pose"),
+           tr("角色","Role"),tr("观测数","Observed"),tr("共同可判定数","Common decidable"),
+           tr("交集","Intersection"),tr("并集","Union"),"Jaccard",tr("保留阳性","Retained positives"),
+           tr("全部阳性","All positives"),tr("保留率","Retention"),tr("限制","Limitation")],method_pairs)
     table([tr("证据来源", "Source database"), "URL", "SHA-256"],
           [[s.get("source"), s.get("url"), s.get("sha256")] for s in references.get("sources", [])])
     notes = []
