@@ -2,6 +2,7 @@
 import {useState} from 'react';
 import {Admet,ParentAdmetSummary} from './admet-view';
 import type {AdmetResult} from './admet-view';
+import {AiEditing} from './ai-editing';
 import {DerivativeView} from './derivative-view';
 import {metric} from './science-types';
 import type {Candidate,Derivative,Selection,Submit,Translate,Version} from './science-types';
@@ -22,6 +23,7 @@ const descriptorFields=[
 function formula(c:Candidate){return metric(c.descriptors.Formula??c.identity.molecular_formula??c.identity.formula??c.descriptors.MolecularFormula);}
 const rules:Record<string,string>={TERMINAL_F_TO_CL:'F → Cl',TERMINAL_CL_TO_F:'Cl → F',ALCOHOL_OH_TO_F:'OH → F'};
 export function Chemistry({view,base,admetAvailable,admetResults,version,selections,derivatives,submit,busy,t}:{view:string;base:string;admetAvailable:boolean;admetResults:AdmetResult[];version:Version;selections:Selection[];derivatives:Derivative[];submit:Submit;busy:boolean;t:Translate}){
+  const [mode,setMode]=useState<'LOCAL'|'AI'>('LOCAL');
   const [focus,setFocus]=useState(''),[sort,setSort]=useState('input'),[reason,setReason]=useState(''),[site,setSite]=useState(''),[origin,setOrigin]=useState('MANUAL');
   const source=new Map(version.rows.filter(r=>r.identity_hash&&r.status==='QUALIFIED').map(r=>[r.identity_hash,r]));
   const ordered=[...version.candidates];
@@ -38,7 +40,11 @@ export function Chemistry({view,base,admetAvailable,admetResults,version,selecti
   const sites=c.edit_sites??[],chosen=sites.find(s=>s.atom_index+':'+s.rule===site)??sites[0];
   const editing=['syncraft','overview','research'].includes(view),admet=['admet','overview','research'].includes(view);
   const choose=(m:Candidate)=>{setFocus(m.identity_hash);setReason('');setSite('');};
-  return <div data-testid="candidate-comparison" data-version={version.id}><h3>{t('候选比较','Candidate comparison')}</h3>
+  return <div data-testid="candidate-comparison" data-version={version.id}>
+    {view==='syncraft'&&<section className="panel"><div className="fields"><label>{t('优化模式','Optimization mode')}<select value={mode} onChange={e=>setMode(e.target.value==='AI'?'AI':'LOCAL')}><option value="LOCAL">{t('本地编辑','Local editing')}</option><option value="AI">{t('AI 辅助编辑','AI-assisted editing')}</option></select></label>
+    <label>{t('选择母体','Selected parent')}<select value={c.identity_hash} onChange={e=>{const next=ordered.find(m=>m.identity_hash===e.target.value);if(next)choose(next);}}>{ordered.map(m=><option key={m.identity_hash} value={m.identity_hash}>{m.mol_id}</option>)}</select></label></div></section>}
+    {view==='syncraft'&&mode==='AI'&&<AiEditing key={version.id+c.identity_hash} base={base} version={version.id} candidate={c} t={t}/>}
+    <h3>{t('候选比较','Candidate comparison')}</h3>
     <label className="compact">{t('排序依据','Sort by')}<select value={sort} onChange={e=>setSort(e.target.value)}><option value="input">{t('来源顺序','Source order')}</option><option value="vina">Vina ↑</option><option value="drugclip">DrugCLIP ↓</option><option value="MW">MW ↑</option><option value="cLogP">cLogP ↑</option></select></label>
     <p data-testid="candidate-threshold">{version.threshold===null?t('全部记录','All records'):'Vina < '+version.threshold+' kcal/mol'} · {t('阈值命中','Threshold hits')} {version.hit_count}/{version.row_count} · {t('合格身份','Qualified identities')} {version.unique_count}</p>
     <div className="table-wrap"><table><thead><tr><th>Mol ID</th><th>{t('二维结构','2D structure')}</th><th>{t('来源行','Source row')}</th><th>Vina (kcal/mol)</th><th>DrugCLIP score</th><th>{t('分子式','Formula')}</th><th>MW (Da)</th><th>cLogP</th><th>TPSA (Å²)</th><th>{t('来源别名','Source aliases')}</th></tr></thead>
@@ -52,7 +58,7 @@ export function Chemistry({view,base,admetAvailable,admetResults,version,selecti
     <h3>{t('人工母体选择','Manual parent selection')}</h3>{selection&&<p>{t('已登记的理由','Saved rationale')} · {selection.reason}</p>}
     <label>{t('选择理由','Selection rationale')}<input required maxLength={500} value={reason} onChange={e=>setReason(e.target.value)}/></label><button disabled={!reason.trim()||busy}>{t('保存母体选择','Save parent selection')}</button></form>
     {admet&&<Admet key={version.id+c.identity_hash} localAvailable={admetAvailable} base={base} version={version.id} candidate={c} results={admetResults} submit={submit} busy={busy} t={t}/>}
-    {editing&&<section><h3>{t('确定性化学编辑','Deterministic chemical editing')}</h3>
+    {editing&&mode==='LOCAL'&&<section><h3>{t('确定性化学编辑','Deterministic chemical editing')}</h3>
       {!chosen?<p>{t('该分子缺少适用于当前规则的位点。','No eligible site for the available rules.')}</p>:<form onSubmit={e=>{e.preventDefault();void submit('/edits',{version_id:version.id,identity_hash:c.identity_hash,origin,rule:chosen.rule,atom_index:chosen.atom_index},t('衍生物及母子关系已登记。','Derivative and lineage saved.'));}}>
       <div className="fields"><label>{t('编辑来源','Edit origin')}<select value={origin} onChange={e=>setOrigin(e.target.value)}><option value="MANUAL">{t('人工选择','Manual selection')}</option><option value="RULE">{t('规则枚举','Rule enumeration')}</option></select></label>
       <label>{t('编辑位点','Editing site')}<select value={chosen.atom_index+':'+chosen.rule} onChange={e=>setSite(e.target.value)}>{sites.map(s=><option key={s.atom_index+':'+s.rule} value={s.atom_index+':'+s.rule}>{t('原子索引','Atom index')} {s.atom_index} · {rules[s.rule]??s.rule}</option>)}</select></label></div>

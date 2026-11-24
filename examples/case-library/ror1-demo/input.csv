@@ -1,0 +1,4 @@
+mol_id,smiles,drugclip_score,vina_docking_score
+DEMO-ETHANOL,CCO,0.1,-5.1
+DEMO-ETHANOL-ALIAS,OCC,0.2,-4.9
+DEMO-ETHYLAMINE,CCN,0.3,-4.5

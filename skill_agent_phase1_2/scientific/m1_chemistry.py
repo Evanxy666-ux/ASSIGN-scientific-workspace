@@ -204,6 +204,9 @@ def dispatch(req):
         out = {"profiles": profiles(req.get("smiles"))}
     elif op == "sdf":
         out = sdf(req.get("content_base64"))
+    elif op in ("byok_parent", "byok_edit"):
+        from . import byok_chemistry
+        out = byok_chemistry.parent(req) if op == "byok_parent" else byok_chemistry.edit(req)
     elif op == "edit":
         out = edit(req)
     else:
