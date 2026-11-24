@@ -2116,8 +2116,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/chemistry-view.tsx",
-      "bytes": 10636,
-      "sha256": "b1075551947c62bee38655d26b80910cfcbe46a695b62cc465e8a5ec6bcaca7e"
+      "bytes": 11112,
+      "sha256": "073b0789603696d7841689f3cd25881be98fadb2f10369daaf4480734e796201"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/coordinate-view.tsx",

@@ -36,7 +36,9 @@ export function Chemistry({view,fixedParent,base,admetAvailable,admetResults,ver
     if(x==null||y==null)return Number(x==null)-Number(y==null);
     return (Number(x)-Number(y))*(sort==='drugclip'?-1:1);
   });
-  const c=fixedParent??ordered.find(m=>m.identity_hash===focus)??version.candidates[0];
+  const savedParent=view==='nominations' ? selections.find(s=>s.version_id===version.id) : undefined;
+  const c=fixedParent??ordered.find(m=>m.identity_hash===focus)
+    ??ordered.find(m=>m.identity_hash===savedParent?.identity_hash)??version.candidates[0];
   if(!c)return <p>{t('该版本没有合格分子。请查看原始行的处理结果。','No qualified molecules in this version. Review the source rows.')}</p>;
   const selection=selections.find(s=>s.version_id===version.id&&s.identity_hash===c.identity_hash);
   const edits=derivatives.filter(d=>d.version_id===version.id&&d.parent_identity_hash===c.identity_hash);
@@ -46,6 +48,10 @@ export function Chemistry({view,fixedParent,base,admetAvailable,admetResults,ver
   const newScope=(m:Candidate)=>({source:version.source_id,version:version.id,candidate:m.identity_hash,derivative:null,pose:null,construct:null,generation:null,proposal:null});
   function choose(m:Candidate){setReason('');setSite('');updateLocation(newScope(m));}
   return <div data-testid="candidate-comparison" data-version={version.id}>
+    {view==='nominations'&&<nav className="actions" aria-label={t('母体优选操作','Parent prioritization actions')}>
+      <strong>{c.mol_id}</strong>
+      <a href={destination('literature',study,{...newScope(c),tab:'comparison'})}>{t('与参考物比较','Compare with references')}</a>
+    </nav>}
     {!fixedParent&&<>
 {view!=='candidates'&&<h3>{t('候选比较','Candidate comparison')}</h3>}
     <label className="compact">{t('排序依据','Sort by')}<select value={sort} onChange={e=>setSort(e.target.value)}><option value="input">{t('来源顺序','Source order')}</option><option value="vina">Vina ↑</option><option value="drugclip">DrugCLIP ↓</option><option value="MW">MW ↑</option><option value="cLogP">cLogP ↑</option></select></label>
