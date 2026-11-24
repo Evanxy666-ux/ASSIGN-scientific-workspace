@@ -89,6 +89,6 @@ def mount(api, db, mutate, freeze):
     def listing(rid:UUID,gid:UUID,pid:UUID):
         with db.transaction() as conn:
             _=resolve_proposal(conn,rid,gid,pid)
-            rows=conn.execute("SELECT metadata FROM input_batches WHERE research_id=%s AND kind='CPU_REPORT' "
+            rows=conn.execute("SELECT metadata,created_at FROM input_batches WHERE research_id=%s AND kind='CPU_REPORT' "
                               "AND metadata->>'proposal_id'=%s ORDER BY created_at DESC,id DESC",(rid,str(pid)))
-            return {"items":[r["metadata"] for r in rows]}
+            return {"items":[{**r["metadata"],"created_at":r["created_at"].isoformat()} for r in rows]}
