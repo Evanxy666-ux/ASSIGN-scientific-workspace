@@ -6,7 +6,7 @@ import type {Mode,MolRuntime,View} from './mol-runtime';
 import viewerPackage from 'molstar/package.json';
 import './mol-view.css';
 
-export type ResidueSite={chain:string;auth_seq_id:number;insertion_code:string};
+export type ResidueSite={chain:string;auth_seq_id:number;insertion_code:string;canonical_position?:number};
 export type ContactLine={ligand_serial:number;protein_serial:number;canonical_position:number;site?:ResidueSite;protein_atom?:string;ligand_atom?:string};
 export type ViewEvidence={label?:string;research?:string;molecule?:string;pose?:string;analysis?:string;method?:string;threshold?:number|null;source?:string};
 const noLinks:ContactLine[]=[];
@@ -62,7 +62,7 @@ function BoundViewer({path,expected,t,links=noLinks,active=null,auto=false,selec
       await queue.current;
       const {uri,width,height,camera}=await run.png(),raw=atob(uri.split(',')[1]),bytes=Uint8Array.from(raw,c=>c.charCodeAt(0)),sha=await digestHex(bytes.buffer);
       if(current.current!==run)return;
-      const meta={...evidence,resource:path,structure_sha256:cifSha||expected,scope_sha256:expected,ligand_instance:run.ligandIdentity,model:1,renderer:'Mol* '+viewerPackage.version,secondary_structure_source:run.secondarySource,view,representation:mode,surface,contact_lines:show?links:[],selected_residue:selected||null,canonical_position:active,camera,width,height,png_sha256:sha,utc:new Date().toISOString(),alignment:'none'};
+      const meta={...evidence,resource:path,structure_sha256:cifSha||expected,scope_sha256:expected,ligand_instance:run.ligandIdentity,model:1,renderer:'Mol* '+viewerPackage.version,secondary_structure_source:run.secondarySource,view,representation:mode,surface,contact_lines:show?links:[],selected_residue:selected||null,canonical_position:active??selected?.canonical_position??null,camera,width,height,png_sha256:sha,utc:new Date().toISOString(),alignment:'none'};
       setReceipt(meta);downloadFile(new Blob([bytes],{type:'image/png'}),'ASSIGN-'+(evidence?.molecule||'complex')+'-'+view+'-'+sha.slice(0,10)+'.png');
     }catch(e){if(current.current===run)setProblem(e instanceof Error?e.message:'Export failed');}
     finally{if(current.current===run)setBusy(false);}
@@ -90,4 +90,3 @@ function BoundViewer({path,expected,t,links=noLinks,active=null,auto=false,selec
     {problem&&<p role="alert">{problem}</p>}</>}
   </section>;
 }
-

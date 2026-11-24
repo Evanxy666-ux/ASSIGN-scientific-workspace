@@ -2121,8 +2121,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/coordinate-view.tsx",
-      "bytes": 8542,
-      "sha256": "3de7ff6338cdf6edb664b356a6b342dad54bf51983cfe12c33f83111ac524278"
+      "bytes": 8604,
+      "sha256": "21e54a75a14f911329ec4f0a7b5320802ca9cf40d577efe0f112cb9713cec86b"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/derivative-view.tsx",
