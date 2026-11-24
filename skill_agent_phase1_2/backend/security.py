@@ -58,7 +58,8 @@ class LocalBoundary(BaseHTTPMiddleware):
                                              '/api/v1/providers/deepseek/clear'} or re.fullmatch(
                             r'/api/v1/researches/[0-9a-f-]{36}/cpu/'
                             r'(?:sources|screenings|selection|demo|reports|edits|admet-results|admet-predictions|'
-                            r'syncraft/generations(?:/[0-9a-f-]{36}/resume-local)?|contacts(?:/compare)?|fishing/handoffs(?:/[0-9a-f-]{36}/returns)?)',
+                            r'syncraft/generations(?:/[0-9a-f-]{36}/(?:resume-local|proposals/[0-9a-f-]{36}/(?:candidate|admet|reports)))?|'
+                            r'contacts(?:/compare)?|fishing/handoffs(?:/[0-9a-f-]{36}/returns)?)',
                             request.url.path
                         )
                     )

@@ -107,13 +107,20 @@ class Journey:
         self.page.wait_for_load_state("networkidle")
         check(parse_qs(urlsplit(self.page.url).query).get("study") == [study_id], "Study context changed")
 
+    def open_intake(self):
+        panel = self.page.locator("details").filter(has=self.page.get_by_label("Select local file"))
+        if panel.count() and not panel.evaluate("(element) => element.open"):
+            panel.locator("summary").first.click()
+
     def upload(self, path):
+        self.open_intake()
         self.page.get_by_label("Select local file").set_input_files(str(path))
         source = self.action("Save original file", "/sources")
         self.page.wait_for_function("(id) => new URL(location.href).searchParams.get('source') === id", arg=source["id"])
         self.page.get_by_label("Saved input").wait_for()
 
     def screen(self, threshold=None):
+        self.open_intake()
         if threshold is not None:
             self.page.get_by_role("spinbutton", name="Strict Vina threshold").fill(threshold)
         version = self.action("Run identity QC and save screening", "/screenings")
@@ -159,6 +166,7 @@ class Journey:
         return study_id
 
     def reopen_and_edit(self, with_admet):
+        self.button("All studies").click()
         self.page.get_by_role("button", name=re.compile(self.study)).click()
         self.navigate("Parent prioritization")
         self.page.get_by_label("Screening version").select_option(self.selected_version)
@@ -179,7 +187,7 @@ class Journey:
         if with_admet:
             self.model_prediction()
         self.navigate("SynCraft editing")
-        self.button("DEMO-ETHANOL").click()
+        self.page.get_by_label("Selected parent", exact=True).select_option(label="DEMO-ETHANOL")
         children = []
         for origin in ["MANUAL", "RULE"]:
             self.page.get_by_label("Edit origin").select_option(origin)

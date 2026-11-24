@@ -255,7 +255,7 @@ def create_app(settings=None):
     @app.get("/api/v1/researches")
     def studies():
         with db.transaction() as conn:
-            return {"items": conn.execute(research_management.PROJECTION + " ORDER BY r.created_at DESC,r.id").fetchall()}
+            return {"items": research_management.cpu_study_list(conn)}
 
     @app.get("/api/v1/researches/{research_id}")
     def research(research_id: UUID):
@@ -264,7 +264,14 @@ def create_app(settings=None):
 
     @app.post("/api/v1/researches")
     async def new_research(body: ResearchCreate, request: Request):
-        return await mutate(request, lambda conn: research_management.create(conn, body))
+        def create_scoped(conn):
+            result = research_management.create(conn, body)
+            if result.get("action") == "CREATED":
+                from ..scientific.contracts import digest
+                cpu_research.ticket(conn, result["id"], "CPU_STUDY_PURPOSE", digest("purpose-v1"),
+                                    {"purpose": body.study_purpose, "source": "RESEARCH_CREATION"})
+            return result
+        return await mutate(request, create_scoped)
 
     from . import cpu_research, cpu_reports, cpu_admet, cpu_contacts, cpu_fishing
     app.include_router(cpu_fishing.router(db,mutate))

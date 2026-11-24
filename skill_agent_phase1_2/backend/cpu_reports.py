@@ -114,6 +114,8 @@ def render(snapshot,sid,lang):
     if snapshot.get("target_fishing"):
         evidence.append([tr("靶标反查", "Target fishing"), tr("解释范围", "Interpretation"),
                          tr("回传条目仅作为候选靶点假设。", "Returned entries are target hypotheses.")])
+    from .cpu_derivative_reports import append_tables
+    append_tables(tables,facts,snapshot,tr)
     title=tr("研究报告","Study report")+" · "+study["name"]
     note=tr("本地描述符和结构接触为计算结果。合成示例单独标记。","Local descriptors and structural contacts are computed results. Synthetic examples are labeled separately.")
     parts=[f'<!DOCTYPE html><html lang="{lang}"><meta charset="utf-8"><title>{html.escape(title)}</title><h1>{html.escape(title)}</h1><p>{note}</p>']
@@ -139,7 +141,7 @@ def render(snapshot,sid,lang):
     return files
 
 
-def freeze(conn,rid,body):
+def freeze(conn,rid,body,proposal_id=None):
     # All report and workflow writers take this research lock before registering their facts.
     study=lookup(conn,rid)
     version=owned(conn,rid,body.version_id,"CPU_SCREEN")
@@ -156,8 +158,19 @@ def freeze(conn,rid,body):
                        "admet_results":[x for x in state["admet_results"] if x["version_id"]==version["id"]],
                        "demo":state["demo"]})
     ai_edits=[s for s in state["ai_derivatives"] if s["version_id"]==version["id"]]
+    if proposal_id is not None:
+        ai_edits = [edit for edit in ai_edits if edit["proposal_id"] == proposal_id]
+        if len(ai_edits) != 1:
+            raise HTTPException(404,"REGISTERED_PROPOSAL_NOT_IN_SCREEN")
+        ids = {ai_edits[0]["parent_identity_hash"], ai_edits[0]["child_identity_hash"]}
+        snap["admet_results"] = [x for x in snap["admet_results"] if x["identity_hash"] in ids]
     if ai_edits:
-        snap.update(schema="UnifiedStudyReport.v4",ai_derivatives=ai_edits)
+        from .cpu_derivative_reports import freeze_evidence, history
+        snap.update(schema="UnifiedStudyReport.v5",ai_derivatives=ai_edits,
+                    proposal_analyses=freeze_evidence(conn,rid,ai_edits),
+                    generation_history=history(conn,rid,version["id"],ai_edits[0]["generation_id"] if proposal_id else None))
+        if proposal_id:
+            snap["proposal_id"] = proposal_id
     sid=digest(snap)
     old=conn.execute("SELECT metadata FROM input_batches WHERE research_id=%s AND kind='CPU_REPORT' AND content_sha256=%s",(rid,sid)).fetchone()
     if old:
@@ -168,7 +181,7 @@ def freeze(conn,rid,body):
     for lang in ("zh","en"):
         refs[lang]={name:put_blob(data) for name,data in render(snap,sid,lang).items()}
     conn.execute("INSERT INTO study_stage_reports(research_id,snapshot_id,payload) VALUES(%s,%s,%s) ON CONFLICT DO NOTHING",(rid,sid,json_value(snap)))
-    return ticket(conn,rid,"CPU_REPORT",sid,{"snapshot_id":sid,"version_id":version["id"],"files":refs})[0]
+    return ticket(conn,rid,"CPU_REPORT",sid,{"snapshot_id":sid,"version_id":version["id"],"files":refs,**({"proposal_id":proposal_id} if proposal_id else {})})[0]
 
 
 def router(db,mutate):
@@ -192,4 +205,6 @@ def router(db,mutate):
             raise HTTPException(409,"REPORT_SNAPSHOT_HASH_DRIFT")
         h=item["metadata"]["files"][lang]["report."+fmt]
         return Response(get_blob(h),media_type=types[fmt],headers={"Content-Disposition":f'attachment; filename="study-{sid[:12]}-{lang}.{fmt}"',"X-Content-SHA256":h})
+    from .cpu_derivative_reports import mount
+    mount(api,db,mutate,freeze)
     return api

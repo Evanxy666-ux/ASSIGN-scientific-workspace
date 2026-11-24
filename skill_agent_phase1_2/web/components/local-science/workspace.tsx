@@ -8,7 +8,7 @@ import type {View} from './navigation';
 import {Activity} from './activity';
 import ScienceWorkspace from './science-workspace';
 
-type Study = {id:string; name:string; display_name?:string; target_accession:string; created_at?:string;species?:string;target_name?:string;objective?:string;archived?:boolean};
+type Study = {id:string; name:string; display_name?:string; target_accession:string; created_at?:string;species?:string;target_name?:string;objective?:string;archived?:boolean;study_purpose?:'QA_DEMO'|'RESEARCH'|'UNCLASSIFIED';accepted_derivative_count?:number};
 type Capability = {id:string; status:string; version?:string|null; reason?:string|null; verified?:boolean};
 const names:Record<string,[string,string]> = {
   rdkit:['分子身份与性质','Molecular identity and properties'],
@@ -49,6 +49,7 @@ function capabilityReason(cap:Capability,en:boolean) {
 
 export default function Workspace({view}:{view:View}){
   const [en,setEn]=useState(false),[selected,setSelected]=useState(''),[tools,setTools]=useState(false);
+  const [group,setGroup]=useState<'research'|'qa'|'all'>('research');
   const [historical,setHistorical]=useState(false),[scope,setScope]=useState('');
   const [studies,setStudies]=useState<Study[]>([]),[caps,setCaps]=useState<Capability[]>([]);
   const [busy,setBusy]=useState(true),[failure,setFailure]=useState<unknown>(null),[capError,setCapError]=useState<unknown>(null);
@@ -59,6 +60,7 @@ export default function Workspace({view}:{view:View}){
   const t=(zh:string,eng:string)=>en?eng:zh;
   const index=view==='overview'||view==='research', toolsView=tools||view==='system';
   const study=studies.find(s=>s.id===selected);
+  const shown=studies.filter(s=>group==='all'||(group==='qa'?s.study_purpose==='QA_DEMO':s.study_purpose!=='QA_DEMO'));
   const title=label(view,t);
   function resetForm(){
     ++formEpoch.current;lock.current=false;setShowForm(false);setPosting(false);setFormError(null);
@@ -66,7 +68,7 @@ export default function Workspace({view}:{view:View}){
   }
   function move(id:string){
     const url=new URL(location.href);
-    for(const key of ['study','research','run','task','source','version','view'])url.searchParams.delete(key);
+    for(const key of ['study','research','run','task','source','version','view','parent','generation','proposal','mode','tab'])url.searchParams.delete(key);
     if(id)url.searchParams.set('study',id);
     history.pushState(null,'',url);window.dispatchEvent(new Event(contextEvent));
   }
@@ -144,6 +146,8 @@ export default function Workspace({view}:{view:View}){
        <ScienceWorkspace key={study.id+view+scope} view={view} study={study.id} en={en} admetAvailable={caps.some(c=>c.id==='admet'&&c.status==='AVAILABLE')}/>}</section>:
     <section><h2>{t('已保存的研究','Saved studies')}</h2>{!index&&<p>{t('请选择要查看的研究。','Select a study to open this stage.')}</p>}
       {studies.length===0&&<p className="empty">{index?t('暂无研究。选择“新建研究”开始。','No studies yet. Select Create study to begin.'):<a href="/research">{t('前往研究管理创建研究','Create a study in Study management')}</a>}</p>}
-      {studies.map(s=><button className="row study" key={s.id} onClick={()=>move(s.id)}><div><strong>{s.display_name||s.name}</strong><small>{s.target_accession}{s.archived?' · '+t('已归档','Archived'):''}</small></div><span>{scopedDate(s.created_at,en)}　→</span></button>)}</section>}
+      <div className="sc-tabs" aria-label={t('研究类别','Study category')}>{([['research',t('科研研究','Research studies')],['qa',t('质控与演示','QA & demonstrations')],['all',t('全部研究','All studies')]] as const).map(([key,text])=><button key={key} aria-pressed={group===key} onClick={()=>setGroup(key)}>{text}</button>)}</div>
+      {studies.length>0&&!shown.length&&<p>{t('此类别暂无研究。','No studies in this category.')}</p>}
+      {shown.map(s=><button className="row study" key={s.id} onClick={()=>move(s.id)}><div><strong>{s.display_name||s.name}</strong><small>{s.target_accession}{s.archived?' · '+t('已归档','Archived'):''}</small></div><span>{scopedDate(s.created_at,en)}　→</span></button>)}</section>}
   </Navigation>;
 }
