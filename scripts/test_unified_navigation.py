@@ -19,6 +19,7 @@ def audit(port, parent, journey_file):
     if journey.get('status') != 'PASS':
         raise ValueError('Supply a passed browser journey receipt from this instance.')
     rid = next(s['evidence'] for s in journey['steps'] if s['step']=='study created')
+    version = next(s['evidence'] for s in journey['steps'] if s['step']=='selected screening version')
     out = Path(tempfile.mkdtemp(prefix='unified-navigation-', dir=parent))
     print(out, flush=True)
     receipt = dict(origin=base, study=rid, source_journey=journey_file.name, external_requests=[], errors=[], downloads={}, routes=[], status='INCOMPLETE')
@@ -103,6 +104,9 @@ def audit(port, parent, journey_file):
             expect(p.get_by_role('heading',name=journey['study'],exact=True)).to_be_visible()
             for name,path in [('Candidate screening','candidates'),('Parent prioritization','nominations'),('Structure contacts','interactions'),('ADMET','admet'),('SynCraft editing','syncraft'),('Task center','tasks'),('Scientific evidence','evidence'),('Target fishing','target-fishing')]:
                 nav(p,name,path)
+                if path == 'candidates':
+                    p.get_by_label('Screening version').select_option(version)
+                    expect(p.get_by_test_id('candidate-comparison')).to_have_attribute('data-version',version)
                 if path == 'interactions':
                     verify_coordinates(p)
             res=post(p,'Prepare handoff files','/handoffs')
@@ -137,7 +141,8 @@ def audit(port, parent, journey_file):
             for lang,s in [('en',None),('zh','中文')]:
                 if s:
                     p.get_by_role('button',name=s,exact=True).click()
-                link=p.locator(f'a[download][href*="/reports/{snapshot}/{lang}/zip"]')
+                report_row=p.locator('article.report').filter(has_text=snapshot)
+                link=report_row.get_by_role('button',name=('Download ZIP' if lang=='en' else '下载 ZIP'),exact=True)
                 file=collect(p,link,lang+'-fishing.zip')
                 assert digest(file.read_bytes())==report['files'][lang]['report.zip']
                 with ZipFile(file) as z:

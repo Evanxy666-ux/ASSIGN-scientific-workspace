@@ -1,6 +1,8 @@
 'use client';
-import {useCallback,useEffect,useState} from 'react';
+import {useEffect,useState} from 'react';
 import {get,explain} from './api-client';
+import {destination,scopedDate} from './navigation';
+import type {View} from './navigation';
 import type {Translate} from './science-types';
 type Item={id:string;kind:string;status:string;label:string;created_at:string;source_type:string};
 const statuses:Record<string,[string,string]>={RECORDED:['已登记','Recorded'],FAILED:['失败','Failed'],WAITING_EXTERNAL:['等待外部交接','Awaiting external handoff'],RECEIVED:['已接收','Received']};
@@ -13,14 +15,36 @@ const operations:Record<string,[string,string]> = {
   CPU_FISHING_QUERY_PREPARED:['生成靶标反查文件','Target-fishing query prepared'],
   CPU_FISHING_FILE_IMPORTED:['登记靶标反查回传','Target-fishing return recorded']
 };
-export function Activity({study,en,t}:{study:string;en:boolean;t:Translate}){
+
+const pages:Record<string,View>={
+  CPU_SOURCE:'candidates',CPU_SCREEN:'candidates',CPU_SELECTION:'nominations',CPU_DEMO:'evidence',CPU_EDIT:'syncraft',
+  CPU_CONTACTS:'interactions',CPU_CONTACT_COMPARE:'interactions',CPU_ADMET_RESULT:'admet',CPU_REPORT:'reports',
+  CPU_FISHING_QUERY_PREPARED:'target-fishing',CPU_FISHING_FILE_IMPORTED:'target-fishing'
+};
+export function Activity({study,en,t,mode}:{study:string;en:boolean;t:Translate;mode:'history'|'tasks'}){
   const [items,setItems]=useState<Item[]|null>(null),[error,setError]=useState<unknown>(null);
-  const refresh=useCallback((signal:{active:boolean})=>{void get<{research_id:string;items:Item[]}>('/researches/'+encodeURIComponent(study)+'/cpu/activity').then(r=>{if(signal.active&&r.research_id===study){setItems(r.items);setError(null);}}).catch(e=>{if(signal.active)setError(e);});},[study]);
-  useEffect(()=>{const signal={active:true};refresh(signal);const timer=setInterval(()=>refresh(signal),15000);return()=>{signal.active=false;clearInterval(timer);};},[refresh]);
-  return <section className="panel"><h2>{t('研究活动','Study activity')}</h2>
-    {error!=null&&<p role="alert">{explain(error,en)}</p>}
-    {items===null&&error===null&&<p role="status">{t('正在读取记录…','Loading records…')}</p>}
-    {items?.length===0&&<p>{t('当前研究尚无科研活动，可返回工作台导入分子。','No activity yet. Import molecules from the research workspace.')}</p>}
-    {items?.map(item=><article className="row" key={item.id}><div><strong>{operations[item.kind]?t(...operations[item.kind]):t("研究记录","Study record")}</strong>{item.kind==="CPU_FAILURE"&&<small>{t("可在对应科研页面查看原因","See the scientific page for the failure reason")}</small>}</div><div className="end">{statuses[item.status]?t(...statuses[item.status]):item.status}<small>{new Date(item.created_at).toLocaleString(en?'en':'zh-CN')}</small></div></article>)}
+  const [filter,setFilter]=useState('ALL'),[attempt,setAttempt]=useState(0);
+  useEffect(()=>{
+    let active=true, timer:ReturnType<typeof setTimeout>;
+    async function load(){
+      try{
+        const result=await get<{research_id:string;items:Item[]}>('/researches/'+encodeURIComponent(study)+'/cpu/activity');
+        if(result.research_id!==study||!Array.isArray(result.items))throw Error('ACTIVITY_CONTEXT_MISMATCH');
+        if(active){setItems(result.items);setError(null);}
+      }catch(e){if(active){setItems(null);setError(e);}}
+      finally{if(active)timer=setTimeout(load,15000);}
+    }
+    void load();return()=>{active=false;clearTimeout(timer);};
+  },[study,attempt]);
+  const rows=items?.filter(item=>mode==='history'||filter==='ALL'||item.status===filter);
+  return <section className="panel"><h2>{mode==='tasks'?t('本地操作记录','Local task records'):t('研究时间线','Study timeline')}</h2>
+    {mode==='tasks'&&<label>{t('操作状态','Operation status')}<select value={filter} onChange={e=>setFilter(e.target.value)}><option value="ALL">{t('全部状态','All statuses')}</option>{Object.entries(statuses).map(([key,words])=><option key={key} value={key}>{t(...words)}</option>)}</select></label>}
+    {error!=null&&<p role="alert" className="error">{explain(error,en)} <button onClick={()=>setAttempt(n=>n+1)}>{t('重新读取','Reload')}</button></p>}
+    {items===null&&error==null&&<p role="status">{t('正在读取记录…','Loading records…')}</p>}
+    {rows?.length===0&&<p className="empty">{items?.length?t('没有符合此状态的记录。','No records match this status.'):t('这个研究还没有科研操作记录。','This study has no recorded scientific operations.')}</p>}
+    {rows?.map(item=><article className="row" key={item.id}><div><strong>{operations[item.kind]?t(...operations[item.kind]):t('研究记录','Study record')}</strong>
+      {item.status==='FAILED'&&<small>{item.label}</small>}
+      {pages[item.kind]&&<small><a href={destination(pages[item.kind],study)}>{t('打开相关页面','Open related page')}</a></small>}</div>
+      <div className="end"><span className="record-state" data-state={item.status}>{statuses[item.status]?t(...statuses[item.status]):item.status}</span><small>{scopedDate(item.created_at,en)}</small></div></article>)}
   </section>;
 }

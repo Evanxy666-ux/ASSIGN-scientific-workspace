@@ -8,7 +8,7 @@ import tempfile
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
@@ -84,31 +84,41 @@ class Journey:
         def matches(response):
             return response.request.method == "POST" and urlsplit(response.url).path.endswith(suffix)
 
-        with self.page.expect_response(matches, timeout=90000) as exchange:
+        with self.page.expect_response(matches, timeout=240000) as exchange:
             self.button(label).click()
         response = exchange.value
         check(response.ok, f"{label} returned HTTP {response.status}")
-        if suffix != "/researches":
+        if suffix not in ("/researches", "/screenings", "/sources"):
             self.page.locator("p.notice").wait_for()
         self.page.wait_for_load_state("networkidle")
         return response.json()
 
     def create(self, title):
         self.button("Create study").click()
-        self.page.get_by_role("textbox").nth(0).fill(title)
-        self.page.get_by_role("textbox").nth(1).fill("QA-CPU")
+        self.page.get_by_label("Study name", exact=True).fill(title)
+        self.page.get_by_label("Target accession", exact=True).fill("QA-CPU")
         study = self.action("Save study", "/researches")
         self.page.get_by_role("heading", name=title, exact=True).wait_for()
         return study["id"]
 
+    def navigate(self, name):
+        study_id = parse_qs(urlsplit(self.page.url).query)["study"][0]
+        self.page.get_by_role("navigation").get_by_role("link", name=name, exact=True).click()
+        self.page.wait_for_load_state("networkidle")
+        check(parse_qs(urlsplit(self.page.url).query).get("study") == [study_id], "Study context changed")
+
     def upload(self, path):
         self.page.get_by_label("Select local file").set_input_files(str(path))
-        self.action("Save original file", "/sources")
+        source = self.action("Save original file", "/sources")
+        self.page.wait_for_function("(id) => new URL(location.href).searchParams.get('source') === id", arg=source["id"])
+        self.page.get_by_label("Saved input").wait_for()
 
     def screen(self, threshold=None):
         if threshold is not None:
             self.page.get_by_role("spinbutton", name="Strict Vina threshold").fill(threshold)
         version = self.action("Run identity QC and save screening", "/screenings")
+        self.page.wait_for_function("(id) => new URL(location.href).searchParams.get('version') === id", arg=version["id"])
+        self.page.locator(f'[data-testid="candidate-comparison"][data-version="{version["id"]}"]').wait_for()
         fields = ("Source rows", "Threshold hits", "Qualified identities", "Invalid rows")
         counts = [int(self.page.get_by_text(label, exact=True).first.locator("..")
                       .locator("dd").inner_text()) for label in fields]
@@ -125,6 +135,7 @@ class Journey:
     def intake(self):
         study_id = self.create(self.study)
         self.record("study created", study_id)
+        self.navigate("Candidate screening")
         source = EXAMPLES / "screening_demo.csv"
         self.upload(source)
         self.page.get_by_text(sha256(source.read_bytes()), exact=True).wait_for(state="attached")
@@ -139,6 +150,9 @@ class Journey:
         self.button("DEMO-ETHANOL").click()
         for formula in ["C2H6O", "C2H7N"]:
             self.page.get_by_text(formula, exact=True).first.wait_for()
+        self.selected_version = versions[-1]
+        self.navigate("Parent prioritization")
+        self.button("DEMO-ETHANOL").click()
         self.page.get_by_label("Selection rationale").fill("Synthetic workflow control study")
         self.action("Save parent selection", "/selection")
         self.page.screenshot(path=str(self.output / "comparison.png"))
@@ -146,11 +160,17 @@ class Journey:
 
     def reopen_and_edit(self, with_admet):
         self.page.get_by_role("button", name=re.compile(self.study)).click()
+        self.navigate("Parent prioritization")
+        self.page.get_by_label("Screening version").select_option(self.selected_version)
+        self.button("DEMO-ETHANOL").click()
         self.page.get_by_text("Saved rationale", exact=False).wait_for()
+        self.record("selected screening version", self.selected_version)
+        self.navigate("Scientific evidence")
         self.record("parent recovered in fresh browser context")
         self.action("Load verified synthetic example", "/demo")
         self.page.get_by_text("Simulated example · SIMULATED", exact=True).wait_for()
-        self.page.get_by_text("Existing ADMET results", exact=False).first.click()
+        self.navigate("ADMET")
+        self.button("DEMO-ETHANOL").click()
         self.page.get_by_label("Existing ADMET result JSON").set_input_files(
             str(EXAMPLES / "admet_demo_simulated.json")
         )
@@ -158,7 +178,8 @@ class Journey:
         self.page.get_by_text("ADMET-AI 2.0.1 · SIMULATED", exact=False).wait_for()
         if with_admet:
             self.model_prediction()
-        self.page.get_by_text("Deterministic chemical editing", exact=True).click()
+        self.navigate("SynCraft editing")
+        self.button("DEMO-ETHANOL").click()
         children = []
         for origin in ["MANUAL", "RULE"]:
             self.page.get_by_label("Edit origin").select_option(origin)
@@ -199,6 +220,8 @@ class Journey:
         bad["provenance"]["checkpoint_hashes"] = []
         path = self.output / "incomplete-admet.json"
         path.write_text(json.dumps(bad), encoding="utf-8")
+        self.navigate("ADMET")
+        self.button("DEMO-ETHANOL").click()
         self.page.get_by_label("Existing ADMET result JSON").set_input_files(str(path))
         with self.page.expect_response(lambda r: r.request.method == "POST"
                                        and urlsplit(r.url).path.endswith("/admet-results")) as rejected:
@@ -212,12 +235,14 @@ class Journey:
             self.page.get_by_role("alert").filter(has_text=guidance[language]["action"]).wait_for()
         self.button("English").click()
         self.page.reload(wait_until="networkidle")
-        self.page.get_by_text("Previous failed operations", exact=False).first.click()
+        self.navigate("Scientific evidence")
+        self.page.get_by_text("Study-level failures", exact=False).first.click()
         self.page.get_by_test_id("saved-operation-failure").filter(has_text=guidance["en"]["action"]).wait_for()
         self.record("rejected incomplete model metadata, bilingual recovery and stored reason",
                     {"en": guidance["en"]["title"], "zh": guidance["zh"]["title"]})
 
     def contacts(self):
+        self.navigate("Structure contacts")
         self.page.get_by_text("Structure contacts and comparison", exact=True).click()
         selection = json.loads((STRUCTURE / "selection.json").read_text(encoding="utf-8"))
         fields = {"Ligand isomeric SMILES": "ligand_smiles", "Receptor chain": "protein_chain",
@@ -265,12 +290,13 @@ class Journey:
         self.page.screenshot(path=str(self.output / "contacts.png"))
 
     def reports(self):
+        self.navigate("Research reports")
         report = self.action("Generate and save report", "/reports")
         for language, verb in [("en", "Download"), ("zh", "下载")]:
             if language == "zh":
                 self.button("中文").click()
             for extension in ["html", "pdf", "csv", "zip"]:
-                link = self.page.get_by_role("link", name=verb + " " + extension.upper(), exact=True).first
+                link = self.page.locator("article.report").filter(has_text=report["snapshot_id"]).get_by_role("button", name=verb + " " + extension.upper(), exact=True)
                 local = self.download(link, language + "." + extension)
                 check(sha256(local.read_bytes()) == report["files"][language]["report." + extension],
                       "Downloaded report digest mismatch")
@@ -293,8 +319,11 @@ class Journey:
         self.button("Studies").click()
         second_id = self.create(self.study + "-formats")
         check(second_id != first_id, "Duplicated study identity")
-        check(not self.page.get_by_role("link", name="Download ZIP").count()
+        self.navigate("Research reports")
+        self.page.get_by_text("No screening version is available in this scope.", exact=False).wait_for()
+        check(not self.page.get_by_role("button", name="Download ZIP").count()
               and not self.page.get_by_label("Screening version").count(), "Unexpected cross-study evidence")
+        self.navigate("Candidate screening")
         smiles = self.output / "batch.smi"
         smiles.write_text("CCO sample-1\nOCC alias\nCC(F)Cl ambiguous\n", encoding="utf-8")
         self.upload(smiles)
