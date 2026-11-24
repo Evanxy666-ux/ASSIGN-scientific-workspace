@@ -33,15 +33,17 @@ def report_summary(snapshot):
     admet = snapshot.get("admet_results", [])
     returns = [r for handoff in snapshot.get("target_fishing", []) for r in handoff["returns"]]
     records = [*admet, *returns, *snapshot.get("contacts", []), *snapshot.get("derivatives", [])]
+    ai_edits=snapshot.get("ai_derivatives",[])
     if snapshot.get("demo"):
         records.append(snapshot["demo"])
     sources = {item["provenance"] for item in records if item.get("provenance")}
+    sources.update(x[k] for x in ai_edits for k in ("proposal_provenance","provenance"))
     sources.update(c["provenance"] for c in screening["candidates"] if c.get("provenance"))
     return {
         "study_name": snapshot["study"]["name"], "source_filename": snapshot["source"]["filename"],
         "threshold": screening["threshold"], "row_count": screening["row_count"],
         "qualified": screening["unique_count"], "parents": len(snapshot.get("selections", [])),
-        "derivatives": len(snapshot.get("derivatives", [])), "admet": len(admet),
+        "derivatives": len({x["child_identity_hash"] for x in [*snapshot.get("derivatives", []),*ai_edits]}), "admet": len(admet),
         "structures": len(snapshot.get("contacts", [])), "fishing_returns": len(returns),
         "provenance": sorted(sources)
     }
@@ -71,6 +73,11 @@ def render(snapshot,sid,lang):
                          f"{demo['predicted_ic50_like_nm']} nM; P={demo['binder_probability']}"])
     for result in snapshot["derivatives"]:
         evidence.append([tr("衍生物","Derivative"),result["provenance"],result["child_identity_hash"]])
+    for item in snapshot.get("ai_derivatives",[]):
+        evidence.append([tr("AI 改构提案","AI edit proposal"),item["proposal_provenance"],
+                         f"{item['requested_model']} · {item['response_model']} · {item['proposal_id']}"])
+        evidence.append([tr("本地 RDKit 重构","Local RDKit reconstruction"),item["provenance"],
+                         f"{item['child_identity_hash']} · {item['registration_status']} · {item['goal_status']}"])
     for item in snapshot.get("admet_results",[]):
         for endpoint in item["endpoints"]:
             raw = endpoint.get("value")
@@ -148,6 +155,9 @@ def freeze(conn,rid,body):
                        "contacts":state["contacts"],"contact_comparisons":state["contact_comparisons"],
                        "admet_results":[x for x in state["admet_results"] if x["version_id"]==version["id"]],
                        "demo":state["demo"]})
+    ai_edits=[s for s in state["ai_derivatives"] if s["version_id"]==version["id"]]
+    if ai_edits:
+        snap.update(schema="UnifiedStudyReport.v4",ai_derivatives=ai_edits)
     sid=digest(snap)
     old=conn.execute("SELECT metadata FROM input_batches WHERE research_id=%s AND kind='CPU_REPORT' AND content_sha256=%s",(rid,sid)).fetchone()
     if old:

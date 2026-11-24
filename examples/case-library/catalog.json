@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "summary": {
+        "id": "ror1-demo",
+        "name": {
+          "en": "ROR1 workflow demonstration",
+          "zh": "ROR1 工作流演示"
+        },
+        "target": "ROR1 · Q01973",
+        "source": {
+          "en": "Synthetic molecular input",
+          "zh": "合成分子输入"
+        },
+        "scope": {
+          "en": "Synthetic screening and local property analysis",
+          "zh": "合成筛选与本地性质分析"
+        },
+        "status": "SYNTHETIC_WORKFLOW_DEMONSTRATION",
+        "kind": "SYNTHETIC_DEMONSTRATION",
+        "access": "SYNTHETIC_EXAMPLE"
+      },
+      "sha256": "4de7f3289205ed97c99c5d9a0b847af8ca94e0d71d30b14837c42b6e38cf8439"
+    }
+  ]
+}

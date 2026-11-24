@@ -37,6 +37,18 @@ if($SettingsFile){
         [Environment]::SetEnvironmentVariable($prop.Name,$prop.Value,'Process')
     }
 }
+# The locally installed catalogue has an administrator-pinned digest. Credentials never belong here.
+$caseConfig=Join-Path $runtime 'case-library.json'
+if(Test-Path -LiteralPath $caseConfig){
+    Assert-UnifiedPath $caseConfig
+    $catalogue=Get-Content -Raw -LiteralPath $caseConfig | ConvertFrom-Json
+    if(@($catalogue.psobject.Properties.Name).Count -ne 2 -or
+        !$catalogue.root -or ($catalogue.root -notmatch '^[A-Za-z]:[\\/]') -or
+        $catalogue.sha256 -notmatch '^[a-f0-9]{64}$'){throw 'Invalid local case library settings.'}
+    Assert-UnifiedPath $catalogue.root
+    $env:ASSIGN_CASE_LIBRARY_ROOT=$catalogue.root
+    $env:ASSIGN_CASE_LIBRARY_SHA256=$catalogue.sha256
+}
 function PortOwner([int]$number) {
     $connection=Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue -LocalPort $number|Select-Object -First 1
     if($connection) { return [int]$connection.OwningProcess }

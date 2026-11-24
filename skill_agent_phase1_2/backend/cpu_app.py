@@ -1,5 +1,6 @@
 """Loopback-only CPU application. No optional execution backend is imported here."""
 import asyncio
+from contextlib import asynccontextmanager, suppress
 import hashlib
 import os
 from pathlib import Path
@@ -10,6 +11,8 @@ from uuid import UUID
 import psycopg
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import request_validation_exception_handler
 
 from . import research_management
 from .config import Settings
@@ -79,15 +82,42 @@ def create_app(settings=None):
     if settings.instance_mode != "local-review":
         raise ValueError("CPU_LOCAL_REVIEW_MODE_REQUIRED")
     db = Database(settings)
-    app = FastAPI(title="ASSIGN CPU Scientific Workspace", docs_url=None, redoc_url=None,
+    @asynccontextmanager
+    async def lifespan(application):
+        async def expire_keys():
+            while True:
+                await asyncio.sleep(30)
+                vault.cleanup()
+        timer = asyncio.create_task(expire_keys())
+        try:
+            yield
+        finally:
+            timer.cancel()
+            with suppress(asyncio.CancelledError):
+                await timer
+            vault.shutdown()
+
+    app = FastAPI(lifespan=lifespan, title="ASSIGN CPU Scientific Workspace", docs_url=None, redoc_url=None,
                   openapi_url=None)
     app.state.settings = settings
     app.state.sessions = Sessions()
+    from . import case_library, cpu_byok, cpu_syncraft_generation
+    vault = cpu_byok.SessionVault(app.state.sessions)
+    app.include_router(case_library.router())
+    app.include_router(cpu_byok.router(vault))
+    app.include_router(cpu_syncraft_generation.router(db, vault))
     app.add_middleware(LocalBoundary)
     app.add_middleware(BodyLimit)
 
     from .cpu_guidance import lookup as guidance, router as guidance_router
     app.include_router(guidance_router())
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request, exc):
+        if (request.url.path.startswith("/api/v1/providers/deepseek/") or
+                "/cpu/syncraft/generations" in request.url.path):
+            return JSONResponse({"detail":"BYOK_INVALID_INPUT"}, status_code=422)
+        return await request_validation_exception_handler(request, exc)
 
     @app.exception_handler(HTTPException)
     async def qualified_error(request, exc):
@@ -163,7 +193,7 @@ def create_app(settings=None):
         return {"status": "READY", "revision": version["version_num"], "mode": "local-review"}
 
     @app.get("/api/v1/capabilities")
-    def capabilities():
+    def capabilities(request: Request):
         chemistry=chemistry_status()
         items = [chemistry, {**chemistry, "id":"syncraft","reason":"LOCAL_DETERMINISTIC_RULES" if chemistry["status"]=="AVAILABLE" else chemistry["reason"]}]
         plip_configured = bool(os.getenv("ASSIGN_PLIP_PYTHON") or (os.getenv("ASSIGN_PLIP_WSL_DISTRO") and os.getenv("ASSIGN_PLIP_WSL_PYTHON")))
@@ -189,7 +219,10 @@ def create_app(settings=None):
             state="NOT_CONFIGURED" if str(failure)=="ADMET_RUNTIME_NOT_CONFIGURED" else "FAILED"
             items.append({"id":"admet","status":state,"version":None,"verified":False,"reason":str(failure)})
         items.append({**chemistry, "id": "target_fishing_local", "reason": "LOCAL_FILE_HANDOFF" if chemistry["status"] == "AVAILABLE" else chemistry["reason"]})
-        for name in ("external_data", "ai", "remote_gpu", "local_gpu"):
+        configured = vault.status(request.cookies.get(COOKIE))["configured"]
+        items.append({"id":"ai", "status":"AVAILABLE" if configured else "NOT_CONFIGURED", "version":None,
+                      "reason":"BYOK_SESSION_CONFIGURED" if configured else "BYOK_KEY_REQUIRED", "verified":False})
+        for name in ("external_data", "remote_gpu", "local_gpu"):
             items.append({"id": name, "status": "NOT_IMPLEMENTED" if name in {"local_gpu","syncraft"} else "NOT_CONFIGURED",
                           "version": None, "reason": "NOT_ENABLED_IN_CPU_PROFILE", "verified": False})
         return {"mode": "local-review", "items": items}

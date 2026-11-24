@@ -6,6 +6,7 @@ import type {Translate} from './science-types';
 
 const routes={
   overview:['研究工作台','Research workspace','dashboard'],
+  cases:['科研案例库','Case library','report'],
   tasks:['任务中心','Task center','workflow'],
   research:['研究管理','Study management','table'],
   workflow:['科研流程','Scientific workflow','workflow'],
@@ -47,7 +48,7 @@ export function scopedDate(value:string|undefined,en:boolean){
 }
 export function destination(view:View,study:string){
   const path=view==='overview'?'/':'/'+view;
-  if(!study)return path;
+  if(!study||view==='cases')return path;
   const query=new URLSearchParams({study});
   if(typeof window!=='undefined'){
     const here=new URLSearchParams(window.location.search);
@@ -73,7 +74,7 @@ export function Navigation({view,study,studyName,t,en,onLanguage,onStudies,child
     }
     window.addEventListener('keydown',key);return()=>{document.body.style.overflow=previous;window.removeEventListener('keydown',key);};
   },[open]);
-  const groups:View[][]=[['overview','tasks','research','workflow'],['candidates','nominations'],['constructs','interactions','admet'],['target-fishing','syncraft'],['reports','evidence'],['history','literature','approvals','replay','system']];
+  const groups:View[][]=[['overview','cases','tasks','research','workflow'],['candidates','nominations'],['constructs','interactions','admet'],['target-fishing','syncraft'],['reports','evidence'],['history','literature','approvals','replay','system']];
   return <div className="research-shell"><a href="#main" className="skip-link">{t('跳到内容','Skip to content')}</a>
     {open&&<button className="research-scrim" aria-label={t('关闭菜单','Close navigation')} onClick={()=>{setOpen(false);menu.current?.focus();}}/>}
     <aside className={'research-nav '+(open?'is-open':'')} id="research-navigation" ref={drawer}>

@@ -37,6 +37,8 @@ function capabilityReason(cap:Capability,en:boolean) {
     RDKIT_IMPORT_FAILED:['已配置环境无法载入 RDKit。','The configured environment could not import RDKit.'],
     RDKIT_ENVIRONMENT_VERSION_DRIFT:['请核对已配置的 RDKit 版本。','Check the configured RDKit version.'],
     LOCAL_TOOL_PROBE:['根据已配置的本地工具环境检查。','Probed the configured local runtime.'],
+    BYOK_SESSION_CONFIGURED:['当前会话已配置 Key。真实生成仅在 SynCraft 中主动启动。','A key is configured for this session. Start a generation in SynCraft.'],
+    BYOK_KEY_REQUIRED:['在 SynCraft 的 AI 模式中输入你自己的 DeepSeek Key。','Enter your own DeepSeek key in the SynCraft AI mode.'],
     SAVED_MODEL_RESULTS:['可读取已登记的模型结果并保留来源。','Reads existing model results with source records.'],
     LOCAL_DETERMINISTIC_RULES:['本地 RDKit 可执行已登记的化学编辑规则。','Local RDKit can execute the registered editing rules.'],
     LOCAL_ADMET_MODEL:['本地 CPU 模型与权重已配置。','The local CPU model and weights are configured.'],
@@ -119,6 +121,7 @@ export default function Workspace({view}:{view:View}){
   return <Navigation view={toolsView?'system':view} study={!historical&&study?study.id:''} studyName={!historical?displayName:undefined} en={en} t={t} onStudies={back} onLanguage={language}>
     <div className="title research-page-heading"><div>{study&&!historical&&!toolsView&&<button className="back" onClick={back}>← {t('全部研究','All studies')}</button>}
       <h1>{toolsView?t('本地科学工具','Local scientific tools'):index&&study&&!historical?displayName:title}</h1></div>
+      {index&&!toolsView&&!selected&&!showForm&&<a className="textbtn" href="/cases">{t('浏览科研案例','Browse case library')}</a>}
       {index&&!toolsView&&!selected&&!showForm&&!historical&&!failure&&!busy&&<button className="primary" onClick={()=>setShowForm(true)}>{t('新建研究','Create study')}</button>}
     </div>
     {historical?<section className="panel" role="alert"><h2>{t('研究上下文无法确认','Study context could not be verified')}</h2><p>{t('该地址含有旧版、重复或不一致的记录编号。请重新选择本机研究。','This address contains historical, repeated or inconsistent identifiers. Choose a saved local study.')}</p><a href="/research">{t('查看本地研究','Open saved studies')}</a></section>:

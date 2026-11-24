@@ -258,9 +258,9 @@ def current_candidate(conn,rid,body):
 
 def workspace(conn,rid):
     research_management.lookup(conn,rid)
-    result={k:[] for k in ("sources","versions","selections","derivatives","contacts","reports","admet_results","contact_comparisons","failures")}
+    result={k:[] for k in ("sources","versions","selections","derivatives","ai_derivatives","contacts","reports","admet_results","contact_comparisons","failures")}
     result["demo"]=None
-    kinds={"CPU_FAILURE":"failures","CPU_SOURCE":"sources","CPU_SCREEN":"versions","CPU_SELECTION":"selections","CPU_EDIT":"derivatives","CPU_CONTACTS":"contacts","CPU_REPORT":"reports","CPU_ADMET_RESULT":"admet_results","CPU_CONTACT_COMPARE":"contact_comparisons"}
+    kinds={"CPU_FAILURE":"failures","CPU_SOURCE":"sources","CPU_SCREEN":"versions","CPU_SELECTION":"selections","CPU_EDIT":"derivatives","CPU_AI_EDIT":"ai_derivatives","CPU_CONTACTS":"contacts","CPU_REPORT":"reports","CPU_ADMET_RESULT":"admet_results","CPU_CONTACT_COMPARE":"contact_comparisons"}
     result["research_id"]=str(rid)
     for row in conn.execute("""
             SELECT b.kind,b.metadata,b.created_at,s.payload AS report_snapshot

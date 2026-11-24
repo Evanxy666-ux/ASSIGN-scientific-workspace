@@ -54,10 +54,11 @@ class LocalBoundary(BaseHTTPMiddleware):
                     return JSONResponse({'detail': 'CSRF_TOKEN_REQUIRED'}, status_code=403)
                 if settings.instance_mode=='local-review':
                     allowed = request.method == 'POST' and (
-                        request.url.path == '/api/v1/researches' or re.fullmatch(
+                        request.url.path in {'/api/v1/researches', '/api/v1/providers/deepseek/configure',
+                                             '/api/v1/providers/deepseek/clear'} or re.fullmatch(
                             r'/api/v1/researches/[0-9a-f-]{36}/cpu/'
                             r'(?:sources|screenings|selection|demo|reports|edits|admet-results|admet-predictions|'
-                            r'contacts(?:/compare)?|fishing/handoffs(?:/[0-9a-f-]{36}/returns)?)',
+                            r'syncraft/generations(?:/[0-9a-f-]{36}/resume-local)?|contacts(?:/compare)?|fishing/handoffs(?:/[0-9a-f-]{36}/returns)?)',
                             request.url.path
                         )
                     )
