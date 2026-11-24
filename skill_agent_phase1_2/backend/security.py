@@ -59,7 +59,7 @@ class LocalBoundary(BaseHTTPMiddleware):
                             r'/api/v1/researches/[0-9a-f-]{36}/cpu/'
                             r'(?:sources|screenings|selection|demo|reports|edits|admet-results|admet-predictions|'
                             r'syncraft/generations(?:/[0-9a-f-]{36}/(?:resume-local|proposals/[0-9a-f-]{36}/(?:candidate|admet|reports)))?|'
-                            r'contacts(?:/compare)?|fishing/handoffs(?:/[0-9a-f-]{36}/returns)?)',
+                            r'context|literature/searches(?:/[0-9a-f-]{36}/cancel)?|poses/compare|contacts(?:/compare)?|fishing/handoffs(?:/[0-9a-f-]{36}/returns)?)',
                             request.url.path
                         )
                     )

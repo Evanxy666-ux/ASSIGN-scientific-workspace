@@ -144,19 +144,35 @@ def router(db, mutate):
     async def compare(rid:UUID, body:Pair, request:Request):
         def save(conn):
             rows=[owned(conn,rid,i,POSE) for i in (body.left_id,body.right_id)]
+            # mutate holds the research lock. Reserve a distinct pair only when its analysis qualifies.
+            requested = [str(body.left_id), str(body.right_id)]
+            key = digest(sorted(requested))
+            previous = conn.execute(
+                "SELECT id,metadata FROM input_batches WHERE research_id=%s AND kind=%s AND content_sha256=%s LIMIT 1",
+                (rid, COMPARISON, key),
+            ).fetchone()
+            if previous:
+                saved = dict(previous["metadata"])
+                if saved["input_ids"] != requested:
+                    saved["input_ids"] = requested
+                    for ref, candidate in (("reference_only","candidate_only"), ("reference_coverage","candidate_coverage")):
+                        saved[ref], saved[candidate] = saved[candidate], saved[ref]
+                    for side in ("contact_types","source_context"):
+                        saved[side] = list(reversed(saved[side]))
+                    excluded = saved["excluded"]
+                    saved["excluded"] = {"not_observed_in_candidate": excluded["not_observed_in_reference"],
+                                         "not_observed_in_reference": excluded["not_observed_in_candidate"]}
+                return saved
+            used = conn.execute(
+                "SELECT count(*) AS n FROM input_batches WHERE research_id=%s AND kind=%s", (rid, COMPARISON),
+            ).fetchone()["n"]
+            if used >= 3:
+                raise HTTPException(409, "RESEARCH_CONTACT_PAIR_LIMIT")
             try:
-                value=compare_evidence(*rows)
+                value = compare_evidence(*rows)
             except ValueError as exc:
                 raise HTTPException(422,str(exc)) from None
-            conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",(f"{rid}/pose-compare-budget",))
-            prior=conn.execute("SELECT metadata FROM input_batches WHERE research_id=%s AND kind=%s",
-                               (rid,COMPARISON)).fetchall()
-            for row in prior:
-                if row["metadata"]["input_ids"]==value["input_ids"]:
-                    return row["metadata"]
-            if len(prior)>=3:
-                raise HTTPException(409,"POSE_COMPARISON_RESEARCH_LIMIT")
-            return ticket(conn,rid,COMPARISON,digest(value),value)[0]
+            return ticket(conn,rid,COMPARISON,key,value)[0]
         return await mutate(request,save)
 
     @api.get("/{pid}")

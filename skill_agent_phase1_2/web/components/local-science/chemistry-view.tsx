@@ -57,7 +57,7 @@ export function Chemistry({view,fixedParent,base,admetAvailable,admetResults,ver
     {view==='candidates'&&<nav className="actions" aria-label={t('当前分子操作','Selected molecule actions')}><strong>{c.mol_id}</strong>
       <a href={destination('admet',study,newScope(c))}>ADMET</a>
       <a href={destination('literature',study,{...newScope(c),tab:'comparison'})}>{t('参考物比较','Reference comparison')}</a>
-      <a href={destination('constructs',study,newScope(c))}>{t('可用结构','Available structures')}</a>
+      <a href={destination('constructs',study,{...newScope(c),reference:null})}>{t('可用结构','Available structures')}</a>
       <a href={destination('syncraft',study,{...newScope(c),parent:null})}>SynCraft</a></nav>}
     <div className="molecule" data-testid="candidate-structure" data-identity={c.identity_hash}><div><h3>{c.mol_id} · {formula(c)}</h3><small>Canonical isomeric SMILES</small><p className="mono">{c.identity.canonical_isomeric_smiles||'—'}</p><small>InChIKey</small><p className="mono">{c.identity.full_inchikey||'—'}</p><small>{t('二维结构与描述符','2D structure and descriptors')} · RDKit {c.tool_version}</small></div>
     {c.svg?<img className="mol-image" src={'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(c.svg)} alt={t('分子二维结构','2D molecular structure')+' '+c.mol_id}/>:<p>{t('该记录缺少二维结构。','2D structure unavailable for this record.')}</p>}</div>

@@ -222,7 +222,9 @@ def create_app(settings=None):
         configured = vault.status(request.cookies.get(COOKIE))["configured"]
         items.append({"id":"ai", "status":"AVAILABLE" if configured else "NOT_CONFIGURED", "version":None,
                       "reason":"BYOK_SESSION_CONFIGURED" if configured else "BYOK_KEY_REQUIRED", "verified":False})
-        for name in ("external_data", "remote_gpu", "local_gpu"):
+        items.append({"id":"external_data", "status":"AVAILABLE", "verified":False,
+                      "version":"1", "reason":"PUBLIC_ACCESSION_QUERY_OR_SAVED_EVIDENCE"})
+        for name in ("remote_gpu", "local_gpu"):
             items.append({"id": name, "status": "NOT_IMPLEMENTED" if name in {"local_gpu","syncraft"} else "NOT_CONFIGURED",
                           "version": None, "reason": "NOT_ENABLED_IN_CPU_PROFILE", "verified": False})
         return {"mode": "local-review", "items": items}
@@ -248,7 +250,7 @@ def create_app(settings=None):
                     WHERE h.research_id=%s AND h.manifest->>'contract'=%s
                 ) AS activity ORDER BY created_at DESC, id DESC LIMIT 200
             """, (rid, ["CPU_SOURCE", "CPU_SCREEN", "CPU_SELECTION", "CPU_DEMO", "CPU_EDIT",
-                        "CPU_CONTACTS", "CPU_CONTACT_COMPARE", "CPU_ADMET_RESULT", "CPU_REPORT", "CPU_FAILURE"], rid, cpu_fishing.CONTRACT)
+                        "CPU_CONTACTS", "CPU_CONTACT_COMPARE", "CPU_ADMET_RESULT", "CPU_REPORT", "CPU_FAILURE", "CPU_REFERENCE_EVIDENCE"], rid, cpu_fishing.CONTRACT)
             ).fetchall()
         return {"research_id": rid, "mode": "LOCAL_CPU", "items": items}
 
@@ -275,6 +277,10 @@ def create_app(settings=None):
 
     from . import cpu_research, cpu_reports, cpu_admet, cpu_contacts, cpu_fishing
     app.include_router(cpu_fishing.router(db,mutate))
+    from . import cpu_context, cpu_references, cpu_pose_evidence
+    app.include_router(cpu_context.router(db, mutate))
+    app.include_router(cpu_references.router(db, mutate))
+    app.include_router(cpu_pose_evidence.router(db, mutate))
     app.include_router(cpu_research.router(db,mutate))
     app.include_router(cpu_reports.router(db,mutate))
     app.include_router(cpu_contacts.router(db,mutate))

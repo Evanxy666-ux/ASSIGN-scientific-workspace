@@ -39,7 +39,18 @@ def report_summary(snapshot):
     sources = {item["provenance"] for item in records if item.get("provenance")}
     sources.update(x[k] for x in ai_edits for k in ("proposal_provenance","provenance"))
     sources.update(c["provenance"] for c in screening["candidates"] if c.get("provenance"))
+    evidence = snapshot.get("scientific_evidence") or {}
+    sources_section = evidence.get("references", {})
+    poses = evidence.get("structures", {}).get("poses", [])
+    sources.update(p["source"] for p in sources_section.get("papers", []) if p.get("source"))
+    if sources_section.get("references"):
+        sources.add("ChEMBL")
+    sources.update(p["provenance"] for p in poses if p.get("provenance"))
+    if any(p.get("source_type") == "EXPERIMENTAL_COMPLEX" for p in poses):
+        sources.add("RCSB PDB")
     return {
+        "papers":len(sources_section.get("papers", [])), "references":len(sources_section.get("references", [])),
+        "poses":len(poses), "integrated":bool(evidence),
         "study_name": snapshot["study"]["name"], "source_filename": snapshot["source"]["filename"],
         "threshold": screening["threshold"], "row_count": screening["row_count"],
         "qualified": screening["unique_count"], "parents": len(snapshot.get("selections", [])),
@@ -116,6 +127,9 @@ def render(snapshot,sid,lang):
                          tr("回传条目仅作为候选靶点假设。", "Returned entries are target hypotheses.")])
     from .cpu_derivative_reports import append_tables
     append_tables(tables,facts,snapshot,tr)
+    if snapshot.get("scientific_evidence"):
+        from .cpu_evidence_report import append_tables as append_study_evidence
+        append_study_evidence(tables, snapshot, tr)
     title=tr("研究报告","Study report")+" · "+study["name"]
     note=tr("本地描述符和结构接触为计算结果。合成示例单独标记。","Local descriptors and structural contacts are computed results. Synthetic examples are labeled separately.")
     parts=[f'<!DOCTYPE html><html lang="{lang}"><meta charset="utf-8"><title>{html.escape(title)}</title><h1>{html.escape(title)}</h1><p>{note}</p>']
@@ -171,6 +185,11 @@ def freeze(conn,rid,body,proposal_id=None):
                     generation_history=history(conn,rid,version["id"],ai_edits[0]["generation_id"] if proposal_id else None))
         if proposal_id:
             snap["proposal_id"] = proposal_id
+    if proposal_id is None:
+        from .cpu_evidence_report import freeze as freeze_study_evidence
+        evidence = freeze_study_evidence(conn, rid, version["id"])
+        if evidence:
+            snap.update(schema="UnifiedStudyReport.v6", scientific_evidence=evidence)
     sid=digest(snap)
     old=conn.execute("SELECT metadata FROM input_batches WHERE research_id=%s AND kind='CPU_REPORT' AND content_sha256=%s",(rid,sid)).fetchone()
     if old:
