@@ -212,16 +212,10 @@ def calculate(db,job,root):
     public["mechanism_controls"]=[{k:r[k] for k in ("id","name","role","mechanism","source_url","response_sha256","assays")}
                                   | {"qualification":"CHEMICAL_QC_HOLD"} for r in public["references"] if r["id"] not in admitted]
     public["sources"]=list({r["sha256"]:r for r in public["sources"]}.values())
-    for index,r in enumerate(refs):
+    for ref in refs:
         if cancelled():
             raise ValueError("CANCELLED")
-        r["admet"]=None
-        if index<4:
-            try:
-                r["admet"]=compute_ref_admet(root,r)
-            except (ValueError,HTTPException,OSError) as exc:
-                code=exc.detail if isinstance(exc,HTTPException) else str(exc)
-                public["limitations"].append(f"{r['id']}: ADMET not qualified ({str(code)[:90]})")
+        ref["admet"] = existing.get(ref["identity"]["identity_hash"])
     by_id={r["id"]:r for r in refs}
     for pair in chemistry["comparisons"]:
         result=cpu_admet_comparison.compare(by_id[pair["reference_id"]]["admet"],existing.get(pair["identity_hash"]))
@@ -335,12 +329,46 @@ def router(db,mutate):
         return await mutate(request,write)
 
     @api.get("/references")
-    def references(rid:UUID,version_id:UUID):
+    def references(rid:UUID,version_id:UUID|None=None):
         with db.transaction() as c:
+            if version_id is None:
+                from .cpu_discoveries import latest_evidence
+                research_management.lookup(c,rid)
+                doc=latest_evidence(c,rid)
+                return {"items":doc.get("references",[]),"limitations":doc.get("limitations",[]),"target":doc.get("target",{})}
             owned(c,rid,version_id,"CPU_SCREEN")
             doc=latest(c,rid,version_id)
         return {"items":doc.get("references",[]),"limitations":doc.get("limitations",[]),"target":doc.get("target",{}),
                 "provisional_evidence":doc.get("provisional_evidence",[]),"mechanism_controls":doc.get("mechanism_controls",[])}
+
+    @api.get("/references/{ref_id}/saved-admet")
+    def saved_admet(rid:UUID,ref_id:str,discovery:UUID):
+        from .cpu_discoveries import JOB, latest_evidence
+        with db.transaction() as c:
+            owned(c,rid,discovery,JOB)
+            doc=latest_evidence(c,rid,discovery)
+            match=next((r for r in doc.get("references",[]) if r["id"]==ref_id),None)
+            if not match:
+                raise HTTPException(404,"REFERENCE_NOT_IN_STUDY")
+            ident=match["identity"]
+            subject={"identity":ident,"identity_hash":ident["identity_hash"],"mol_id":match["name"]}
+            evidence={}
+            for version in records(c,rid,EVIDENCE):
+                saved=json.loads(get_blob(version["artifact_hash"]))
+                if saved.get("research_id")!=str(rid) or saved.get("version_id")!=version.get("version_id"):
+                    raise HTTPException(409,"REFERENCE_SCOPE_MISMATCH")
+                for ref in saved.get("references",[]):
+                    prior=ref.get("identity",{})
+                    item=ref.get("admet")
+                    if item and all(prior.get(k)==ident[k] for k in ("canonical_isomeric_smiles","full_inchikey","identity_hash")):
+                        evidence[item["source_sha256"]]=item
+            for item in records(c,rid,cpu_admet.KIND):
+                if (item.get("identity_hash")==ident["identity_hash"] and item.get("full_inchikey")==ident["full_inchikey"]
+                        and item.get("local_inference") is True):
+                    evidence[item["source_sha256"]]=item
+            for item in evidence.values():
+                cpu_admet_comparison.verify_source(item,subject)
+        return {"reference_id":ref_id,"discovery":str(discovery),"items":list(evidence.values())}
 
     @api.get("/reference-comparisons")
     def comparisons(rid:UUID,version_id:UUID,identity_hash:str|None=None,reference_id:str|None=None):

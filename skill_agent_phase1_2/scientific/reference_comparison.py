@@ -27,13 +27,15 @@ def compare(request):
     if len(request["subjects"])>3 or len(request["references"])>8:
         raise ValueError("COMPARISON_LIMIT")
     subjects=[(s,describe(s)) for s in request["subjects"]]
-    valid, comparisons, limits = [], [], []
+    valid, comparisons, limits, rejected = [], [], [], []
     for ref in request["references"]:
         try:
             data, fp, counts=describe(ref)
         except (ValueError, RuntimeError) as exc:
             reason=str(exc)
-            limits.append(f"{ref['id']}: chemical identity QC ({reason if reason in {'UNDEFINED_STEREO','REFERENCE_IDENTITY_MISMATCH'} else 'REQUIRES_REVIEW'})")
+            code = reason if reason in {"UNDEFINED_STEREO","REFERENCE_IDENTITY_MISMATCH","FROZEN_IDENTITY_MISMATCH","INVALID_SMILES"} else "REQUIRES_REVIEW"
+            rejected.append({"id":ref["id"],"reason":code})
+            limits.append(f"{ref['id']}: chemical identity QC ({code})")
             continue
         valid.append({**ref,"identity":data["identity"],"properties":data["descriptors"],"svg":data["svg"],"scaffold":data["scaffold"]})
         for subject,(p,fp2,c2) in subjects:
@@ -48,10 +50,12 @@ def compare(request):
                 "subject_svg":p["svg"],"subject_scaffold":p["scaffold"],"similarity":DataStructs.TanimotoSimilarity(fp,fp2),
                 "reference_scaffold":data["scaffold"],"scaffold_match":(data["scaffold"]==p["scaffold"]) if data["scaffold"] and p["scaffold"] else None,
                 "properties":props})
-    return {"references":valid,"comparisons":comparisons,"limitations":limits,
+    return {"references":valid,"comparisons":comparisons,"limitations":limits,"rejected":rejected,
             "method":{"fingerprint":"Morgan","radius":2,"bits":2048,"chirality":True,"metric":"Tanimoto",
                       "scaffold":"Bemis-Murcko","rdkit":rdBase.rdkitVersion,"activity_inference":False}}
 
 
 if __name__=="__main__":
+    from .geometry_worker import limit_memory
+    limit_memory()
     print(json.dumps(compare(json.load(sys.stdin)),allow_nan=False))

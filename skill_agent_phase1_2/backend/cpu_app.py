@@ -88,10 +88,26 @@ def create_app(settings=None):
             while True:
                 await asyncio.sleep(30)
                 vault.cleanup()
+        async def recover_discoveries():
+            # DB startup may lag the local web/API launcher.
+            for delay in (0, 2, 8):
+                await asyncio.sleep(delay)
+                try:
+                    await asyncio.to_thread(cpu_discoveries.resume,db)
+                    return
+                except (psycopg.OperationalError, DatabaseBusy):
+                    continue
+            import logging
+            logging.getLogger(__name__).warning("Discovery recovery waiting for local database")
         timer = asyncio.create_task(expire_keys())
+        recovery = asyncio.create_task(recover_discoveries()) if os.environ.get("ASSIGN_DISCOVERY_RECOVER_ON_START", "1") == "1" else None
         try:
             yield
         finally:
+            if recovery:
+                recovery.cancel()
+                with suppress(asyncio.CancelledError):
+                    await recovery
             timer.cancel()
             with suppress(asyncio.CancelledError):
                 await timer
@@ -236,8 +252,8 @@ def create_app(settings=None):
             items = conn.execute("""
                 SELECT * FROM (
                     SELECT id::text, kind, created_at,
-                        CASE WHEN kind='CPU_FAILURE' THEN 'FAILED' ELSE 'RECORDED' END AS status,
-                        coalesce(metadata->>'reason',kind) AS label,
+                        CASE WHEN kind='CPU_FAILURE' THEN 'FAILED' WHEN kind='CPU_DISCOVERY_STAGE' THEN metadata->>'status' ELSE 'RECORDED' END AS status,
+                        coalesce(metadata->>'reason',metadata->>'stage',kind) AS label,
                         coalesce(metadata->>'provenance',
                             CASE WHEN kind='CPU_DEMO' THEN 'SIMULATED' ELSE 'LOCAL_RECORD' END) AS source_type
                     FROM input_batches WHERE research_id=%s AND kind=ANY(%s)
@@ -250,7 +266,7 @@ def create_app(settings=None):
                     WHERE h.research_id=%s AND h.manifest->>'contract'=%s
                 ) AS activity ORDER BY created_at DESC, id DESC LIMIT 200
             """, (rid, ["CPU_SOURCE", "CPU_SCREEN", "CPU_SELECTION", "CPU_DEMO", "CPU_EDIT",
-                        "CPU_CONTACTS", "CPU_CONTACT_COMPARE", "CPU_ADMET_RESULT", "CPU_REPORT", "CPU_FAILURE", "CPU_REFERENCE_EVIDENCE"], rid, cpu_fishing.CONTRACT)
+                        "CPU_CONTACTS", "CPU_CONTACT_COMPARE", "CPU_ADMET_RESULT", "CPU_REPORT", "CPU_FAILURE", "CPU_REFERENCE_EVIDENCE", "CPU_DISCOVERY_JOB", "CPU_DISCOVERY_STAGE", "CPU_DISCOVERY_EVIDENCE", "CPU_DISCOVERY_REPORT"], rid, cpu_fishing.CONTRACT)
             ).fetchall()
         return {"research_id": rid, "mode": "LOCAL_CPU", "items": items}
 
@@ -280,6 +296,11 @@ def create_app(settings=None):
     from . import cpu_context, cpu_references, cpu_pose_evidence
     app.include_router(cpu_context.router(db, mutate))
     app.include_router(cpu_references.router(db, mutate))
+    from . import cpu_discoveries, cpu_discovery_reports, cpu_public_structures, cpu_molecule_library
+    app.include_router(cpu_discoveries.router(db,mutate))
+    app.include_router(cpu_molecule_library.router(db,mutate))
+    app.include_router(cpu_public_structures.router(db,mutate))
+    app.include_router(cpu_discovery_reports.router(db))
     from . import cpu_contact_analyses
     app.include_router(cpu_contact_analyses.router(db, mutate))
     app.include_router(cpu_pose_evidence.router(db, mutate))

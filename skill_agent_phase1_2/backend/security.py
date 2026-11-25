@@ -59,7 +59,11 @@ class LocalBoundary(BaseHTTPMiddleware):
                             r'/api/v1/researches/[0-9a-f-]{36}/cpu/'
                             r'(?:sources|screenings|selection|demo|reports|edits|admet-results|admet-predictions|'
                             r'syncraft/generations(?:/[0-9a-f-]{36}/(?:resume-local|proposals/[0-9a-f-]{36}/(?:candidate|admet|reports)))?|'
-                            r'context|literature/searches(?:/[0-9a-f-]{36}/cancel)?|poses/compare|contacts(?:/compare)?|fishing/handoffs(?:/[0-9a-f-]{36}/returns)?)',
+                            r'evidence/discoveries(?:/[0-9a-f-]{36}/(?:cancel|updates|resume|recover-references))?|'
+                            r'references/[A-Za-z0-9_.:-]{1,128}/roles|molecule-imports|'
+                            r'molecules/[A-Za-z0-9_.:-]{1,160}/identity-recoveries|molecular-comparisons(?:/batches)?|'
+                            r'public-structures(?:/[0-9a-f-]{36}/(?:imports|structural-reference)|/tasks/[0-9a-f-]{36}/(?:resume|cancel))?|'
+                            r'poses/[0-9a-f-]{36}/analyses|context|literature/searches(?:/[0-9a-f-]{36}/cancel)?|poses/compare|contacts(?:/compare)?|fishing/handoffs(?:/[0-9a-f-]{36}/returns)?)',
                             request.url.path
                         )
                     )

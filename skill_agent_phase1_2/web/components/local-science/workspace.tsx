@@ -120,7 +120,7 @@ export default function Workspace({view}:{view:View}){
   const external=view==='approvals'||view==='replay';
   const displayName=study?.display_name||study?.name;
   const guardScope=(children:ReactNode)=>study&&scope&&scope!=='["",""]'?<ScienceWorkspace key={study.id+view+scope} study={study.id} view={view} en={en} admetAvailable={false}>{children}</ScienceWorkspace>:children;
-  return <Navigation view={toolsView?'system':view} study={!historical&&study?study.id:''} studyName={!historical?displayName:undefined} en={en} t={t} onStudies={back} onLanguage={language}>
+  return <Navigation view={toolsView?'system':view} resolvingStudy={busy&&!study} study={!historical&&study?study.id:''} studyName={!historical?displayName:undefined} en={en} t={t} onStudies={back} onLanguage={language}>
     <div className="title research-page-heading"><div>{study&&!historical&&!toolsView&&<button className="back" onClick={back}>← {t('全部研究','All studies')}</button>}
       <h1>{toolsView?t('本地科学工具','Local scientific tools'):index&&study&&!historical?displayName:title}</h1></div>
       {index&&!toolsView&&!selected&&!showForm&&<a className="textbtn" href="/cases">{t('浏览科研案例','Browse case library')}</a>}

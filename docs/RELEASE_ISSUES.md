@@ -20,3 +20,7 @@ Public package queries to OSV returned advisory IDs for these locked versions. T
 - npm next 16.2.9
 - npm postcss 8.4.31
 - npm sharp 0.34.5
+
+Independent review and release acceptance follow AGENTS.md and docs/UNIFIED_WORKSPACE.md. Record real Chrome journeys, research outcomes, source coverage, and restoration evidence for each release.
+
+For M1.8 the release checklist includes a restored user's saved comparison and report, masked literature reviews on the final runtime strategy, autonomous reference discovery for both targets, and exact matching controls. Record product utility, engineering, scientific, browser and deployment signoffs separately.

@@ -7,3 +7,13 @@ Let the layout explain itself.
 让布局本身发挥解释作用。
 
 All frontend changes follow [the unified workspace guidelines](docs/UNIFIED_WORKSPACE.md). Builders and independent reviewers verify studies, source provenance and scientific eligibility through normal user actions. Record a before/after journey and the scope of the evidence in the change receipt. Use isolated services and synthetic fixtures for development. Keep private research, model credentials and research exports outside Git.
+
+Validate the product through real Chrome user interactions, not merely through direct API calls, scripts, or database inspection.
+
+通过真实Chrome用户交互验收产品，而不是仅通过API、科研脚本或数据库检查。
+
+A successful backend execution does not constitute a successful user-facing workflow.
+
+后台执行成功不等于用户端科研工作流成功。
+
+Release evidence and rollback criteria are maintained in [CPU browser QA](docs/CPU_BROWSER_QA.md) and [release issues](docs/RELEASE_ISSUES.md). Keep validation grants separate from ordinary user task budgets.
