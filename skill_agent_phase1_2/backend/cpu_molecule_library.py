@@ -400,9 +400,17 @@ def figure_inputs(c,rid,record,matrix=False,reverse=False,version=graphics.VERSI
         if mode is None or pair_key(endpoints[ids[0]],endpoints[ids[1]],mode)!=row["input_key"]:
             raise HTTPException(409,"FROZEN_COMPARISON_INPUT_MISMATCH")
         for i in ids:
-            if i in subjects and subjects[i]!=endpoints[i]:
-                raise HTTPException(409,"FROZEN_MOLECULE_CONFLICT")
-            subjects[i]=endpoints[i]
+            subject=endpoints[i]
+            previous=subjects.get(i)
+            if previous is not None and previous!=subject:
+                # A pre-RC pair only establishes a screened identity. Newer pairs may
+                # also register that exact identity as a candidate or selected parent.
+                roles={previous["role"],subject["role"]}
+                if (not i.startswith("screen:") or not roles<={"SCREENED_MOLECULE","CANDIDATE","PARENT"}
+                        or (previous | {"role":subject["role"]})!=subject):
+                    raise HTTPException(409,"FROZEN_MOLECULE_CONFLICT")
+                subject=subject | {"role":"SCREENED_MOLECULE"}
+            subjects[i]=subject
     return graphics.spec_for(rid,record,subjects,matrix,version),subjects
 
 

@@ -57,6 +57,25 @@ class FigureTests(unittest.TestCase):
         with patch.object(library,"catalog",return_value={}):
             with self.assertRaises(HTTPException): library.figure_inputs(None,"test-research",row)
 
+    def test_mixed_legacy_and_current_screen_roles_preserve_identity(self):
+        endpoints,row=materials()
+        screen="screen:v:abc"
+        subject=dict(endpoints.pop("a"),id=screen,role="CANDIDATE")
+        endpoints[screen]=subject
+        row=dict(row,left_id=screen,subjects={k:library.figure_subject(v) for k,v in endpoints.items()},
+                 input_key=library.pair_key(subject,endpoints["b"],"CHIRAL"))
+        legacy=dict(row)
+        legacy.pop("subjects")
+        matrix={"id":"m","artifact_hash":"f"*64,"left":[screen],"right":["b"],
+                "rows":[legacy,row],"method":row["method"]}
+        with patch.object(library,"catalog",return_value=endpoints):
+            for sequence in ([legacy,row],[row,legacy]):
+                spec,_=library.figure_inputs(None,"r",dict(matrix,rows=sequence),True)
+                self.assertEqual(spec["subjects"][screen]["role"],"SCREENED_MOLECULE")
+            renamed=dict(row,subjects={**endpoints,screen:dict(subject,name="Another subject")})
+            with self.assertRaises(HTTPException):
+                library.figure_inputs(None,"r",dict(matrix,rows=[legacy,renamed]),True)
+
     def test_matrix_zero_failure_and_missing(self):
         endpoints,pair=materials()
         restricted={**pair,"left_id":"b","right_id":"a","status":"RESTRICTED","error":"FULL_STEREO_REQUIRED","similarity":None}
