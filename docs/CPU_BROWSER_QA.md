@@ -20,3 +20,7 @@ python scripts/test_unified_navigation.py --test-port 20770 --output-parent $aud
 ```
 
 Set `$auditDirectory` to a writable QA output directory and `$journeyReceipt` to the first run's `receipt.json`. Run the first journey with both science flags to include the pose viewer and CPU model evidence. The navigation test verifies original query and return downloads, study-scoped report provenance and a mobile viewport. A simulated file return exercises local handling without sending the query to a website.
+
+## Research discovery release acceptance
+
+Follow AGENTS.md and the Unified Workspace guidelines. From the normal Chrome homepage, record each study selection, upload, discovery, comparison, structure import, report download and reopened result. Keep candidate and production receipts, browser profiles and request ledgers separate. Use source failures and incomplete science as explicit gate outcomes.

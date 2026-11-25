@@ -24,6 +24,16 @@ nonpolymer_entities { nonpolymer_comp { chem_comp { id name formula_weight } rcs
 
 
 def discover(transport, accession, species, references=()):
+    from . import public_structure_pdbe as pdbe
+    try:
+        return discover_rcsb(transport, accession, species, references)
+    except ValueError as exc:
+        if not pdbe.unavailable(exc):
+            raise
+        return pdbe.discover(transport, accession, species, exc)
+
+
+def discover_rcsb(transport, accession, species, references=()):
     if not re.fullmatch(r"[A-Z0-9]{6,10}(?:-[0-9]{1,3})?", accession) or not species.strip():
         raise ValueError("VERIFIED_ACCESSION_AND_SPECIES_REQUIRED")
     def term(attribute, value, service="text", operator="exact_match"):
@@ -45,7 +55,7 @@ def discover(transport, accession, species, references=()):
             raw, receipt = transport.read("rcsb",SEARCH+urlencode({"json":json.dumps(body,separators=(",",":"))}))
             result = json.loads(raw) if raw.strip() else {}
         except ValueError as exc:
-            if str(exc)=="CANCELLED": raise
+            if str(exc) in {"CANCELLED","PUBLIC_RESPONSE_UNAVAILABLE:0","RETRY_AFTER_PENDING"}: raise
             if branch=="target_accession": raise
             limitations.append({"branch":branch,"reason":str(exc)[:120]})
             continue

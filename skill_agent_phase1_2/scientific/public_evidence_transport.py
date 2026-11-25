@@ -187,7 +187,9 @@ PUBLIC_ENDPOINTS = {
     "rcsb": {"search.rcsb.org": ("/rcsbsearch/v2/query",),
              "data.rcsb.org": ("/graphql", "/rest/v1/core/"), "models.rcsb.org": ("/v1/",),
              "files.rcsb.org": ("/download/", "/ligands/download/"),
-             "www.ebi.ac.uk": ("/pdbe/api/mappings/",)},
+             "www.ebi.ac.uk": ("/pdbe/api/mappings/", "/pdbe/api/pdb/entry/molecules/",
+                               "/pdbe/entry-files/download/", "/pdbe/api/pdb/compound/summary/",
+                               "/pdbe/coordinates/files/")},
     "pubchem": {"pubchem.ncbi.nlm.nih.gov": ("/rest/pug/compound/cid/",)},
     "iuphar": {"www.guidetopharmacology.org": ("/services/",)},
 }
@@ -201,7 +203,7 @@ class DiscoveryTransport:
     An uncertain dispatch is charged and preserved for explicit reconciliation.
     """
     def __init__(self, root, cancelled=lambda: False, *, journey, run_id, phase="initial"):
-        if phase not in ("initial", "update") or not journey or not run_id:
+        if phase not in ("initial", "update", "recovery") or not journey or not run_id:
             raise ValueError("DISCOVERY_SCOPE_REQUIRED")
         self.environment = Path(root)
         self.root = self.environment / hashlib.sha256(str(journey).encode()).hexdigest()
@@ -218,15 +220,33 @@ class DiscoveryTransport:
         if time.monotonic() >= self.deadline:
             raise PublicFetchError("DISCOVERY_TIMEOUT")
 
-    def _reserve(self, rows, source):
-        source_rows = [r for r in rows if r["source"] == source and r["phase"] == self.phase]
+    def _allowance(self, rows, source):
+        if source not in INITIAL_CAPS:
+            return 0
+        same_source = [r for r in rows if r["source"] == source]
+        non_initial = [r for r in rows if r["phase"] != "initial"]
+        source_ceiling = 2 * INITIAL_CAPS[source] + UPDATE_CAPS[source]
+        limits = [240 - len(rows), source_ceiling - len(same_source)]
         if self.phase == "initial":
-            exhausted = (sum(r["journey"] == self.journey for r in source_rows) >= INITIAL_CAPS[source]
-                         or len(source_rows) >= 2 * INITIAL_CAPS[source])
+            first = [r for r in same_source if r["phase"] == "initial"]
+            limits.extend([2 * INITIAL_CAPS[source] - len(first),
+                           INITIAL_CAPS[source] - sum(r["journey"] == self.journey for r in first)])
         else:
-            exhausted = len(source_rows) >= UPDATE_CAPS[source]
-        if exhausted:
+            # The two studies share forty physical dispatches for updates and recovery.
+            limits.append(40 - len(non_initial))
+            if self.phase == "update":
+                limits.append(UPDATE_CAPS[source] - sum(r["source"] == source for r in non_initial))
+        return max(0, min(limits))
+
+    def _reserve(self, rows, source):
+        if self._allowance(rows,source) == 0:
             raise PublicFetchError("REQUEST_BUDGET_EXHAUSTED")
+
+    def remaining(self, source):
+        ledger = self.environment / "requests.json"
+        with lock(self.environment / "requests.lock"):
+            rows = json.loads(ledger.read_bytes()) if ledger.exists() else []
+        return self._allowance(rows,source)
 
     def _cached(self, receipt):
         raw = (self.root / receipt["sha256"]).read_bytes()
@@ -246,8 +266,8 @@ class DiscoveryTransport:
         with lock(self.environment / "requests.lock"):
             rows = json.loads(ledger.read_bytes()) if ledger.exists() else []
             same = [r for r in rows if r["journey"] == self.journey and r["key"] == key]
-            last_good = next((r for r in reversed(same) if r.get("status") in (200, 304)), None)
-            if last_good and (self.phase == "initial" or last_good["run_id"] == self.run_id):
+            last_good = next((r for r in reversed(same) if r.get("status") in (200, 204, 304)), None)
+            if last_good and (self.phase in ("initial", "recovery") or last_good["run_id"] == self.run_id):
                 return self._cached(last_good)
             attempts = [r for r in same if r["run_id"] == self.run_id]
             if attempts and attempts[-1]["status"] == "DISPATCHED":
@@ -279,16 +299,21 @@ class DiscoveryTransport:
                 try:
                     with build_opener(NoRedirect()).open(Request(url, headers=headers), timeout=20) as response:
                         cap = 32 * 1024**2 if loc.netloc == "files.rcsb.org" else LIMIT
+                        if loc.netloc == "www.ebi.ac.uk" and loc.path.startswith("/pdbe/entry-files/download/"):
+                            cap = 16 * 1024**2
                         data = response.read(cap + 1)
                         if len(data) > cap:
                             rec["status"] = "SIZE_LIMIT"
                             raise PublicFetchError("RESPONSE_SIZE_LIMIT")
-                        if response.status != 200:
+                        empty_search = response.status == 204 and source == "rcsb" and loc.netloc == "search.rcsb.org"
+                        if empty_search:
+                            data = b""
+                        elif response.status != 200:
                             rec["status"] = response.status
                             raise PublicFetchError("UNEXPECTED_PUBLIC_RESPONSE")
                         sha = hashlib.sha256(data).hexdigest()
                         atomic(self.root / sha, data)
-                        rec.update(status=200, sha256=sha, size=len(data), received_at=utc(),
+                        rec.update(status=response.status, sha256=sha, size=len(data), received_at=utc(),
                                    etag=response.headers.get("ETag"), last_modified=response.headers.get("Last-Modified"),
                                    source_version=response.headers.get("X-UniProt-Release") or response.headers.get("Last-Modified"))
                         return data, rec
@@ -305,11 +330,15 @@ class DiscoveryTransport:
                         except (TypeError, ValueError, OverflowError):
                             rec["retry_at"] = time.time() + 60
                 except (OSError, URLError, TimeoutError) as exc:
-                    rec.update(status=0, error=type(exc).__name__, received_at=utc())
+                    reason = getattr(exc, "reason", exc)
+                    rec.update(status=0, error=type(exc).__name__, cause=type(reason).__name__,
+                               errno=getattr(reason, "errno", None), received_at=utc())
                 finally:
                     atomic(ledger, json.dumps(rows).encode())
             raise PublicFetchError("PUBLIC_RESPONSE_UNAVAILABLE:" + str(attempts[-1]["status"]))
 
     def json(self, source, url):
         raw, rec = self.read(source, url)
+        if not raw and source == "rcsb" and urlsplit(url).netloc == "search.rcsb.org" and rec["status"] in (204,304):
+            return {"result_set": [], "total_count": 0}, rec
         return json.loads(raw), rec

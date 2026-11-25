@@ -107,6 +107,75 @@ class EvidenceTests(TestCase):
         self.assertEqual(delta,{"added":["3"],"changed":[],"unchanged":["1"],"outside_current_coverage":["2"]})
 
 
+class CrossRefSource(Source):
+    def __init__(self, allowance=40, wrong_species=False):
+        super().__init__()
+        self.allowance = allowance
+        self.wrong_species = wrong_species
+        self.phase = "update"
+
+    def remaining(self, source):
+        return self.allowance
+
+    def json(self, source, url):
+        path = urlsplit(url).path
+        if source == "chembl":
+            if self.allowance <= 0:
+                raise net.PublicFetchError("REQUEST_BUDGET_EXHAUSTED")
+            self.allowance -= 1
+        if path.endswith("/target/CHEMBL991.json"):
+            self.calls.append((source, path, {}))
+            data = {"target_type":"SINGLE PROTEIN", "organism":"Mus musculus" if self.wrong_species else "Homo sapiens",
+                    "target_chembl_id":"CHEMBL991", "target_components":[{"accession":"P12345"}]}
+        else:
+            data, _ = super().json(source, url)
+            if source == "uniprot":
+                data["uniProtKBCrossReferences"] = [{"database":"ChEMBL","id":"CHEMBL991"}]
+        return data, {"sha256": hashlib.sha256(json.dumps(data).encode()).hexdigest()}
+
+
+class DiscoveryRevisionTests(TestCase):
+    def test_target_first_uses_authenticated_cross_id_and_reserves_details(self):
+        source = CrossRefSource(16)
+        result = discovery.discover("P12345", "ANTAGONIST", source, stages=["references"])
+        self.assertEqual(result["coverage"]["target_resolution"][0]["verified"], True)
+        self.assertFalse(any(path.endswith("/target.json") for _,path,_ in source.calls))
+        self.assertGreaterEqual(source.allowance, 8)
+        self.assertTrue(any(r["target_mechanism_match"] for r in result["references"]))
+        self.assertTrue(any(row["resource"]=="molecule" and row["resolved_ids"] for row in result["coverage"]["detail_requests"]))
+
+    def test_mismatched_cross_target_requires_accession_verification(self):
+        source = CrossRefSource(wrong_species=True)
+        result = discovery.discover("P12345", "ANTAGONIST", source, stages=["references"])
+        cross, fallback = result["coverage"]["target_resolution"]
+        self.assertFalse(cross["verified"])
+        self.assertEqual(fallback["method"], "ACCESSION_SEARCH")
+        self.assertEqual(fallback["qualified"], 1)
+
+    def test_unavailable_and_exhausted_have_separate_receipts(self):
+        source = CrossRefSource(0)
+        result = discovery.discover("P12345", "ANTAGONIST", source, stages=["references"])
+        self.assertEqual(result["outcomes"]["references"], "BUDGET_EXHAUSTED")
+        self.assertEqual(result["coverage"]["stopped_stage"], "TARGET_MAPPING")
+        self.assertIsNone(result["funnel"]["target_matches"])
+
+    def test_ionic_alias_is_not_target_and_text_receipt_is_traceable(self):
+        from ..scientific.discovery_literature import retrieve
+        out={"queries":[],"limitations":[]}
+        def read(source, url):
+            data = {"resultList":{"result":[
+                {"pmid":"111","title":"Ca²⁺ channels and enzyme inhibition","abstractText":"Calcium influx was reduced."},
+                {"pmid":"112","title":"Enzyme inhibitors with subtype selectivity",
+                 "abstractText":"Potency at carbonic anhydrase II was quantified."}]} } if source=="europepmc" else {}
+            return data, {"sha256":"c"*64}
+        retrieve(out, ["CA2","CA-II","Carbonic anhydrase II","P12345"], ["ENZYME_INHIBITION"], read, lambda s,u:(b"",{}))
+        self.assertEqual([p["pmid"] for p in out["papers"]], ["112"])
+        self.assertEqual(out["literature_selection"]["target_not_verified_in_text"], 1)
+        self.assertEqual(out["papers"][0]["text_sources"][0]["abstract_field"], "abstractText")
+        self.assertEqual(out["papers"][0]["ranking_evidence"]["target_aliases_in_abstract"], ["Carbonic anhydrase II"])
+        self.assertTrue(all('"CA2"' not in q["query"] and '"CA-II"' not in q["query"] for q in out["queries"]))
+
+
 class Response:
     status=200
     headers={"ETag":'"test"'}
@@ -159,3 +228,13 @@ class BudgetTests(TestCase):
             self.assertIsNone(t._reserve(rows,"uniprot"))
             self.assertEqual(sum(net.INITIAL_CAPS.values()),100)
             self.assertEqual(sum(net.UPDATE_CAPS.values()),40)
+
+    def test_recovery_cannot_expand_the_environment_source_or_shared_reserve(self):
+        with TemporaryDirectory() as temp:
+            t=net.DiscoveryTransport(temp,journey="study",run_id="job",phase="recovery")
+            rows=[{"source":"chembl","journey":"study","phase":"update"}]*16
+            self.assertEqual(t._allowance(rows,"chembl"),24)
+            rows += [{"source":"rcsb","journey":"study","phase":"recovery"}]*24
+            self.assertEqual(t._allowance(rows,"chembl"),0)
+            capped=[{"source":"chembl","journey":"study","phase":"initial"}]*100
+            self.assertEqual(t._allowance(capped,"chembl"),0)

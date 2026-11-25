@@ -88,12 +88,26 @@ def create_app(settings=None):
             while True:
                 await asyncio.sleep(30)
                 vault.cleanup()
+        async def recover_discoveries():
+            # DB startup may lag the local web/API launcher.
+            for delay in (0, 2, 8):
+                await asyncio.sleep(delay)
+                try:
+                    await asyncio.to_thread(cpu_discoveries.resume,db)
+                    return
+                except (psycopg.OperationalError, DatabaseBusy):
+                    continue
+            import logging
+            logging.getLogger(__name__).warning("Discovery recovery waiting for local database")
         timer = asyncio.create_task(expire_keys())
+        recovery = asyncio.create_task(recover_discoveries()) if os.environ.get("ASSIGN_DISCOVERY_RECOVER_ON_START", "1") == "1" else None
         try:
-            if os.environ.get("ASSIGN_DISCOVERY_RECOVER_ON_START", "1") == "1":
-                await asyncio.to_thread(cpu_discoveries.resume,db)
             yield
         finally:
+            if recovery:
+                recovery.cancel()
+                with suppress(asyncio.CancelledError):
+                    await recovery
             timer.cancel()
             with suppress(asyncio.CancelledError):
                 await timer

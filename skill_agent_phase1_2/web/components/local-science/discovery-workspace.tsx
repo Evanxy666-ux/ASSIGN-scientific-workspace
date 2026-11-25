@@ -10,7 +10,7 @@ type Paper={pmid?:string;doi?:string;title:string;url?:string;evidence_level?:st
 type Assay={endpoint?:string;relation?:string;value?:number|string;units?:string;system?:string;assay_id?:string;source_url?:string;primary_publication?:{pmid?:string;doi?:string}};
 type Ref={id:string;name:string;role?:string;roles?:string[];mechanism:string;identity:{full_inchikey:string;canonical_isomeric_smiles:string};assays:Assay[];svg?:string};
 type Evidence={artifact_hash?:string;job_id?:string;papers?:Paper[];references?:Ref[];limitations?:string[];funnel?:Record<string,unknown>;outcomes?:unknown;coverage?:unknown;changes?:unknown;qualification_outcome?:string};
-type Job={id:string;objective:string;execution:{status:string;stage:string;detail?:unknown}};
+type Job={id:string;operation?:string;objective:string;execution:{status:string;stage:string;detail?:unknown}};
 type List={items:Job[];latest:Evidence;study_objective?:string;nominations?:{reference_id:string;role:string}[]};
 const intents=[
  ['ANTAGONIST_INVERSE_AGONIST','拮抗与反向激动','Antagonism and inverse agonism'],
@@ -29,7 +29,10 @@ export function DiscoveryWorkspace({base,study,t,initialSubject,initialRef,initi
   const [selected,pick]=useState(initialRef||''),[filter,setFilter]=useState(''),[reason,setReason]=useState('');
   const locked=useRef(false),[waiting,wait]=useState('');
   const list=useRecord<List>(base+'/evidence/discoveries',revision);
-  const data=list.data,doc=data?.latest,job=data?.items?.[0];
+  const [archived,chooseSnapshot]=useState('');
+  const history=useRecord<{evidence:Evidence}>(archived?base+'/evidence/discoveries/'+archived:'',revision);
+  const data=list.data,job=data?.items?.[0];
+  const doc=archived?history.data?.evidence:data?.latest;
   const active=!!job&&['QUEUED','RUNNING','INTERRUPTED'].includes(job.execution.status);
   const objective=intent||(/enzyme|酶抑制/i.test(data?.study_objective||'')?'ENZYME_INHIBITION_SELECTIVITY':/antagon|拮抗/i.test(data?.study_objective||'')?'ANTAGONIST_INVERSE_AGONIST':'GENERAL');
   useEffect(()=>{
@@ -46,10 +49,13 @@ export function DiscoveryWorkspace({base,study,t,initialSubject,initialRef,initi
   return <section className="panel"><h2>{t('研究级公开证据','Public evidence discovery')}</h2>
     <div className="fields"><label>{t('研究目标','Research objective')}<select value={objective} onChange={e=>choose(e.target.value)}>{intents.map(([v,z,en])=><option key={v} value={v}>{t(z,en)}</option>)}</select></label>
     <button className="primary" disabled={active||sending||!data} onClick={()=>void act('/evidence/discoveries',{objective,stages:['literature','references']})}>{t('检索文献与参考物','Discover literature and references')}</button>
-    {doc?.job_id&&<button disabled={active||sending} onClick={()=>void act('/evidence/discoveries/'+doc.job_id+'/updates',{})}>{t('更新证据','Update evidence')}</button>}
+    {job&&['CANCELLED','FAILED','INTERRUPTED'].includes(job.execution.status)&&<button disabled={sending} onClick={()=>void act('/evidence/discoveries/'+job.id+'/resume',{})}>{t('继续已有任务','Resume task')}</button>}
+    {doc?.job_id&&!archived&&<button disabled={active||sending} onClick={()=>void act('/evidence/discoveries/'+doc.job_id+'/updates',{})}>{t('更新证据','Update evidence')}</button>}
+    {doc?.job_id&&!archived&&!all.length&&job?.operation!=='RECOVER_REFERENCES'&&<button disabled={active||sending} onClick={()=>void act('/evidence/discoveries/'+doc.job_id+'/recover-references',{})}>{t('补全参考物证据','Recover reference evidence')}</button>}
     {active&&<button disabled={sending} onClick={()=>void act('/evidence/discoveries/'+job.id+'/cancel',{})}>{t('取消','Cancel discovery')}</button>}</div>
     {(error||list.error)&&<p role="alert">{error||list.error}</p>}
     {job&&<p role="status">{job.execution.stage} · {job.execution.status}{doc?.qualification_outcome?' · '+doc.qualification_outcome:''}</p>}
+    {data&&data.items.filter(j=>j.execution.status==='COMPLETED').length>1&&<label>{t('证据版本','Evidence version')}<select value={archived} onChange={e=>chooseSnapshot(e.target.value)}><option value="">{t('最新结果','Latest results')}</option>{data.items.filter(j=>j.execution.status==='COMPLETED').map((j,i,arr)=><option key={j.id} value={j.id}>{arr.length-i} · {j.objective}</option>)}</select></label>}
     <nav className="sc-tabs">{[['papers','文献','Publications'],['references','参考物','References'],['comparison','分子比较','Compare molecules']].map(([v,z,e])=><button key={v} aria-pressed={tab===v} onClick={()=>selectTab(v)}>{t(z,e)}</button>)}</nav>
     {tab==='papers'&&<ol className="evidence-list">{(doc?.papers||[]).map((p,i)=><li key={p.pmid||p.doi||i}><a href={safeLink(p.url)} target="_blank" rel="noreferrer">{p.title}</a><small>{[p.pmid&&'PMID '+p.pmid,p.evidence_level,...(Array.isArray(p.categories)?p.categories:[])].filter(Boolean).join(' · ')}</small></li>)}</ol>}
     {tab==='references'&&<>

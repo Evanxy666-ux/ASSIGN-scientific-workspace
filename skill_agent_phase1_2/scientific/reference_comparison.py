@@ -54,4 +54,6 @@ def compare(request):
 
 
 if __name__=="__main__":
+    from .geometry_worker import limit_memory
+    limit_memory()
     print(json.dumps(compare(json.load(sys.stdin)),allow_nan=False))

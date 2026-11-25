@@ -7,6 +7,7 @@ from .discovery_literature import names_of, objectives, retrieve
 from .discovery_pharmacology import discover_references
 from .public_evidence_transport import PublicFetchError, Transport
 
+DISCOVERY_VERSION = "PUBLIC_EVIDENCE_DISCOVERY_V3"
 UNIPROT = re.compile(r"(?:[OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9](?:[A-Z][A-Z0-9]{2}[0-9]){1,2})")
 
 
@@ -44,7 +45,7 @@ def discover(accession, objective, transport, *, species=None, stages=("literatu
     if not stages or set(stages)-{"literature","references"}:
         raise ValueError("UNKNOWN_DISCOVERY_STAGE")
     progress = progress or (lambda stage, info: None)
-    out = {"method":"PUBLIC_EVIDENCE_DISCOVERY_V2","papers":[],"references":[],"queries":[],"sources":[],
+    out = {"method":DISCOVERY_VERSION,"papers":[],"references":[],"queries":[],"sources":[],
            "sentinels":[],"provisional_evidence":[],"target":{},"limitations":[],"coverage":{},"funnel":{},
            "paper_inventory":[],"outcomes":{},"source_errors":[]}
     def fetch(source, url, raw):
@@ -82,7 +83,9 @@ def discover(accession, objective, transport, *, species=None, stages=("literatu
     out["target"]={"accession":accession,"species":organism["scientificName"],"taxonomy_id":organism.get("taxonId"),
                    "gene":next((g["geneName"]["value"] for g in protein.get("genes",[]) if g.get("geneName")),None),
                    "name":protein.get("proteinDescription",{}).get("recommendedName",{}).get("fullName",{}).get("value"),
-                   "aliases":names,"source_sha256":receipt["sha256"]}
+                   "aliases":names,"source_sha256":receipt["sha256"],
+                   "chembl_cross_references":sorted({record["id"] for record in protein.get("uniProtKBCrossReferences",[])
+                       if record.get("database")=="ChEMBL" and re.fullmatch(r"CHEMBL[0-9]+", record.get("id",""))})}
     out["outcomes"]["target"]="VERIFIED"
     if "literature" in stages:
         progress("LITERATURE_RETRIEVAL",{"target":accession})
@@ -91,7 +94,12 @@ def discover(accession, objective, transport, *, species=None, stages=("literatu
                                       "SOURCE_UNAVAILABLE" if out["source_errors"] else "ZERO_ELIGIBLE_PUBLICATIONS")
     if "references" in stages:
         progress("ACTIVITY_RETRIEVAL",{"target":accession})
-        discover_references(out,wanted,read,progress)
+        available = getattr(transport, "remaining", None)
+        discover_references(out,wanted,read,progress,
+                            remaining=(lambda: available("chembl")) if available else (lambda: 42),
+                            update=getattr(transport, "phase", None)=="update")
         out["outcomes"]["references"]=("PENDING_LOCAL_CHEMISTRY" if out["references"] else
-            "SOURCE_UNAVAILABLE" if any(e["source"]=="chembl" for e in out["source_errors"]) else "NO_ELIGIBLE_REFERENCES")
+            "BUDGET_EXHAUSTED" if out["coverage"].get("reference_stop")=="REQUEST_BUDGET_EXHAUSTED"
+            or any(e["source"]=="chembl" and e["code"]=="REQUEST_BUDGET_EXHAUSTED" for e in out["source_errors"])
+            else "SOURCE_UNAVAILABLE" if any(e["source"]=="chembl" for e in out["source_errors"]) else "NO_ELIGIBLE_REFERENCES")
     return out

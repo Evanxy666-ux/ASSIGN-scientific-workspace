@@ -106,8 +106,14 @@ def import_pose(transport,entry,ccd,chain):
     code=entry["entry"]
     if not pdb.ENTRY.fullmatch(code) or not pdb.CCD.fullmatch(ccd):raise ValueError("INVALID_PUBLIC_STRUCTURE")
     if not any(l["ccd"]==ccd for l in entry["ligands"]):raise ValueError("LIGAND_NOT_IN_DISCOVERED_ENTRY")
-    compressed,coordinate_receipt=transport.read("rcsb",f"https://files.rcsb.org/download/{code}.cif.gz")
-    raw=pdb.source_bytes(compressed)
+    from ..scientific import public_structure_pdbe as pdbe
+    archived_by_pdbe=entry.get("discovery_source")=="UNIPROT_PDBE"
+    if archived_by_pdbe:
+        raw,coordinate_receipt=transport.read("rcsb",f"{pdbe.PDBE}/entry-files/download/{code.lower()}.cif")
+        if len(raw)>16*1024**2:raise ValueError("EXISTING_VIEWER_COORDINATE_SIZE_LIMIT")
+    else:
+        compressed,coordinate_receipt=transport.read("rcsb",f"https://files.rcsb.org/download/{code}.cif.gz")
+        raw=pdb.source_bytes(compressed)
     target,target_receipt=transport.json("uniprot","https://rest.uniprot.org/uniprotkb/"+entry["accession"]+".json")
     sequence=(target.get("sequence") or {}).get("value","")
     if (target.get("primaryAccession")!=entry["accession"] or (target.get("organism") or {}).get("scientificName","").casefold()!=entry["species"].casefold()
@@ -123,12 +129,19 @@ def import_pose(transport,entry,ccd,chain):
     artifacts["receptor_review"]=put_blob(json.dumps(audit,sort_keys=True).encode())
     receipts=[coordinate_receipt,target_receipt]; ccd_key=None
     try:
-        dic,cr=transport.read("rcsb",f"https://files.rcsb.org/ligands/download/{ccd}.cif")
+        if archived_by_pdbe:
+            dic,cr=transport.read("rcsb",f"{pdbe.PDBE}/api/pdb/compound/summary/{ccd}")
+            descriptor=pdbe.ccd_descriptor(json.loads(dic), ccd)
+        else:
+            dic,cr=transport.read("rcsb",f"https://files.rcsb.org/ligands/download/{ccd}.cif")
+            descriptor=pdb.ccd_descriptors(dic,ccd)
         receipts.append(cr);artifacts["ccd"]=put_blob(dic)
-        descriptor=pdb.ccd_descriptors(dic,ccd);ccd_key=descriptor["full_inchikey"]
+        ccd_key=descriptor["full_inchikey"]
         if icode:raise ValueError("INSERTION_CODE_INSTANCE_REQUIRES_REVIEW")
         query=urlencode({"auth_asym_id":ligand_chain,"auth_seq_id":number,"encoding":"sdf"})
-        sdf,sr=transport.read("rcsb",f"https://models.rcsb.org/v1/{code.lower()}/ligand?"+query)
+        ligand_service=(f"{pdbe.PDBE}/coordinates/files/{code.lower()}" if archived_by_pdbe
+                        else f"https://models.rcsb.org/v1/{code.lower()}")
+        sdf,sr=transport.read("rcsb",ligand_service+"/ligand?"+query)
         receipts.append(sr);artifacts["instance_sdf"]=put_blob(sdf)
         ident=ligand_identity(sdf,descriptor,scope["ligand"])
         if ident["status"]=="QUALIFIED":artifacts["ligand"]=artifacts["instance_sdf"]
@@ -174,7 +187,7 @@ def execute(db,rid,task):
                 attest(c,rid,ident,"RUNNING")
                 refs=references(c,rid)
                 item=owned(c,rid,UUID(task["entry_id"]),ENTRY) if "entry_id" in task else None
-            t=DiscoveryTransport(root,cancelled=cancelled,journey=str(rid),run_id=ident,phase="update" if task.get("update") else "initial")
+            t=DiscoveryTransport(root,cancelled=cancelled,journey=str(rid),run_id=ident,phase="recovery" if task.get("resuming") else "update" if task.get("update") else "initial")
             if item is None:
                 found=pdb.discover(t,task["accession"],task["species"],refs)
                 with db.transaction() as c:
@@ -267,7 +280,7 @@ def router(db,mutate):
             task=owned(c,rid,jid,TASK)
             if any(e["task_id"]==str(jid) and e["status"]=="CANCELLED" for e in records(c,rid,EVENT)):
                 raise HTTPException(409,"CANCELLED_TASK_REQUIRES_NEW_SEARCH")
-            return task
+            return {**task, "resuming": True}
         return start(db,rid,await mutate(request,claim))
 
     @api.get("/references/{ref_id}/structures")

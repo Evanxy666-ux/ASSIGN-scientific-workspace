@@ -57,7 +57,7 @@ def state(c, rid, jid):
 def event(c, rid, jid, status, stage, detail=None):
     c.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("discovery/"+str(jid),))
     prev = state(c, rid, jid)
-    if prev["status"] == "CANCELLED":
+    if prev["status"] == "CANCELLED" and status != "QUEUED":
         return prev
     item = {"job_id": str(jid), "status": status, "stage": stage, "detail": detail, "at": utc()}
     return ticket(c, rid, EVENT, digest(item), item)[0]
@@ -105,12 +105,22 @@ def execute(db, rid, jid):
                 job = owned(c, rid, jid, JOB)
                 if state(c,rid,jid)["status"] in {"CANCELLED","COMPLETED","FAILED"}:
                     return
+                is_recovery = any(e["job_id"]==jid and e["stage"]=="explicit_resume" for e in records(c,rid,EVENT))
                 event(c, rid, jid, "RUNNING", "target")
                 previous = latest_evidence(c, rid, job["previous"]) if job.get("previous") else {}
             transport = DiscoveryTransport(root, cancelled=cancelled, journey=rid, run_id=jid,
-                                          phase="update" if previous else "initial")
+                                          phase="recovery" if is_recovery or job.get("operation")=="RECOVER_REFERENCES" else "update" if previous else "initial")
             doc = discover(job["target_accession"], job["objective"], transport, species=job["species"],
                            stages=tuple(job["stages"]), progress=progress)
+            if job.get("operation")=="RECOVER_REFERENCES":
+                for field in ("papers","paper_inventory","literature_selection","screened_count"):
+                    if field in previous:
+                        doc[field] = previous[field]
+                doc["sources"] = list({r["sha256"]: r for r in [*previous.get("sources",[]),*doc.get("sources",[])] if r.get("sha256")}.values())
+                doc["queries"] = previous.get("queries",[]) + doc.get("queries",[])
+                doc["literature_snapshot_reused"] = previous.get("artifact_hash")
+                if "literature" in previous.get("outcomes",{}):
+                    doc["outcomes"]["literature"] = previous["outcomes"]["literature"]
             if cancelled():
                 raise ValueError("DISCOVERY_CANCELLED_OR_TIMEOUT")
             progress("chemical_identity")
@@ -128,6 +138,8 @@ def execute(db, rid, jid):
                 qualification = "QUALIFIED_REFERENCES_AVAILABLE"
             elif any(err["code"] == "REQUEST_BUDGET_EXHAUSTED" for err in doc.get("source_errors", [])):
                 qualification = "PARTIAL_COVERAGE_BUDGET_EXHAUSTED"
+            elif outcomes.get("references") in {"BUDGET_EXHAUSTED", "PARTIAL_COVERAGE_BUDGET_EXHAUSTED"}:
+                qualification = "PARTIAL_COVERAGE_BUDGET_EXHAUSTED"
             elif outcomes.get("references") == "SOURCE_UNAVAILABLE" or (
                 outcomes.get("target") == "TARGET_NOT_VERIFIED" and doc.get("source_errors")
             ):
@@ -143,6 +155,7 @@ def execute(db, rid, jid):
                 sha = s.get("sha256")
                 if sha and put_blob((transport.root/sha).read_bytes()) != sha:
                     raise ValueError("PUBLIC_SOURCE_HASH_MISMATCH")
+            doc["discovery_strategy"] = doc.get("method")
             doc.update(research_id=rid, job_id=jid, objective=job["objective"], objective_version=job["objective_version"],
                        method=METHOD, created_at=utc(), previous_snapshot=previous.get("artifact_hash"),
                        changes=evidence_changes(previous, doc))
@@ -181,12 +194,14 @@ def resume(db):
 def router(db, mutate):
     api = APIRouter(prefix="/api/v1/researches/{rid}/cpu")
 
-    def start(c, rid, objective, stages, previous=None):
+    def start(c, rid, objective, stages, previous=None, operation="DISCOVER"):
         study = research_management.lookup(c,rid)
         objective_version = digest([study["target_accession"],study.get("species"),study.get("objective"),objective])
         item = {"research_id":str(rid),"target_accession":study["target_accession"],"species":study.get("species"),
                 "objective":objective,"objective_version":objective_version,"stages":sorted(set(stages)),
                 "previous":previous,"method":METHOD}
+        if operation!="DISCOVER":
+            item["operation"]=operation
         return ticket(c,rid,JOB,digest(item),item)[0]
 
     @api.post("/evidence/discoveries")
@@ -219,6 +234,21 @@ def router(db, mutate):
             return event(c,rid,jid,"CANCELLED","user") if old["status"] in {"QUEUED","RUNNING"} else old
         return await mutate(request,apply)
 
+    @api.post("/evidence/discoveries/{jid}/resume")
+    async def retry(rid:UUID,jid:UUID,request:Request):
+        def revive(c):
+            job = owned(c,rid,jid,JOB)
+            c.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("discovery/"+str(jid),))
+            prior = state(c,rid,jid)["status"]
+            if prior not in {"CANCELLED","INTERRUPTED","FAILED","QUEUED","RUNNING"}:
+                raise HTTPException(409,"USE_VERSIONED_EVIDENCE_UPDATE")
+            if prior not in {"QUEUED","RUNNING"}:
+                event(c,rid,jid,"QUEUED","explicit_resume")
+            return job
+        job = await mutate(request,revive)
+        submit(db,rid,job["id"])
+        return job
+
     @api.post("/evidence/discoveries/{jid}/updates")
     async def update(rid:UUID,jid:UUID,request:Request):
         def apply(c):
@@ -226,6 +256,18 @@ def router(db, mutate):
             if not latest_evidence(c,rid,jid):
                 raise HTTPException(409,"COMPLETED_EVIDENCE_REQUIRED")
             return start(c,rid,prior["objective"],prior["stages"],str(jid))
+        job=await mutate(request,apply)
+        submit(db,rid,job["id"])
+        return job
+
+    @api.post("/evidence/discoveries/{jid}/recover-references")
+    async def recover_references(rid:UUID,jid:UUID,request:Request):
+        def apply(c):
+            parent=owned(c,rid,jid,JOB)
+            evidence=latest_evidence(c,rid,jid)
+            if not evidence or evidence.get("references") or parent.get("operation")=="RECOVER_REFERENCES":
+                raise HTTPException(409,"NO_INCOMPLETE_REFERENCE_STAGE")
+            return start(c,rid,parent["objective"],["references"],str(jid),"RECOVER_REFERENCES")
         job=await mutate(request,apply)
         submit(db,rid,job["id"])
         return job

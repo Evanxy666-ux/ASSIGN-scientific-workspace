@@ -205,10 +205,17 @@ def catalog(c,rid):
         add(row["id"],ident["full_inchikey"],"DERIVATIVE","A",ident["canonical_isomeric_smiles"],ident,row["id"])
     from .cpu_discoveries import SNAPSHOT
     # Historical snapshots remain addressable when a study updates its objective or sources.
-    snapshots=records(c,rid,SNAPSHOT)+records(c,rid,cpu_references.EVIDENCE)
-    for record in snapshots:
+    snapshots=[(True, row) for row in records(c,rid,SNAPSHOT)]
+    snapshots.extend((False, row) for row in records(c,rid,cpu_references.EVIDENCE))
+    for research_level, record in snapshots:
         doc=json.loads(get_blob(record["artifact_hash"]))
-        if doc.get("research_id")!=str(rid) or doc.get("job_id")!=record["job_id"]:
+        if research_level:
+            scope_matches = doc.get("job_id") == record["job_id"]
+        else:
+            # V1 embeds a screening version. Its registration carries the job identifier.
+            original = owned(c,rid,record["job_id"],cpu_references.SEARCH)
+            scope_matches = doc.get("version_id") == record.get("version_id") == original.get("version_id")
+        if doc.get("research_id")!=str(rid) or not scope_matches:
             raise HTTPException(409,"REFERENCE_SCOPE_MISMATCH")
         for item in doc.get("references",[]):
             ident=item.get("identity") or {}

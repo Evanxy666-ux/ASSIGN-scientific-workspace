@@ -59,6 +59,23 @@ def render(doc, sid, lang):
         ([tr("科研记录","Research records"),tr("数量","Count")],
          [[k,len(v)] for k,v in {**doc["molecules"],**doc["structures"],**rows}.items() if isinstance(v,list)]),
     ]
+    comparison_rows = doc["molecules"].get("molecular_comparisons", [])
+    names = {m.get("id"):m.get("original_name") for m in doc["molecules"].get("library_identities",[])}
+    for reference in refs:
+        names[reference["id"]] = reference["name"]
+    if comparison_rows:
+        tables.append(([tr("分子对","Molecule pair"),"Morgan Tanimoto",tr("骨架一致","Scaffold match")],
+                       [[str(names.get(row.get("left_id")) or row.get("left_id")) + " / " +
+                         str(names.get(row.get("right_id")) or row.get("right_id")),
+                         row.get("similarity"),row.get("scaffold_match")] for row in comparison_rows[:8]]))
+    for pair in comparison_rows[:1]:
+        tables.append(([tr("分子性质","Descriptor"),tr("左侧","Left"),tr("右侧","Right"),tr("变化","Delta"),tr("单位","Unit")],
+                       [[prop.get(k) for k in ("label","left","right","delta","unit")] for prop in pair.get("properties",[])]))
+    observed_poses=doc["structures"].get("poses",[])
+    if observed_poses:
+        tables.append((["PDB",tr("受体链","Receptor chain"),tr("配体实例","Ligand instance"),tr("证据","Evidence")],
+                       [[p.get("pdb_entry"),p.get("receptor_chain"),(p.get("instance") or {}).get("ccd"),p.get("scientific_status")] for p in observed_poses]))
+    tables.append(([tr("后续操作","Next steps")],[[tr("按原始测定查看参考物；有结构资格时复核受体和配体实例。","Review the experimental assays for each reference and check receptor and ligand identity for eligible structures.")]]))
     for section in (doc["structures"],doc["molecules"]):
         for key, items in section.items():
             if not isinstance(items,list) or not items: continue

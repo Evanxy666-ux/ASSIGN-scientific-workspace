@@ -99,4 +99,97 @@ class ComplexContract(unittest.TestCase):
         self.assertEqual(associations(self.ref,[dict(pose,accession="DIFFERENT")]),[])
 
 
+class AlternativeArchive(unittest.TestCase):
+    @staticmethod
+    def protein():
+        return {"primaryAccession":"T00001","organism":{"scientificName":"Test organism"},
+                "uniProtKBCrossReferences":[{"database":"PDB","id":"1TST","properties":[
+                    {"key":"Method","value":"X-ray"},{"key":"Resolution","value":"2.50 A"},
+                    {"key":"Chains","value":"A/B=3-99"}]}]}
+
+    def test_source_failure_discovers_deposited_ligand_from_public_cross_reference(self):
+        protein=self.protein()
+        class Fallback:
+            def __init__(self):self.urls=[]
+            def read(self,bucket,url):
+                self.urls.append(url)
+                raise ValueError("PUBLIC_RESPONSE_UNAVAILABLE:0")
+            def json(self,bucket,url):
+                self.urls.append(url)
+                if bucket=="uniprot":return protein,{"sha256":"source"}
+                return {"1tst":[{"molecule_type":"polypeptide(L)","entity_id":1,"in_chains":["A","C"],
+                   "molecule_name":["test construct"]},{"molecule_type":"bound","chem_comp_ids":["LIG"],
+                   "molecule_name":["test ligand"],"weight":0.3}]},{"sha256":"metadata"}
+        service=Fallback()
+        result=pdb.discover(service,"T00001","Test organism")
+        self.assertEqual(len(service.urls),3)
+        row=result["items"][0]
+        self.assertEqual(row["entry"],"1TST")
+        self.assertEqual(row["receptors"][0]["chains"],["A"])
+        self.assertEqual(row["ligands"][0]["ccd"],"LIG")
+        self.assertEqual(row["resolution"],[2.50])
+        self.assertEqual(row["metadata_receipts"],["source","metadata"])
+        self.assertEqual(result["coverage"][0]["not_examined"],0)
+        with self.assertRaisesRegex(ValueError,"UNIPROT_TARGET_OR_SPECIES_MISMATCH"):
+            pdb.discover(service,"T00001","other species")
+
+    def test_cancellation_and_budget_do_not_switch_sources(self):
+        for condition in ("REQUEST_BUDGET_EXHAUSTED","CANCELLED","DISPATCH_UNKNOWN"):
+            class NoBudget:
+                def read(self,bucket,url):raise ValueError(condition)
+                def json(self,bucket,url):raise AssertionError("unexpected external fallback")
+            with self.assertRaisesRegex(ValueError,condition):pdb.discover(NoBudget(),"T00001","Test organism")
+
+    def test_metadata_without_stereo_identity_is_not_accepted(self):
+        from skill_agent_phase1_2.scientific.public_structure_pdbe import ccd_descriptor
+        with self.assertRaisesRegex(ValueError,"CCD_IDENTITY_OR_STEREO_UNAVAILABLE"):
+            ccd_descriptor({"LIG":[{"chem_comp_id":"LIG","inchi_key":KEY}]}, "LIG")
+
+
+class StructureRouteContracts(unittest.TestCase):
+    """Use the real routers with a read-only, study-scoped in-memory repository."""
+    def test_requested_pose_must_belong_to_study_and_entry_id_must_be_uuid(self):
+        from contextlib import contextmanager
+        from hashlib import sha256
+        from unittest.mock import patch
+        from uuid import uuid4
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from skill_agent_phase1_2.backend import cpu_pose_evidence, cpu_public_structures
+
+        study, other, pose = uuid4(), uuid4(), uuid4()
+        data = coordinates()
+        expected = sha256(data).hexdigest()
+        class Connection:
+            def execute(self, sql, args):
+                self.args = args
+                return self
+            def fetchone(self):
+                if self.args == (pose, study, cpu_pose_evidence.POSE):
+                    return {"metadata":{"id":str(pose), "artifacts":{"coordinates":expected}}}
+                return None
+        class ReadOnly:
+            @contextmanager
+            def transaction(self):
+                yield Connection()
+        async def no_mutations(*args):
+            raise AssertionError("Validation should occur before any mutation")
+        app = FastAPI()
+        repo = ReadOnly()
+        app.include_router(cpu_public_structures.router(repo,no_mutations))
+        app.include_router(cpu_pose_evidence.router(repo,no_mutations))
+        web = TestClient(app)
+        endpoint = f"/api/v1/researches/{study}/cpu"
+        response = web.post(endpoint + "/public-structures/1TST/imports",json={"ccd":"LIG","chain":"A"})
+        self.assertEqual(response.status_code,422)
+        route = f"/poses/{pose}/coordinates"
+        with patch.object(cpu_pose_evidence,"get_blob",return_value=data) as read:
+            response = web.get(endpoint + route)
+            self.assertEqual(response.status_code,200)
+            self.assertEqual(response.headers["X-Content-SHA256"],expected)
+            self.assertEqual(response.content,data)
+            self.assertEqual(web.get(f"/api/v1/researches/{other}/cpu" + route).status_code,404)
+            read.assert_called_once_with(expected)
+
+
 if __name__=="__main__":unittest.main()

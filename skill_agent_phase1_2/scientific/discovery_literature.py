@@ -51,6 +51,38 @@ def names_of(protein):
     return names[:12]
 
 
+def query_names(names):
+    """Short symbols and element/charge-like aliases are unsafe standalone anchors.
+
+    UniProt's descriptive names and accession come from the official response. Short
+    aliases remain in the target record; omitting them from an OR clause protects
+    against search engines stripping punctuation, parentheses and charges.
+    """
+    safe = []
+    for name in names:
+        folded = unicodedata.normalize("NFKC", name)
+        compact = re.sub(r"[\s\-/()]", "", folded)
+        if len(compact) < 5:
+            continue
+        if re.fullmatch(r"[A-Za-z]{1,2}[\d\s]+[+-]?", folded):
+            continue
+        safe.append(name)
+    return safe
+
+
+def phrases_in(text, names):
+    def fold(value):
+        value = unicodedata.normalize("NFKC", value).casefold()
+        for symbol, word in (("α","alpha"), ("β","beta"), ("γ","gamma"), ("δ","delta")):
+            value = value.replace(symbol, word)
+        # Match "beta2", "beta-2" and "beta 2" identically while preserving word
+        # boundaries and the original text in the source receipt.
+        value = re.sub(r"(?<=[a-z])(?=\d)|(?<=\d)(?=[a-z])", " ", value)
+        return " ".join(re.findall(r"[^\W_]+", value))
+    normalized = " " + fold(text) + " "
+    return [name for name in names if " " + fold(name) + " " in normalized]
+
+
 def objective_query(wanted):
     # Search titles/abstracts using normalized terms, never user-supplied private prose.
     variants = {"ANTAGONIST": "antagonist*", "INVERSE_AGONIST": '"inverse agonist" OR "inverse agonism"',
@@ -62,7 +94,9 @@ def objective_query(wanted):
 def classify(paper, abstract, names, wanted):
     title = paper["title"].casefold()
     text = title + " " + abstract.casefold()
-    names = [n.casefold() for n in names]
+    names = query_names(names)
+    title_hits = phrases_in(title, names)
+    abstract_hits = phrases_in(abstract, names)
     tags = []
     matches = {"ANTAGONIST":r"\bantagoni", "INVERSE_AGONIST":r"\binverse agoni",
                "AGONIST":r"(?<!inverse )(?<!partial )\bagonis", "PARTIAL_AGONIST":r"\bpartial agoni",
@@ -81,17 +115,25 @@ def classify(paper, abstract, names, wanted):
             tags.append(tag)
     review = any("review" in str(t).lower() or "preprint" in str(t).lower() for t in paper["publication_types"])
     direct = bool(set(wanted) & set(directions))
-    title_target = any(n in title for n in names)
+    title_target = bool(title_hits)
+    target_qualified = bool(title_hits or abstract_hits)
+    assay_language = measurement or "BINDING_ASSAY" in tags or "FUNCTIONAL_ASSAY" in tags
     background_only = "BACKGROUND" in tags and not title_direction
     paper.update(categories=tags or ["BACKGROUND"], mechanism_mentions=directions,
-                 ranking_evidence={"objective_mention":direct, "objective_in_title":title_direction,
+                 ranking_evidence={"target_qualified":target_qualified,
+                                   "target_aliases_in_title":title_hits,"target_aliases_in_abstract":abstract_hits,
+                                   "objective_mention":direct, "objective_in_title":title_direction,
                                    "target_in_title":title_target, "quantitative_assay_language":measurement,
                                    "review_or_preprint":review, "abstract_available":bool(abstract)})
-    return (not direct, background_only, review, not title_direction, not title_target,
-            not measurement, "SAR" not in tags, paper.get("pmid") or paper.get("doi") or "")
+    return (not target_qualified, not direct, background_only, review, not assay_language,
+            not title_direction, not title_target, not measurement, "SAR" not in tags,
+            paper.get("pmid") or paper.get("doi") or "")
 
 
 def retrieve(out, names, wanted, read, read_raw):
+    names = query_names(names)
+    if not names:
+        raise ValueError("NO_UNAMBIGUOUS_PUBLIC_TARGET_TERMS")
     terms = "(" + " OR ".join(f'TITLE_ABS:"{name}"' for name in names[:8]) + ")"
     objective = "(" + objective_query(wanted) + ")"
     queries = [("Direct pharmacology", f"{terms} AND {objective} AND (binding OR assay OR potency OR activity)"),
@@ -102,6 +144,11 @@ def retrieve(out, names, wanted, read, read_raw):
     papers, identifiers = {}, {}
 
     def admit(item, abstract, query_name):
+        evidence = {"source":item["source"],"response_sha256":item["response_sha256"],
+                    "pmid":item.get("pmid"),"doi":item.get("doi"),
+                    "title_field":"ArticleTitle" if item["source"]=="PubMed" else "title",
+                    "abstract_field":("Abstract/AbstractText" if item["source"]=="PubMed" else "abstractText") if abstract else None}
+        item["text_sources"] = [evidence]
         aliases = [a for a in (("pmid:" + item["pmid"]) if item.get("pmid") else None,
                                ("doi:" + str(item["doi"]).lower().removeprefix("https://doi.org/")) if item.get("doi") else None) if a]
         if not aliases:
@@ -112,8 +159,11 @@ def retrieve(out, names, wanted, read, read_raw):
                 return
             papers[key] = (item, abstract)
         previous, old_abstract = papers[key]
+        if evidence not in previous["text_sources"]:
+            previous["text_sources"].append(evidence)
         if not old_abstract and abstract:
             papers[key] = (previous, abstract)
+            previous["evidence_level"] = "ABSTRACT"
         previous.setdefault("discovery", [])
         if query_name not in previous["discovery"]:
             previous["discovery"].append(query_name)
@@ -183,7 +233,9 @@ def retrieve(out, names, wanted, read, read_raw):
                           abstract,"PubMed direct")
     ranked = sorted(papers.values(), key=lambda pair: classify(pair[0], pair[1], names, wanted))
     out["paper_inventory"] = [p for p,_ in ranked]
-    out["papers"] = out["paper_inventory"][:30]
+    eligible = [p for p in out["paper_inventory"] if p["ranking_evidence"]["target_qualified"]]
+    out["papers"] = eligible[:30]
     out["screened_count"] = len(papers)
     out["literature_selection"] = {"screened":len(papers),"retained":len(out["papers"]),
-                                  "rule":"PUBLICATIONS_TARGET_OBJECTIVE_V2","coverage":"BOUNDED_SEARCH"}
+                                  "eligible":len(eligible), "target_not_verified_in_text":len(papers)-len(eligible),
+                                  "rule":"PUBLICATIONS_IDENTITY_ANCHORED_V3","coverage":"BOUNDED_SEARCH"}
