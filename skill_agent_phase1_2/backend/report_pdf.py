@@ -15,10 +15,11 @@ def report_pdf(title, note, tables, locale, sid, figures=None):
     from reportlab.platypus import Image, KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table
     from reportlab.lib import colors
     font='Helvetica'
-    if locale=='zh':
+    path=Path(os.environ.get('ASSIGN_REPORT_CJK_FONT',str(Path(os.environ.get('WINDIR','C:/Windows'))/'Fonts'/'Deng.ttf')))
+    # A configured Unicode face also preserves Greek scientific symbols in English summaries.
+    if locale=='zh' or (figures is not None and path.is_file()):
         font='ASSIGNReportCJK'
         if font not in pdfmetrics.getRegisteredFontNames():
-            path=Path(os.environ.get('ASSIGN_REPORT_CJK_FONT',str(Path(os.environ.get('WINDIR','C:/Windows'))/'Fonts'/'Deng.ttf')))
             if not path.is_file():
                 raise HTTPException(409,'CONFIGURE_CJK_REPORT_FONT')
             pdfmetrics.registerFont(TTFont(font,str(path)))

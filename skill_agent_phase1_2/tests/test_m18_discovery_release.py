@@ -204,3 +204,48 @@ class FrozenRevisionTests(TestCase):
         tier=result["coverage"]["detail_selection"]
         self.assertEqual(tier[0],{"tier":"OBJECTIVE_EXPERIMENT","eligible":25,"selected":24})
         self.assertEqual(tier[1]["selected"],0)
+
+class EnzymeRetrievalTests(TestCase):
+    def test_objective_scoping_and_source_ranking_pin(self):
+        a=discover.strategy_pin("ANTAGONIST_INVERSE_AGONIST",("references","literature"))
+        self.assertEqual(a["strategy"],"PUBLIC_EVIDENCE_DISCOVERY_V5")
+        self.assertEqual(discover.strategy_pin("ENZYME_INHIBITION_SELECTIVITY",("references",)),a)
+        e=discover.strategy_pin("ENZYME_INHIBITION_SELECTIVITY",("literature",))
+        self.assertEqual(e["strategy"],"PUBLIC_EVIDENCE_DISCOVERY_V6_ENZYME")
+        for key in ("ranking","literature_source_sha256","pharmacology_source_sha256"):
+            self.assertEqual(a[key],e[key])
+
+    def test_enzyme_publication_queries_have_true_receipts_and_dedup_overlap(self):
+        from ..scientific import discovery_enzyme_literature as enzyme
+        import hashlib
+        target={"species":"Homo sapiens","name":"Example hydrolase 2",
+                "aliases":["Example hydrolase 2","Example hydrolase II","EH-II","EH2"]}
+        out={"target":target,"limitations":[],"queries":[]}
+        logs=[]
+        def result(source,url):
+            if source=="europepmc":
+                return {},{}
+            term=parse_qs(urlsplit(url).query)["term"][0]
+            logs.append(term)
+            ids=["101","102"] if "isoenzymes" not in term else ["102","103"]
+            return {"esearchresult":{"idlist":ids,"count":len(ids)}},{"sha256":"a"*64}
+        def raw(source,url):
+            ids=parse_qs(urlsplit(url).query)["id"][0].split(",")
+            def article(pid):
+                return (f"<PubmedArticle><MedlineCitation><PMID>{pid}</PMID><Article>"
+                        f"<ArticleTitle>Compound {pid} inhibition of example hydrolase II</ArticleTitle>"
+                        "<Abstract><AbstractText>We tested compound inhibitors of the human example hydrolase II. "
+                        "The inhibitors had Ki = 10 nM.</AbstractText></Abstract></Article></MedlineCitation></PubmedArticle>")
+            xml=("<PubmedArticleSet>"+"".join(map(article,ids))+"</PubmedArticleSet>").encode()
+            return xml,{"sha256":hashlib.sha256(xml).hexdigest()}
+        enzyme.retrieve(out,target["aliases"],["ENZYME_INHIBITION"],result,raw)
+        self.assertTrue(all("example hydrolase" in term.lower() for term in logs))
+        self.assertEqual(len(out["papers"]),3)
+        self.assertEqual(len([l for l in out["queries"] if l.get("fetch_sha256")]),2)
+        self.assertEqual({p["pmid"] for p in out["papers"]},{"101","102","103"})
+        self.assertFalse(any("abstract" in p for p in out["papers"]))
+        both=next(p for p in out["papers"] if p["pmid"]=="102")
+        self.assertIn("Enzyme inhibition measurements",both["discovery"])
+        self.assertIn("Inhibitor series and isoform selectivity",both["discovery"])
+        self.assertIn('"hEH II"[Title/Abstract]',logs[0])
+        self.assertNotIn('"EH2"[Title/Abstract]',logs[0])

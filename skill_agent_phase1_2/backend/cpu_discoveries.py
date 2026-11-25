@@ -129,7 +129,7 @@ def execute(db, rid, jid):
                 is_recovery = any(e["job_id"]==jid and e["stage"]=="explicit_resume" for e in records(c,rid,EVENT))
                 event(c, rid, jid, "RUNNING", "target")
                 previous = latest_evidence(c, rid, job["previous"]) if job.get("previous") else {}
-            pin = strategy_pin()
+            pin = strategy_pin(job["objective"], job["stages"])
             if job.get("strategy_pin") and job["strategy_pin"] != pin:
                 raise ValueError("DISCOVERY_STRATEGY_CHANGED_NEW_TASK_REQUIRED")
             phase = ("recovery" if job.get("operation") == "RECOVER_REFERENCES" else
@@ -240,7 +240,7 @@ def router(db, mutate):
         objective_version = digest([study["target_accession"],study.get("species"),study.get("objective"),objective])
         item = {"research_id":str(rid),"target_accession":study["target_accession"],"species":study.get("species"),
                 "objective":objective,"objective_version":objective_version,"stages":sorted(set(stages)),
-                "previous":previous,"method":METHOD,"strategy_pin":strategy_pin(),
+                "previous":previous,"method":METHOD,"strategy_pin":strategy_pin(objective, stages),
                 "workflow_contract":"DISCOVERY_RC1", "budget_mode":policy(PLATFORM_ROOT / "m18-public-cache")["mode"]}
         if operation!="DISCOVER":
             item["operation"]=operation

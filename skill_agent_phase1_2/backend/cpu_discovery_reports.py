@@ -5,6 +5,7 @@ import time
 import html
 import io
 import json
+import re
 from uuid import UUID
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
@@ -19,6 +20,7 @@ from .report_pdf import report_pdf
 from ..scientific.contracts import digest
 
 KIND = "CPU_DISCOVERY_REPORT"
+PRESENTATION_VERSION = "RESEARCH_SUMMARY_PRESENTATION_V3"
 
 
 def snapshot(c,rid):
@@ -32,7 +34,7 @@ def snapshot(c,rid):
     historical = {v["id"]:cpu_evidence_report.freeze(c,rid,v["id"]) for v in snapshots["CPU_SCREEN"]}
     if not any((evidence, any(molecules.values()), any(structures.values()), any(snapshots.values()))):
         raise HTTPException(409,"RESEARCH_EVIDENCE_REQUIRED")
-    return {"schema":"ResearchEvidenceReport.v2","study":{k:str(study.get(k) or "") for k in
+    return {"schema":"ResearchEvidenceReport.v2","summary_presentation":PRESENTATION_VERSION,"study":{k:str(study.get(k) or "") for k in
              ("id","name","target_accession","objective","species")},"discovery":evidence,
             "molecules":molecules,"structures":structures,"research_records":snapshots,"screening_evidence":historical}
 
@@ -78,6 +80,51 @@ def assay_text(a,lang):
     return measure+" · "+source+(" · "+a["system"] if a.get("system") else "")
 
 
+def summary_limits(notes,lang):
+    """Summarize coverage in the reader's language. The archive retains each source note."""
+    zh=lang=="zh"
+    stereo=set()
+    limited=set()
+    other=[]
+    sources={"europepmc":"Europe PMC","pubmed":"PubMed","ncbi":"NCBI","chembl":"ChEMBL",
+             "uniprot":"UniProt","iuphar":"IUPHAR","rcsb":"RCSB","pubchem":"PubChem","pdbe":"PDBe"}
+    for note in dict.fromkeys(str(n) for n in notes):
+        match=re.fullmatch(r"([^:]+): chemical identity QC \(UNDEFINED_STEREO\)",note)
+        if match:
+            stereo.add(match[1])
+            continue
+        source,_,reason=note.partition(": ")
+        if reason=="REQUEST_BUDGET_EXHAUSTED" and source.lower() in sources:
+            limited.add(sources[source.lower()])
+        else:
+            other.append(note)
+    out=[]
+    if stereo:
+        n=len(stereo)
+        out.append(f"{n} 个公开化合物记录缺少完整立体身份。" if zh else
+                   f"{n} public compound records have unresolved stereochemistry.")
+    if limited:
+        names=", ".join(sorted(limited))
+        out.append(f"{names} 已达到本次任务的请求额度，检索覆盖有限。" if zh else
+                   f"{names} reached the request allowance for this task, limiting search coverage.")
+    if other:
+        out.append(f"证据档案另列 {len(other)} 项来源或资格限制。" if zh else
+                   f"The evidence archive lists {len(other)} additional source or qualification limitations.")
+    return out
+
+
+def report_term(term,lang):
+    labels={"ANTAGONIST_INVERSE_AGONIST":("拮抗与反向激动","Antagonism and inverse agonism"),
+            "ENZYME_INHIBITION_SELECTIVITY":("酶抑制与选择性","Enzyme inhibition and selectivity"),
+            "ANTAGONIST":("拮抗剂","Antagonist"),"INVERSE_AGONIST":("反向激动剂","Inverse agonist"),
+            "AGONIST":("激动剂","Agonist"),"PARTIAL_AGONIST":("部分激动剂","Partial agonist"),
+            "ENZYME_INHIBITION":("酶抑制","Enzyme inhibition"),"GENERAL":("一般药理","General pharmacology"),
+            "OBSERVED_COORDINATES":("已观测坐标","Observed coordinates"),
+            "MECHANISM_UNRESOLVED":("机制待核验","Mechanism unresolved"),
+            "ABSTRACT":("摘要","Abstract"),"METADATA":("题录","Bibliographic record"),"FULL_TEXT":("全文","Full text")}
+    return labels[term][0 if lang=="zh" else 1] if term in labels else term
+
+
 def render(doc, sid, lang):
     def tr(zh,en): return zh if lang=="zh" else en
     study=doc["study"]
@@ -89,18 +136,23 @@ def render(doc, sid, lang):
     tables=[
         ([tr("研究","Study"),tr("证据","Evidence")],[[tr("靶点","Target"),study["target_accession"]],
           [tr("物种","Species"),study["species"]],[tr("研究目标","Objective"),study["objective"]],
-          [tr("检索目标","Discovery objective"),source.get("objective","")],
+          [tr("检索目标","Discovery objective"),report_term(source.get("objective",""),lang)],
           [tr("已登记文献 / 参考身份","Publications / references"),f"{len(papers)} / {len(refs)}"]]),
         ([tr("核心文献","Key publications"),"PMID / DOI",tr("证据层级","Evidence level")],
-         [[p["title"],p.get("pmid") or p.get("doi"),p.get("evidence_level")] for p in papers[:10]]),
+         [[p["title"],p.get("pmid") or p.get("doi"),report_term(p.get("evidence_level"),lang)] for p in papers[:10]]),
         ([tr("参考物","Reference"),"InChIKey",tr("机制","Mechanism"),tr("实验依据","Assay evidence")],
-         [[r["name"],r["identity"]["full_inchikey"],r.get("mechanism"),"; ".join(
+         [[r["name"],r["identity"]["full_inchikey"],report_term(r.get("mechanism"),lang),"; ".join(
             assay_text(a,lang)
             for a in r.get("assays",[])[:3])] for r in refs]),
         ([tr("筛选","Screen"),tr("原始行","Rows"),tr("命中","Hits"),tr("唯一身份","Identities")],
          [[v.get("threshold"),v.get("row_count"),v.get("hit_count"),v.get("unique_count")] for v in rows["CPU_SCREEN"]]),
         ([tr("科研记录","Research records"),tr("数量","Count")],
-         [[k,len(v)] for k,v in {**doc["molecules"],**doc["structures"],**rows}.items() if isinstance(v,list)]),
+         [[label,len(items)] for label,items in [
+             (tr("分子比较","Molecular comparisons"),doc["molecules"].get("molecular_comparisons",[])),
+             (tr("批量矩阵","Comparison matrices"),doc["molecules"].get("comparison_batches",[])),
+             (tr("恢复身份","Recovered identities"),doc["molecules"].get("identity_recoveries",[])),
+             (tr("已导入构象","Imported poses"),doc["structures"].get("poses",[])),
+             (tr("已有 ADMET 结果","Existing ADMET predictions"),rows.get("CPU_ADMET_RESULT",[]))] if items]),
     ]
     figures=doc.get("figures",[])
     pair=next((v["spec"] for v in figures if v["spec"]["kind"]=="pair"),None)
@@ -113,12 +165,14 @@ def render(doc, sid, lang):
     observed_poses=doc["structures"].get("poses",[])
     if observed_poses:
         tables.append((["PDB",tr("受体链","Receptor chain"),tr("配体实例","Ligand instance"),tr("证据","Evidence")],
-                       [[p.get("pdb_entry"),p.get("receptor_chain"),(p.get("instance") or {}).get("ccd"),p.get("scientific_status")] for p in observed_poses]))
+                       [[p.get("pdb_entry"),p.get("receptor_chain"),
+                         " ".join(str(x) for x in (ins.get("ccd"),ins.get("auth_chain"),ins.get("auth_seq_id"),ins.get("insertion_code")) if x is not None and str(x).strip()),
+                         report_term(p.get("scientific_status"),lang)] for p in observed_poses for ins in [p.get("instance") or {}]]))
     tables.append(([tr("后续操作","Next steps")],[[tr("按原始测定查看参考物；有结构资格时复核受体和配体实例。","Review the experimental assays for each reference and check receptor and ligand identity for eligible structures.")]]))
-    pending=source.get("provisional_evidence") or []
+    pending=source.get("pending_references") or source.get("provisional_evidence") or []
     if isinstance(pending,list) and pending:
         tables.append(([tr("待核验药理记录","Pharmacology records pending qualification")],[[len(pending)]]))
-    limits=source.get("limitations",[])
+    limits=summary_limits(source.get("limitations",[]),lang)
     if limits:tables.append(([tr("覆盖与限制","Coverage and limitations")],[[str(v)] for v in limits]))
     note=tr("实验药理保留原始测定；结构相似与计算性质不能证明实验活性。","Experimental activities retain their assay context. Structural similarity and computed properties do not establish activity.")
     style="body{font:16px/1.5 Arial,'Microsoft YaHei',sans-serif;color:#17383d;margin:2rem auto;max-width:64rem;padding:0 1rem}table{border-collapse:collapse;width:100%;margin:1.5rem 0}th,td{text-align:left;vertical-align:top;border-bottom:1px solid #d7dfdf;padding:.45rem;overflow-wrap:anywhere}th{background:#e5f0ee}figure{margin:1.5rem 0;break-inside:avoid}figure img{width:100%;height:auto}footer{font:12px monospace;overflow-wrap:anywhere}"

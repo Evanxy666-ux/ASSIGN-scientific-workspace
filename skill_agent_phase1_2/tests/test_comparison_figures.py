@@ -121,6 +121,16 @@ class FigureTests(unittest.TestCase):
         self.assertTrue(pdf.startswith(b"%PDF-"))
         self.assertIn(b"/Subtype /Image",pdf)
 
+    def test_summary_preserves_detailed_limits_in_archive(self):
+        items=["A: chemical identity QC (UNDEFINED_STEREO)","B: chemical identity QC (UNDEFINED_STEREO)",
+               "A: chemical identity QC (UNDEFINED_STEREO)","europepmc: REQUEST_BUDGET_EXHAUSTED","another source condition"]
+        original=list(items)
+        self.assertIn("2 public compound records have unresolved stereochemistry.",reports.summary_limits(items,"en"))
+        self.assertIn("Europe PMC",reports.summary_limits(items,"zh")[1])
+        self.assertEqual(items,original)
+        self.assertEqual(len(reports.summary_limits(items,"zh")),3)
+        self.assertNotIn("REQUEST_BUDGET_EXHAUSTED"," ".join(reports.summary_limits(items,"en")))
+
     def test_assay_endpoints_and_immutable_report(self):
         assay={"raw_endpoint":"pKd","raw_value":"9.37","endpoint":"Kd","value":"0.4266",
                "relation":"=","units":"nM","assay_id":"CHEMBL1833711","primary_publication":{"pmid":"21870877"}}

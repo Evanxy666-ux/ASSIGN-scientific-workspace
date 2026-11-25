@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 from .discovery_literature import names_of, objectives, retrieve
+from . import discovery_enzyme_literature
 from .discovery_pharmacology import discover_references
 from .public_evidence_transport import PublicFetchError, Transport
 
@@ -12,15 +13,20 @@ DISCOVERY_VERSION = "PUBLIC_EVIDENCE_DISCOVERY_V5"
 UNIPROT = re.compile(r"(?:[OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9](?:[A-Z][A-Z0-9]{2}[0-9]){1,2})")
 
 
-def strategy_pin():
+def strategy_pin(objective=None, stages=None):
     # Include normalized source bytes so deployments using different native line endings agree.
     def module_digest(filename):
         source = Path(__file__).with_name(filename).read_text(encoding="utf8")
         return hashlib.sha256(source.encode()).hexdigest()
-    return {"strategy":DISCOVERY_VERSION, "ranking":"PUBLICATIONS_OBJECTIVE_EXPERIMENT_V5",
+    pinned = {"strategy":DISCOVERY_VERSION, "ranking":"PUBLICATIONS_OBJECTIVE_EXPERIMENT_V5",
             "literature_source_sha256":module_digest("discovery_literature.py"),
             "pharmacology":"OBJECTIVE_STRATIFIED_EXPERIMENT_SERIES_V2",
             "pharmacology_source_sha256":module_digest("discovery_pharmacology.py")}
+    if (objective and "ENZYME_INHIBITION" in objectives(objective) and
+            (stages is None or "literature" in stages)):
+        pinned.update(strategy="PUBLIC_EVIDENCE_DISCOVERY_V6_ENZYME", retrieval=discovery_enzyme_literature.METHOD,
+                      retrieval_source_sha256=module_digest("discovery_enzyme_literature.py"))
+    return pinned
 
 
 def evidence_changes(before, after):
@@ -57,9 +63,10 @@ def discover(accession, objective, transport, *, species=None, stages=("literatu
     if not stages or set(stages)-{"literature","references"}:
         raise ValueError("UNKNOWN_DISCOVERY_STAGE")
     progress = progress or (lambda stage, info: None)
-    out = {"method":DISCOVERY_VERSION,"papers":[],"references":[],"queries":[],"sources":[],
+    pinned = strategy_pin(objective, stages)
+    out = {"method":pinned["strategy"],"papers":[],"references":[],"queries":[],"sources":[],
            "sentinels":[],"provisional_evidence":[],"target":{},"limitations":[],"coverage":{},"funnel":{},
-           "paper_inventory":[],"outcomes":{},"source_errors":[], "phase_receipts":[], "strategy_pin":strategy_pin()}
+           "paper_inventory":[],"outcomes":{},"source_errors":[], "phase_receipts":[], "strategy_pin":pinned}
     def fetch(source, url, raw):
         try:
             # Archived endpoints retain their research-local transport protocol.
@@ -106,7 +113,8 @@ def discover(accession, objective, transport, *, species=None, stages=("literatu
     if "literature" in stages:
         stage("literature")
         progress("LITERATURE_RETRIEVAL",{"target":accession})
-        retrieve(out,names,wanted,read,lambda s,u:fetch(s,u,True))
+        retrieve_publications = discovery_enzyme_literature.retrieve if "retrieval" in pinned else retrieve
+        retrieve_publications(out,names,wanted,read,lambda s,u:fetch(s,u,True))
         out["outcomes"]["literature"]=("LITERATURE_AVAILABLE" if out["papers"] else
                                       "SOURCE_UNAVAILABLE" if out["source_errors"] else "ZERO_ELIGIBLE_PUBLICATIONS")
     if "references" in stages:

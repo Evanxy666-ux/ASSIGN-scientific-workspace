@@ -18,6 +18,12 @@ class Source:
     def __init__(self):
         self.calls = []
 
+    def read(self, source, url):
+        assert source == "pubmed" and urlsplit(url).path.endswith("/efetch.fcgi")
+        self.calls.append((source,urlsplit(url).path,parse_qs(urlsplit(url).query)))
+        raw=b"<PubmedArticleSet><PubmedArticle><MedlineCitation><PMID>123</PMID><Article><ArticleTitle>Test receptor experiment</ArticleTitle></Article></MedlineCitation></PubmedArticle></PubmedArticleSet>"
+        return raw, {"sha256":hashlib.sha256(raw).hexdigest()}
+
     def json(self, source, url):
         path = urlsplit(url).path
         params = parse_qs(urlsplit(url).query)
