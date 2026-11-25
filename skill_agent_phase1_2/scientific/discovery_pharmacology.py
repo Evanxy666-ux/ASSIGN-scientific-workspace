@@ -1,0 +1,260 @@
+"""Target and assay ledgers for bounded public reference discovery."""
+from collections import Counter, defaultdict
+from decimal import Decimal, InvalidOperation
+import re
+from urllib.parse import urlencode
+
+CH = "https://www.ebi.ac.uk/chembl/api/data/"
+IDENTIFIER = re.compile(r"CHEMBL[0-9]+")
+INCHIKEY = re.compile(r"[A-Z]{14}-[A-Z]{10}-[A-Z]")
+ACTIONS = {"ANTAGONIST":"ANTAGONIST","INVERSE AGONIST":"INVERSE_AGONIST","AGONIST":"AGONIST",
+           "PARTIAL AGONIST":"PARTIAL_AGONIST","INHIBITOR":"ENZYME_INHIBITION",
+           "NEGATIVE ALLOSTERIC MODULATOR":"NEGATIVE_ALLOSTERIC_MODULATOR"}
+
+
+def endpoint(resource, params):
+    return CH + resource + ".json?" + urlencode(params)
+
+
+def hit_text(assay, activity, wanted):
+    """Direction requires an explicit experimental subject/action and measured effect.
+
+    A drug name, an assay title containing a control ligand, or Ki alone is insufficient.
+    """
+    text = (assay.get("description") or activity.get("assay_description") or "").casefold()
+    kind = activity.get("assay_type") or assay.get("assay_type")
+    if activity.get("standard_relation") not in ("=", "<", "<="):
+        return set()
+    if re.search(r"not (?:an? )?(?:antagonist|inhibitor|agonist)|inactive|no (?:significant )?(?:activity|inhibition)", text):
+        return set()
+    if "ENZYME_INHIBITION" in wanted and re.search(r"\binhibition (?:of|against)|\binhibitory (?:activity|potency) (?:against|at|on)|\benzyme inhibition\b", text):
+        if activity.get("standard_type") in {"Ki","IC50","Inhibition","Potency"}:
+            return {"ENZYME_INHIBITION"}
+    if kind != "F":
+        return set()
+    out = set()
+    for code, pattern in [("INVERSE_AGONIST",r"\binverse agonis(?:t|tic|m) (?:activity|potency|efficacy|at|of)"),
+                          ("ANTAGONIST",r"\bantagonis(?:t|tic|m) (?:activity|potency|efficacy|at|of)"),
+                          ("PARTIAL_AGONIST",r"\bpartial agonis(?:t|tic|m) (?:activity|potency|efficacy|at|of)"),
+                          ("AGONIST",r"(?<!partial )(?<!inverse )\bagonis(?:t|tic|m) (?:activity|potency|efficacy|at|of)")]:
+        if re.search(pattern, text):
+            out.add(code)
+    return out
+
+
+def reject_reason(row, target, species):
+    if row.get("target_chembl_id") != target or row.get("target_organism") != species:
+        return "TARGET_OR_SPECIES_MISMATCH"
+    if row.get("data_validity_comment") or row.get("potential_duplicate"):
+        return "DATA_QUALITY_FLAG"
+    if not IDENTIFIER.fullmatch(row.get("molecule_chembl_id") or ""):
+        return "MOLECULE_ID_MISSING"
+    try:
+        value = Decimal(str(row.get("standard_value")))
+    except InvalidOperation:
+        return "VALUE_UNAVAILABLE"
+    if not value.is_finite() or not row.get("standard_units"):
+        return "VALUE_OR_UNIT_UNAVAILABLE"
+    if row.get("assay_type") not in ("B", "F"):
+        return "ASSAY_CATEGORY_OUT_OF_SCOPE"
+    if row.get("standard_type") not in {"Ki", "Kd", "Kb", "KB", "KA", "IC50", "EC50", "AC50", "Potency"}:
+        return "ENDPOINT_REQUIRES_REVIEW"
+    if value <= 0 or row.get("standard_relation") not in ("=", "<", "<="):
+        return "POSITIVE_ACTIVITY_UNRESOLVED"
+    return None
+
+
+def discover_references(out, wanted, read, progress):
+    target = out["target"]
+    acc, species = target["accession"], target["species"]
+    found, _ = read("chembl", endpoint("target", {"target_components__accession":acc, "limit":20}))
+    targets = found.get("targets", [])
+    exact = [t for t in targets if t.get("organism")==species and t.get("target_type")=="SINGLE PROTEIN"
+             and {c.get("accession") for c in t.get("target_components",[])}=={acc}]
+    funnel = out["funnel"]
+    funnel.update(target_matches=len(targets),qualified_targets=len(exact))
+    if len(exact)!=1 or not IDENTIFIER.fullmatch(exact[0].get("target_chembl_id") or ""):
+        out["limitations"].append("UNRESOLVED_UNIQUE_SINGLE_PROTEIN_TARGET")
+        return
+    tid = target["chembl_id"] = exact[0]["target_chembl_id"]
+    mech, rec = read("chembl", endpoint("mechanism", {"target_chembl_id":tid, "limit":100}))
+    actions = defaultdict(list)
+    for record in mech.get("mechanisms",[]):
+        mid = record.get("molecule_chembl_id") or ""
+        action = ACTIONS.get(record.get("action_type"))
+        if record.get("target_chembl_id")!=tid or not IDENTIFIER.fullmatch(mid) or not action:
+            continue
+        actions[mid].append({"action":action,"text":record.get("mechanism_of_action"),"target":tid,
+                              "source_id":record.get("mec_id"),"references":record.get("mechanism_refs") or [],
+                              "direct_interaction":record.get("direct_interaction"),"source_sha256":rec.get("sha256")})
+    cue = ("inhibition" if "ENZYME_INHIBITION" in wanted else "antagonist" if "ANTAGONIST" in wanted
+           else "inverse agonist" if "INVERSE_AGONIST" in wanted else "agonist" if "AGONIST" in wanted else "activity")
+    focused, _ = read("chembl", endpoint("assay", {"target_chembl_id":tid,"description__icontains":cue,
+                                                    "confidence_score":9,"limit":20}))
+    selected_assays = [a["assay_chembl_id"] for a in focused.get("assays",[]) if a.get("target_chembl_id")==tid
+                       and IDENTIFIER.fullmatch(a.get("assay_chembl_id") or "")][:20]
+    base = {"target_chembl_id":tid, "limit":200}
+    branches = []
+    directed = sorted(actions, key=lambda mid:(not any(a["action"] in wanted for a in actions[mid]),mid))
+    if directed:
+        branches.append(("CURATED_MECHANISM", {"molecule_chembl_id__in":",".join(directed[:24])}))
+    if selected_assays:
+        branches.append(("EXPERIMENTAL_ASSAYS", {"assay_chembl_id__in":",".join(selected_assays)}))
+    publication_docs = [p["pmid"] for p in out["papers"] if p.get("pmid") and
+                        p.get("ranking_evidence",{}).get("objective_mention")][:8]
+    if publication_docs:
+        docs, _ = read("chembl",endpoint("document",{"pubmed_id__in":",".join(publication_docs),"limit":8}))
+        doc_ids=[d["document_chembl_id"] for d in docs.get("documents",[])
+                 if IDENTIFIER.fullmatch(d.get("document_chembl_id") or "")]
+        if doc_ids:
+            branches.append(("LITERATURE_ASSAYS", {"document_chembl_id__in":",".join(doc_ids)}))
+    branches.extend([("FUNCTIONAL",{"assay_type":"F"}),("BINDING",{"assay_type":"B"}),
+                     ("GENERAL_ACTIVITY",{})])
+    coverage = out["coverage"]
+    coverage["iuphar"] = {"status":"NOT_CONFIGURED","reason":"REGISTERED_API_KEY_REQUIRED"}
+    coverage["structure_association"] = {"status":"SEPARATE_STRUCTURE_WORKFLOW"}
+    coverage["curated_mechanisms"] = {"returned":len(mech.get("mechanisms",[])),"available":mech.get("page_meta",{}).get("total_count")}
+    pages, total, raw_ids, seen, rejected, groups = [],0,set(),{},Counter(),defaultdict(list)
+    pages_next=[]
+    def page(label,filters,offset):
+        nonlocal total
+        doc, receipt=read("chembl",endpoint("activity", {**base,**filters,"offset":offset}))
+        values = doc.get("activities",[])[:200]
+        count = doc.get("page_meta",{}).get("total_count")
+        position = len(seen)
+        for row in values:
+            if row.get("molecule_chembl_id"):
+                raw_ids.add(row["molecule_chembl_id"])
+            aid = row.get("activity_id")
+            if aid is None:
+                rejected["ACTIVITY_ID_MISSING"]+=1
+                continue
+            if aid in seen:
+                continue
+            seen[aid] = row
+            reason=reject_reason(row,tid,species)
+            if reason:
+                rejected[reason]+=1
+                continue
+            groups[row["molecule_chembl_id"]].append((row,receipt["sha256"]))
+        total += len(values)
+        pages.append({"branch":label,"offset":offset,"filters":filters,"returned":len(values),"available":count,
+                      "distinct_new_rows":len(seen)-position,"response_sha256":receipt.get("sha256"),
+                      "status":"FETCHED" if receipt else "UNAVAILABLE"})
+        if doc.get("page_meta",{}).get("next") and len(seen)>position and len(values)==200:
+            pages_next.append((label,filters,offset+200))
+    for label,filters in branches:
+        page(label,filters,0)
+    while pages_next and len(pages)<8 and len(groups)<24:
+        label,filters,offset=pages_next.pop(0)
+        page(label,filters,offset)
+    coverage["activity_pages"] = pages
+    out["activity_coverage"]={"returned":total,"available":next((p["available"] for p in pages if p["branch"]=="GENERAL_ACTIVITY"),None),
+                              "unique_activity_rows":len(seen),"page_count":len(pages),
+                              "truncated":any(isinstance(p["available"],int) and p["offset"]+p["returned"]<p["available"] for p in pages)}
+    preferred=set(wanted)
+    def order(mid):
+        rows=groups[mid]
+        functional=any(hit_text({},row,wanted)&preferred for row,_ in rows)
+        return (not (any(a["action"] in preferred for a in actions.get(mid,())) or functional),
+                not any(row.get("molecule_pref_name") for row,_ in rows),
+                -len({row.get("document_chembl_id") for row,_ in rows}),mid)
+    candidates=sorted(groups,key=order)[:24]
+    funnel.update(activity_records=total,unique_activity_records=len(seen),unique_molecules=len(raw_ids),
+                  target_species_rows=sum(r.get("target_chembl_id")==tid and r.get("target_organism")==species for r in seen.values()),
+                  eligible_measurement_rows=sum(map(len,groups.values())),eligible_measurement_molecules=len(groups),
+                  detail_candidates=len(candidates),unprocessed_molecules=len(groups)-len(candidates),rejections=dict(rejected))
+    progress("REFERENCE_QUALIFICATION",dict(funnel))
+    if not candidates:
+        return
+    # Batch by public IDs; every returned object is rechecked against its requested ID.
+    def details(resource, plural, key, identifiers):
+        ids=sorted({i for i in identifiers if IDENTIFIER.fullmatch(i or "")})
+        mapping={}
+        for start in range(0,len(ids),12):
+            chunk=ids[start:start+12]
+            data, stamp=read("chembl",endpoint(resource,{key+"__in":",".join(chunk),"limit":len(chunk)}))
+            for item in data.get(plural,[]):
+                if item.get(key) in chunk:
+                    mapping[item[key]]=(item,stamp["sha256"])
+        return mapping
+    molecules=details("molecule","molecules","molecule_chembl_id",candidates)
+    reviewed={}
+    for mid in candidates:
+        # Keep distinct assays and publications. Prioritize explicit experimental aim.
+        pairs=sorted(groups[mid],key=lambda pair:(not bool(hit_text({},pair[0],wanted)&preferred),
+                    pair[0].get("standard_relation")!="=",str(pair[0]["activity_id"])))
+        chosen={}
+        for pair in pairs:
+            row=pair[0]
+            if len(chosen)<3:
+                chosen.setdefault((row.get("assay_chembl_id"),row.get("document_chembl_id")),pair)
+        reviewed[mid]=list(chosen.values())
+    assays=details("assay","assays","assay_chembl_id",(r.get("assay_chembl_id") for mid in candidates for r,_ in reviewed[mid]))
+    documents=details("document","documents","document_chembl_id",(r.get("document_chembl_id") for mid in candidates for r,_ in reviewed[mid]))
+    identities=set()
+    for mid in candidates:
+        compound, csha=molecules.get(mid,({},None))
+        struct=compound.get("molecule_structures") or {}
+        key,smiles=struct.get("standard_inchi_key") or "", struct.get("canonical_smiles")
+        if not INCHIKEY.fullmatch(key) or not smiles:
+            rejected["MOLECULE_DETAIL_MISSING_OR_INCOMPLETE"]+=1
+            continue
+        if key in identities:
+            rejected["IDENTITY_ALIAS"]+=1
+            continue
+        values, qualified_actions=[],set()
+        curated={a["action"] for a in actions.get(mid,()) if a["references"] and a["direct_interaction"] is True}
+        for row, sha in reviewed[mid]:
+            aid,did=row.get("assay_chembl_id"),row.get("document_chembl_id")
+            assay,asha=assays.get(aid,({},None))
+            article,dsha=documents.get(did,({},None))
+            if (assay.get("target_chembl_id")!=tid or assay.get("document_chembl_id")!=did
+                    or assay.get("relationship_type") not in (None,"D") or str(assay.get("confidence_score"))!="9"
+                    or not dsha or not (article.get("pubmed_id") or article.get("doi"))):
+                rejected["EXPERIMENT_SOURCE_OR_DIRECT_TARGET_UNVERIFIED"]+=1
+                continue
+            direct=hit_text(assay,row,wanted)
+            # A curated direct antagonist + a measured functional blockade of an
+            # agonist-evoked response supports antagonism, but not inverse agonism.
+            description=(assay.get("description") or "").casefold()
+            if ("ANTAGONIST" in curated and assay.get("assay_type")=="F"
+                    and re.search(r"\b(?:inhibit\w*|block\w*|antagoni\w*)\b",description)
+                    and re.search(r"\b(?:stimulated|induced|evoked)\b",description)):
+                direct.add("ANTAGONIST")
+            qualified_actions.update(direct)
+            values.append({"endpoint":row.get("standard_type"),"value":row["standard_value"],"units":row["standard_units"],
+                           "relation":row.get("standard_relation"),"raw_endpoint":row.get("type"),"raw_value":row.get("value"),
+                           "raw_units":row.get("units"),"raw_relation":row.get("relation"),"species":species,
+                           "system":assay.get("description"),"assay_type":assay.get("assay_type"),"source_id":row["activity_id"],
+                           "assay_id":aid,"document_id":did,"primary_publication":{"doi":article.get("doi"),
+                           "pmid":article.get("pubmed_id"),"title":article.get("title"),"source_sha256":dsha},
+                           "evidence_level":"DATABASE_SECONDARY","source_url":f"https://www.ebi.ac.uk/chembl/explore/assay/{aid}",
+                           "source_sha256":sha,"assay_sha256":asha,"supported_actions":sorted(direct)})
+        if not values:
+            rejected["NO_QUALIFIED_ASSAY"]+=1
+            continue
+        # Curated target actions are displayed separately. They do not substitute for experimental direction.
+        opposing = (bool(qualified_actions & {"ANTAGONIST","INVERSE_AGONIST"}) and
+                    bool(qualified_actions & {"AGONIST","PARTIAL_AGONIST"}))
+        curated={a["action"] for a in actions.get(mid,()) if a["references"]}
+        opposing=opposing or (bool((qualified_actions|curated)&{"ANTAGONIST","INVERSE_AGONIST"})
+                              and bool((qualified_actions|curated)&{"AGONIST","PARTIAL_AGONIST"}))
+        status="CONFLICTING_EVIDENCE" if opposing else "MECHANISM_QUALIFIED" if qualified_actions else "MECHANISM_UNRESOLVED"
+        roles=["KNOWN_ACTIVE_COMPOUND"]
+        if status=="MECHANISM_QUALIFIED":
+            roles.append("MECHANISM_QUALIFIED_REFERENCE")
+        identities.add(key)
+        out["references"].append({"id":mid,"source_id":mid,"name":compound.get("pref_name") or mid,"role":"REFERENCE_COMPOUND",
+                                  "roles":roles,"mechanism":" / ".join(sorted(qualified_actions)) if status=="MECHANISM_QUALIFIED" else status,
+                                  "mechanism_status":status,"target_mechanism_match":status=="MECHANISM_QUALIFIED" and bool(qualified_actions&preferred),
+                                  "curated_actions":actions.get(mid,[]),"assays":values,"target":target,
+                                  "identity":{"canonical_isomeric_smiles":smiles,"full_inchikey":key},
+                                  "identity_status":"PENDING_LOCAL_STEREO_QC","source_url":f"https://www.ebi.ac.uk/chembl/explore/compound/{mid}",
+                                  "response_sha256":csha,"max_phase":compound.get("max_phase")})
+    out["references"].sort(key=lambda r:(not r["target_mechanism_match"],r["id"]))
+    funnel.update(source_qualified_molecules=len(out["references"]),
+                  mechanism_qualified_before_chemistry=sum(r["target_mechanism_match"] for r in out["references"]),
+                  rejections=dict(rejected),chemical_identity_qualified=None,registered_references=None)
+    coverage["detail_limits"]={"candidates":24,"assays_per_candidate":3,"qualified_references":12,
+                              "local_chemistry_required":True}

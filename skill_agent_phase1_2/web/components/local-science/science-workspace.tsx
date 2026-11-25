@@ -3,6 +3,9 @@ import {useCallback,useEffect,useRef,useState} from 'react';
 import type {ReactNode} from 'react';
 import {ApiError,explain,get,guidedText,post} from './api-client';
 import {SynCraft} from './syncraft-view';
+import {DiscoveryWorkspace,ResearchReports} from './discovery-workspace';
+import {PublicStructures} from './public-structures';
+import {MoleculeLibrary} from './molecule-library';
 import {LiteratureWorkspace} from './literature-workspace';
 import {AdmetWorkspace} from './admet-workspace';
 import {PoseWorkspace} from './pose-workspace';
@@ -139,6 +142,15 @@ export default function ScienceWorkspace({study,en,admetAvailable,view,children}
   const returns=data.fishing_returns.filter(r=>r.version_id===version?.id);
   const next=!data.versions.length?'candidates':!data.selections.length?'nominations':!data.reports.length?'reports':'evidence';
   return <div className="science">
+    {index&&<nav className="actions" aria-label={t('研究级科研操作','Research actions')}>
+      <a href={destination('literature',study)}>{t('检索文献与参考物','Discover literature and references')}</a>
+      <a href={destination('interactions',study)}>{t('搜索公开结构','Search public structures')}</a>
+      <a href={destination('candidates',study)}>{t('导入研究分子','Import study molecules')}</a></nav>}
+    {view==='literature'&&<DiscoveryWorkspace key={base} base={base} study={study} t={t}
+      initialTab={query.get('tab')||undefined} initialRef={query.get('reference')||undefined} initialSubject={query.get('derivative')||query.get('candidate')||query.get('parent')||undefined}/>}
+    {view==='interactions'&&<PublicStructures key={base} base={base} study={study} t={t}/>}
+    {intake&&<MoleculeLibrary key={base} base={base} t={t} initialSubject={query.get('candidate')||undefined}/>}
+    {reports&&<ResearchReports key={base} base={base} t={t}/>}
     {notice&&<p role="status" className="notice">{notice}</p>}
     {error!=null&&<p role="alert" className="error">{fieldError(error,en)}</p>}
     {(index||workflow)&&<><section className="panel"><h2>{t('研究概览','Study overview')}</h2>
@@ -149,7 +161,7 @@ export default function ScienceWorkspace({study,en,admetAvailable,view,children}
       <label>{t('已保存文件','Saved input')}<select aria-label={t('已保存文件','Saved input')} disabled={busy} value={source?.id||''} onChange={e=>scopeChoice(e.target.value,'')}><option value="" disabled>{t('选择原始文件','Choose an input')}</option>{data.sources.map(s=><option value={s.id} key={s.id}>{s.filename} · {s.kind} · {s.id.slice(0,8)}</option>)}</select></label>
       {!!availableVersions.length&&<label>{t('筛选版本','Screening version')}<select aria-label={t('筛选版本','Screening version')} disabled={busy} value={version?.id||''} onChange={e=>scopeChoice(source!.id,e.target.value)}><option value="" disabled>{t('选择筛选版本','Choose a screening version')}</option>{availableVersions.map(v=><option key={v.id} value={v.id}>{v.threshold!=null?'Vina < '+v.threshold:t('全部记录','All records')} · {v.hit_count}/{v.row_count} · {v.id.slice(0,8)}</option>)}</select></label>}
     </div></details>}
-    {scoped&&!intake&&!version&&<p className="empty">{source&&availableVersions.length?t('请选择要审阅的筛选版本。','Choose a screening version to review.'):data.sources.length&&!source?t('请选择原始文件。','Choose a saved input.'):t('当前范围尚无筛选版本。','No screening version is available in this scope.')} <a href={destination('candidates',study)}>{t('打开候选筛选','Open candidate screening')}</a></p>}
+    {scoped&&!intake&&!reports&&view!=='literature'&&view!=='interactions'&&!version&&<p className="empty">{source&&availableVersions.length?t('请选择要审阅的筛选版本。','Choose a screening version to review.'):data.sources.length&&!source?t('请选择原始文件。','Choose a saved input.'):t('当前范围尚无筛选版本。','No screening version is available in this scope.')} <a href={destination('candidates',study)}>{t('打开候选筛选','Open candidate screening')}</a></p>}
 {intake&&<details className="panel" open={!version}><summary>{t('分子输入与筛选设置','Molecular inputs and screening settings')}</summary>
         <form onSubmit={e=>{e.preventDefault();void upload();}}><label>{t('选择本地文件','Select local file')}<input type="file" accept=".csv,.smi,.smiles,.txt,.sdf" onChange={e=>{const f=e.target.files?.[0]??null;setFile(f);if(f)setKind(fileKind(f.name));}}/></label>
         <div className="inline"><label>{t('文件格式','File format')}<select value={kind} onChange={e=>setKind(e.target.value as SourceKind)}><option>CSV</option><option>SMILES</option><option>SDF</option></select></label>
@@ -163,7 +175,7 @@ export default function ScienceWorkspace({study,en,admetAvailable,view,children}
       </details>}
 
     {view==='syncraft'&&version&&<SynCraft key={version.id} base={base} edits={aiEdits} version={version} selections={selections} derivatives={derivatives} admetResults={models} admetAvailable={admetAvailable} submit={submit} busy={busy} t={t} en={en}/>}
-    {view==='literature'&&version&&<LiteratureWorkspace key={version.id} base={base} study={study} version={version} edits={aiEdits} search={query} t={t}/>}
+    {view==='literature'&&version&&<details className="panel"><summary>{t('历史筛选版本证据','Historical screening evidence')}</summary><LiteratureWorkspace key={version.id} base={base} study={study} version={version} edits={aiEdits} search={query} t={t}/></details>}
     {view==='admet'&&version&&<AdmetWorkspace key={version.id} base={base} study={study} version={version} edits={aiEdits} search={query} results={models} available={admetAvailable} submit={submit} busy={busy} t={t}/>}
     {chemistry&&view!=='syncraft'&&view!=='admet'&&version&&<section className="panel"><h2>{intake?t('筛选结果','Screening results'):label(view,t)}</h2>
       {intake&&<dl className="metrics">{[[t('原始行','Source rows'),version.row_count],[t('阈值命中','Threshold hits'),version.hit_count],[t('合格身份','Qualified identities'),version.unique_count],[t('异常行','Invalid rows'),version.error_count]].map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>}

@@ -2,6 +2,7 @@
 import asyncio
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
@@ -51,10 +52,18 @@ def qualify(conn, raw, expected_sha, *, check_only=False):
     q=json.loads(raw)
     rid,pid=UUID(q["research_id"]),UUID(q["pose_id"])
     pose=owned(conn,rid,pid,POSE)
-    owned(conn,rid,UUID(q["version_id"]),"CPU_SCREEN")
+    if pose.get("import_method") == "ASSIGN_PUBLIC_COMPLEX_V1" and pose.get("version_id") is None:
+        if "version_id" not in q or q["version_id"] is not None or pose["source_type"] != "EXPERIMENTAL_COMPLEX":
+            raise ValueError("REVIEW_POSE_IDENTITY_MISMATCH")
+        if pose.get("qualifications", {}).get("ligand_identity") != "QUALIFIED":
+            raise ValueError("QUALIFIED_PUBLIC_LIGAND_IDENTITY_REQUIRED")
+    else:
+        if not q.get("version_id") or str(q["version_id"]) != str(pose.get("version_id")):
+            raise ValueError("REVIEW_POSE_IDENTITY_MISMATCH")
+        owned(conn,rid,UUID(q["version_id"]),"CPU_SCREEN")
     fmt = "mmcif" if pose["artifacts"].get("coordinates") else "pdb"
     source = pose["artifacts"]["coordinates" if fmt=="mmcif" else "structure"]
-    for field in ("version_id","accession","sequence_sha256","ligand_inchikey","source_type"):
+    for field in ("accession","sequence_sha256","ligand_inchikey","source_type"):
         if not pose.get(field) or pose[field]!=q.get(field):
             raise ValueError("REVIEW_POSE_IDENTITY_MISMATCH")
     if q["source_sha256"]!=source or q["ligand_sha256"]!=pose["artifacts"]["ligand"]:
@@ -104,6 +113,22 @@ def reserve(conn,rid,pid,method):
     for c in claims:
         if c["key"]==key:
             return c
+    if pose.get("import_method") == "ASSIGN_PUBLIC_COMPLEX_V1":
+        profile = os.environ.get("ASSIGN_M18_CONTACT_PROFILE")
+        limit = int(profile in {"candidate", "production"} and
+                    (method == "HEAVY_ATOM_DISTANCE" or profile == "candidate"))
+        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("m18:contact-budget/" + method,))
+        # Recheck after waiting for another worker's reservation.
+        for claim in records(conn,rid,CLAIM,"method",method):
+            if claim["key"] == key:
+                return claim
+        count = conn.execute(
+            "SELECT count(*) AS n FROM input_batches c JOIN input_batches p "
+            "ON c.research_id=p.research_id AND p.id::text=c.metadata->>'pose_id' "
+            "WHERE c.kind=%s AND p.kind=%s AND p.metadata->>'import_method'=%s AND c.metadata->>'method'=%s",
+            (CLAIM, POSE, "ASSIGN_PUBLIC_COMPLEX_V1", method)).fetchone()["n"]
+        if count >= limit:
+            raise HTTPException(409, "M18_ENVIRONMENT_METHOD_BUDGET")
     if len(claims)>=3 or any(c["pose_id"]==str(pid) for c in claims):
         raise HTTPException(409,"FORMAL_METHOD_JOB_LIMIT")
     return ticket(conn,rid,CLAIM,key,{"pose_id":str(pid),"review_id":review["id"],"method":method,

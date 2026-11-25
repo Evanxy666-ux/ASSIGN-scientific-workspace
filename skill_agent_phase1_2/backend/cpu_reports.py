@@ -203,10 +203,19 @@ def freeze(conn,rid,body,proposal_id=None):
     return ticket(conn,rid,"CPU_REPORT",sid,{"snapshot_id":sid,"version_id":version["id"],"files":refs,**({"proposal_id":proposal_id} if proposal_id else {})})[0]
 
 
+from typing import Literal
+from .models import StrictModel
+
+class ResearchReport(StrictModel):
+    scope: Literal["RESEARCH"]
+
 def router(db,mutate):
     api=APIRouter(prefix="/api/v1/researches/{rid}/cpu")
     @api.post("/reports")
-    async def save(rid:UUID,body:Report,request:Request):
+    async def save(rid:UUID,body:Report | ResearchReport,request:Request):
+        if isinstance(body, ResearchReport):
+            from .cpu_discovery_reports import freeze as freeze_study
+            return await mutate(request,lambda conn:freeze_study(conn,rid))
         return await mutate(request,lambda conn:freeze(conn,rid,body))
 
     @api.get("/reports/{sid}/{lang}/{fmt}")

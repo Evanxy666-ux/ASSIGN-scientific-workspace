@@ -173,3 +173,143 @@ class Transport:
     def json(self, source, url):
         raw, rec = self.read(source, url)
         return json.loads(raw), rec
+
+# M1.8 keeps a separate dispatch ledger and response cache in each environment.
+INITIAL_CAPS = {"uniprot": 5, "europepmc": 15, "pubmed": 10, "chembl": 42,
+                "iuphar": 7, "rcsb": 15, "pubchem": 6}
+UPDATE_CAPS = {"uniprot": 2, "europepmc": 6, "pubmed": 4, "chembl": 16,
+               "iuphar": 2, "rcsb": 6, "pubchem": 4}
+PUBLIC_ENDPOINTS = {
+    "uniprot": {"rest.uniprot.org": ("/uniprotkb/",)},
+    "europepmc": {"www.ebi.ac.uk": ("/europepmc/webservices/rest/search",)},
+    "pubmed": {"eutils.ncbi.nlm.nih.gov": ("/entrez/eutils/",)},
+    "chembl": {"www.ebi.ac.uk": ("/chembl/api/data/",)},
+    "rcsb": {"search.rcsb.org": ("/rcsbsearch/v2/query",),
+             "data.rcsb.org": ("/graphql", "/rest/v1/core/"), "models.rcsb.org": ("/v1/",),
+             "files.rcsb.org": ("/download/", "/ligands/download/"),
+             "www.ebi.ac.uk": ("/pdbe/api/mappings/",)},
+    "pubchem": {"pubchem.ncbi.nlm.nih.gov": ("/rest/pug/compound/cid/",)},
+    "iuphar": {"www.guidetopharmacology.org": ("/services/",)},
+}
+
+
+class DiscoveryTransport:
+    """All platform discoveries in one environment share the physical dispatch allowance.
+
+    Identical responses are content addressed, but their URL cache belongs to a study.
+    A new update run revalidates URLs. Restarting the same run consumes its saved replies.
+    An uncertain dispatch is charged and preserved for explicit reconciliation.
+    """
+    def __init__(self, root, cancelled=lambda: False, *, journey, run_id, phase="initial"):
+        if phase not in ("initial", "update") or not journey or not run_id:
+            raise ValueError("DISCOVERY_SCOPE_REQUIRED")
+        self.environment = Path(root)
+        self.root = self.environment / hashlib.sha256(str(journey).encode()).hexdigest()
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.journey = str(journey)
+        self.run_id = str(run_id)
+        self.phase = phase
+        self.cancelled = cancelled
+        self.deadline = time.monotonic() + 1800
+
+    def check(self):
+        if self.cancelled():
+            raise PublicFetchError("CANCELLED")
+        if time.monotonic() >= self.deadline:
+            raise PublicFetchError("DISCOVERY_TIMEOUT")
+
+    def _reserve(self, rows, source):
+        source_rows = [r for r in rows if r["source"] == source and r["phase"] == self.phase]
+        if self.phase == "initial":
+            exhausted = (sum(r["journey"] == self.journey for r in source_rows) >= INITIAL_CAPS[source]
+                         or len(source_rows) >= 2 * INITIAL_CAPS[source])
+        else:
+            exhausted = len(source_rows) >= UPDATE_CAPS[source]
+        if exhausted:
+            raise PublicFetchError("REQUEST_BUDGET_EXHAUSTED")
+
+    def _cached(self, receipt):
+        raw = (self.root / receipt["sha256"]).read_bytes()
+        if hashlib.sha256(raw).hexdigest() != receipt["sha256"]:
+            raise PublicFetchError("CACHE_HASH_MISMATCH")
+        return raw, dict(receipt, cache_hit=True)
+
+    def read(self, source, url):
+        self.check()
+        loc = urlsplit(url)
+        prefixes = PUBLIC_ENDPOINTS.get(source, {}).get(loc.netloc, ())
+        if (loc.scheme != "https" or not loc.path.startswith(prefixes) or loc.fragment
+                or "\\" in url or ".." in loc.path or any(ord(c) < 32 for c in url)):
+            raise PublicFetchError("DESTINATION_DENIED")
+        key = hashlib.sha256(url.encode()).hexdigest()
+        ledger = self.environment / "requests.json"
+        with lock(self.environment / "requests.lock"):
+            rows = json.loads(ledger.read_bytes()) if ledger.exists() else []
+            same = [r for r in rows if r["journey"] == self.journey and r["key"] == key]
+            last_good = next((r for r in reversed(same) if r.get("status") in (200, 304)), None)
+            if last_good and (self.phase == "initial" or last_good["run_id"] == self.run_id):
+                return self._cached(last_good)
+            attempts = [r for r in same if r["run_id"] == self.run_id]
+            if attempts and attempts[-1]["status"] == "DISPATCHED":
+                raise PublicFetchError("DISPATCH_UNKNOWN")
+            headers = {"User-Agent": "ASSIGN-Scientific-Workspace/1.8", "Accept-Encoding": "identity"}
+            if last_good:
+                for key_in, key_out in (("etag", "If-None-Match"), ("last_modified", "If-Modified-Since")):
+                    if last_good.get(key_in):
+                        headers[key_out] = last_good[key_in]
+            for number in range(len(attempts), 2):
+                self.check()
+                if attempts and attempts[-1]["status"] not in (0, 408, 429, 500, 502, 503, 504):
+                    break
+                host_last = next((r for r in reversed(rows) if r["host"] == loc.netloc), {})
+                next_time = max(host_last.get("dispatch_unix", 0) + 1.05, host_last.get("retry_at", 0))
+                delay = max(0, next_time-time.time())
+                if delay > 4:
+                    raise PublicFetchError("RETRY_AFTER_PENDING")
+                self._reserve(rows, source)
+                if delay:
+                    time.sleep(delay)
+                self.check()
+                rec = {"source": source, "host": loc.netloc, "key": key, "url": url, "journey": self.journey,
+                       "run_id": self.run_id, "phase": self.phase, "attempt": number + 1, "sent_at": utc(),
+                       "dispatch_unix": time.time(), "status": "DISPATCHED"}
+                rows.append(rec)
+                attempts.append(rec)
+                atomic(ledger, json.dumps(rows).encode())
+                try:
+                    with build_opener(NoRedirect()).open(Request(url, headers=headers), timeout=20) as response:
+                        cap = 32 * 1024**2 if loc.netloc == "files.rcsb.org" else LIMIT
+                        data = response.read(cap + 1)
+                        if len(data) > cap:
+                            rec["status"] = "SIZE_LIMIT"
+                            raise PublicFetchError("RESPONSE_SIZE_LIMIT")
+                        if response.status != 200:
+                            rec["status"] = response.status
+                            raise PublicFetchError("UNEXPECTED_PUBLIC_RESPONSE")
+                        sha = hashlib.sha256(data).hexdigest()
+                        atomic(self.root / sha, data)
+                        rec.update(status=200, sha256=sha, size=len(data), received_at=utc(),
+                                   etag=response.headers.get("ETag"), last_modified=response.headers.get("Last-Modified"),
+                                   source_version=response.headers.get("X-UniProt-Release") or response.headers.get("Last-Modified"))
+                        return data, rec
+                except HTTPError as exc:
+                    rec.update(status=exc.code, received_at=utc())
+                    if exc.code == 304 and last_good:
+                        for attr in ("sha256", "size", "source_version", "last_modified", "etag"):
+                            rec[attr] = last_good.get(attr)
+                        return self._cached(rec)
+                    wait = exc.headers.get("Retry-After") if exc.headers else None
+                    if wait:
+                        try:
+                            rec["retry_at"] = time.time() + int(wait) if wait.isdigit() else parsedate_to_datetime(wait).timestamp()
+                        except (TypeError, ValueError, OverflowError):
+                            rec["retry_at"] = time.time() + 60
+                except (OSError, URLError, TimeoutError) as exc:
+                    rec.update(status=0, error=type(exc).__name__, received_at=utc())
+                finally:
+                    atomic(ledger, json.dumps(rows).encode())
+            raise PublicFetchError("PUBLIC_RESPONSE_UNAVAILABLE:" + str(attempts[-1]["status"]))
+
+    def json(self, source, url):
+        raw, rec = self.read(source, url)
+        return json.loads(raw), rec

@@ -59,3 +59,14 @@ The cloud bootstrap and archived API factory are outside the running import grap
 2. Install the platform and chemistry locks, migrate an empty database and grant the runtime role using the Windows setup guide.
 3. Start the built Web application and API. Use the ordinary local entry in both languages. Run the independent Chrome journey on a dedicated instance using the public instructions.
 4. Inspect the downloaded ZIP manifest, screening version, reported identity and source hashes. For a target-fishing handoff, compare the SDF, manifest and imported file to their original digests. Document any missing external query evidence.
+
+Validate the product through real Chrome user interactions, not merely through direct API calls, scripts, or database inspection.
+
+通过真实Chrome用户交互验收产品，而不是仅通过API、科研脚本或数据库检查。
+
+A successful backend execution does not constitute a successful user-facing workflow.
+
+后台执行成功不等于用户端科研工作流成功。
+
+## Browser and independent release review
+Start at the regular homepage in visible Chrome. Record inputs, controls, repeated selections, actual tasks, source receipts, download hashes, refresh and reopening. Builders provide technical tests separately. An independent reviewer verifies the user journey on a restored candidate and on the released application using separate science caches. Retain honest scientific outcomes for every source, method and environment.
