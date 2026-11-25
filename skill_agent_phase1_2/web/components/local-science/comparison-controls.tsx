@@ -45,7 +45,7 @@ export type FigureView='structures'|'scaffolds'|'properties'|'differences'|'heat
 export function Figure({base,kind,id,reverse,view,t,matrix}:{base:string;kind:'pairs'|'batches';id:string;reverse?:boolean;view:FigureView;t:Translate;
   matrix?:{left:string[];right:string[];label:(a:string,b:string)=>string;pick:(a:string,b:string)=>void}}){
   const prefix='/api/v1'+base+'/molecular-comparisons/'+kind+'/'+encodeURIComponent(id)+'/figures/'+view+'.';
-  const suffix=reverse?'?reverse=true':'?reverse=false';
+  const suffix='?figure_version=2&reverse='+(reverse?'true':'false');
   const [failed,setFailed]=useState(false);
   const title={structures:t('二维结构','Molecular structures'),scaffolds:t('骨架','Scaffolds'),properties:t('理化性质','Properties'),differences:t('性质差值','Property differences'),heatmap:t('相似性矩阵','Similarity matrix')}[view];
   return <figure className={styles.figure}>

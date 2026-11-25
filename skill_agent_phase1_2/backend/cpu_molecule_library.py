@@ -375,7 +375,7 @@ def recover_item(db,rid,id_,body,job):
                 "scores":dict(EMPTY_SCORES),"authority":body.model_dump(),**origin}))
 
 
-def figure_inputs(c,rid,record,matrix=False,reverse=False):
+def figure_inputs(c,rid,record,matrix=False,reverse=False,version=graphics.VERSION):
     if reverse and matrix:
         raise HTTPException(422,"MATRIX_DIRECTION_FROZEN")
     if reverse:
@@ -403,7 +403,7 @@ def figure_inputs(c,rid,record,matrix=False,reverse=False):
             if i in subjects and subjects[i]!=endpoints[i]:
                 raise HTTPException(409,"FROZEN_MOLECULE_CONFLICT")
             subjects[i]=endpoints[i]
-    return graphics.spec_for(rid,record,subjects,matrix),subjects
+    return graphics.spec_for(rid,record,subjects,matrix,version),subjects
 
 
 def comparison_svg(spec,subjects,view):
@@ -497,13 +497,15 @@ def router(db,mutate):
     @api.get("/molecular-comparisons/{kind}/{record_id}/figures/{view}.{fmt}")
     def figure(rid:UUID,kind:Literal["pairs","batches"],record_id:UUID,
                view:Literal["structures","scaffolds","properties","differences","heatmap"],
-               fmt:Literal["svg","png","csv","json"],reverse:bool=False,download:bool=False):
+               fmt:Literal["svg","png","csv","json"],reverse:bool=False,download:bool=False,
+               figure_version:Literal["1","2"]="1"):
         is_matrix=kind=="batches"
         if view not in (("heatmap",) if is_matrix else graphics.PAIR_VIEWS):
             raise HTTPException(422,"CHART_VIEW_UNAVAILABLE")
         with db.transaction() as c:
             row=unpack(owned(c,rid,record_id,MATRIX if is_matrix else PAIR))
-            spec,subjects=figure_inputs(c,rid,row,is_matrix,reverse)
+            version=graphics.VERSION if figure_version=="2" else graphics.LEGACY_VERSION
+            spec,subjects=figure_inputs(c,rid,row,is_matrix,reverse,version)
         import time
         started=time.monotonic()
         if fmt=="csv":

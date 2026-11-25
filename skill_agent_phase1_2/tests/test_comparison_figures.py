@@ -72,6 +72,19 @@ class FigureTests(unittest.TestCase):
         with self.assertRaises(HTTPException):
             graphics.spec_for("r",matrix,endpoints,True)
 
+    def test_delta_axis_uses_native_values_and_legacy_is_reproducible(self):
+        _,row=materials()
+        previous,_=library.figure_inputs(None,"r",row,version=graphics.LEGACY_VERSION)
+        spec,_=library.figure_inputs(None,"r",row)
+        legacy=ET.fromstring(graphics.render_svg(previous,"differences"))
+        current=ET.fromstring(graphics.render_svg(spec,"differences"))
+        self.assertEqual(float(legacy.find(".//s:circle",NS).get("cx")),694.0)
+        self.assertAlmostEqual(float(current.find(".//s:circle",NS).get("cx")),400+294*(14+44)/88,places=2)
+        labels=[node.text for node in current.findall(".//s:text",NS)]
+        self.assertIn("-44",labels)
+        self.assertIn("44",labels)
+        self.assertNotEqual(previous["snapshot_sha256"],spec["snapshot_sha256"])
+
     def test_single_source_svg_png_and_pdf(self):
         _,row=materials()
         spec,_=library.figure_inputs(None,"test-research",row)

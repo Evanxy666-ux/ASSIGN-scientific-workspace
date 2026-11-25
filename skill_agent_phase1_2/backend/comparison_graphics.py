@@ -15,7 +15,8 @@ from fastapi import HTTPException
 
 from ..scientific.contracts import digest
 
-VERSION = "ASSIGN_COMPARISON_FIGURE_V1"
+LEGACY_VERSION = "ASSIGN_COMPARISON_FIGURE_V1"
+VERSION = "ASSIGN_COMPARISON_FIGURE_V2"
 STYLE = {"font": "Arial, sans-serif", "left": "#166e70", "right": "#994a16",
          "ink": "#193846", "neutral": "#e8eef0", "width": 1000,
          "raster_long_edge": 3000, "precision": 5, "delta": "right_minus_left",
@@ -67,7 +68,7 @@ def heat_color(value):
     return "#" + "".join(f"{round(a+(b-a)*value):02x}" for a,b in zip(low,high))
 
 
-def spec_for(research, record, endpoints, matrix):
+def spec_for(research, record, endpoints, matrix, version=VERSION):
     left = record["left"] if matrix else [record["left_id"]]
     right = record["right"] if matrix else [record["right_id"]]
     ids = dict.fromkeys([*left, *right])
@@ -79,7 +80,10 @@ def spec_for(research, record, endpoints, matrix):
                                    "similarity","scaffold_match","status","error")} for r in rows]
     if any(r["method"] != record["method"] for r in cells):
         raise HTTPException(409, "COMPARISON_METHOD_MISMATCH")
-    spec = {"version":VERSION, "style":STYLE, "research_id":str(research), "record_id":record["id"],
+    if version not in (LEGACY_VERSION,VERSION):
+        raise HTTPException(422,"UNKNOWN_FIGURE_VERSION")
+    style=STYLE if version==LEGACY_VERSION else {**STYLE,"descriptor_axes":"native_units_with_limits","delta_domain":"symmetric_max_abs_left_right_and_delta"}
+    spec = {"version":version, "style":style, "research_id":str(research), "record_id":record["id"],
             "source_sha256":record["artifact_hash"], "method":record["method"], "left":left,"right":right,
             "subjects":subjects, "cells":cells, "kind":"matrix" if matrix else "pair"}
     if not matrix:
@@ -166,10 +170,15 @@ def render_svg(spec, view, drawings=()):
                 marks.append(label(28,y,p["label"]+unit,15))
                 values=[p["delta"]] if delta else [p["left"],p["right"]]
                 # Each descriptor uses its own scale, always including zero.
-                extent=max(abs(v) for v in values) or 1
+                axis_v2=spec["version"]==VERSION
+                extent_values=([p["left"],p["right"],p["delta"]] if axis_v2 and delta else values)
+                extent=max(abs(v) for v in extent_values) or 1
                 lo,hi=(-extent,extent) if delta else (min(0,*values),max(0,*values))
                 if lo==hi: hi=lo+1
                 scale=lambda v:400+294*(v-lo)/(hi-lo)
+                if axis_v2:
+                    marks.extend([label(400,y+16,number(lo),11,color="#536770"),
+                                  label(694,y+16,number(hi),11,color="#536770",anchor="end")])
                 marks.append(rect(400,y-7,294,2,"#d2dce0"))
                 marks.append(rect(scale(0),y-14,1,16,STYLE["ink"]))
                 for k,v in enumerate(values):
