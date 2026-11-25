@@ -159,6 +159,39 @@ class DiscoveryRevisionTests(TestCase):
         self.assertEqual(result["coverage"]["stopped_stage"], "TARGET_MAPPING")
         self.assertIsNone(result["funnel"]["target_matches"])
 
+    def test_target_experiment_precedes_computation_review_and_background(self):
+        from ..scientific.discovery_literature import classify
+        names, objective = ["Example receptor"], ["ANTAGONIST"]
+        def classify_text(text, pubs=()):
+            paper={"title":"Antagonists of the example receptor", "publication_types":pubs}
+            rank=classify(paper,text,names,objective)
+            return rank,paper
+        measured, study=classify_text("We measured radioligand binding affinity at the example receptor.")
+        self.assertIn("TARGET_EXPERIMENT_REPORTED",study["study_evidence"])
+        self.assertEqual(study["ranking_evidence"]["target_assay_text_locations"],[{"field":"abstract","sentence_index":0}])
+        for text,pubs,label in [
+            ("Molecular docking predicted binding affinity at the example receptor (Ki = 5 nM).", (), "COMPUTATIONAL_EVIDENCE_ONLY_IN_AVAILABLE_TEXT"),
+            ("The cohort showed associations with disease progression.", (), "DOWNSTREAM_OR_DISEASE_BACKGROUND"),
+            ("We summarize radioligand binding assays of the example receptor.", ["Review"], "REVIEW"),
+            ("The ligands may be of pharmacological interest.", (), "DIRECT_EXPERIMENT_UNCONFIRMED"),
+            ("Previously published data measured binding affinity at the example receptor.", (), "DIRECT_EXPERIMENT_UNCONFIRMED")]:
+            rank,paper=classify_text(text,pubs)
+            self.assertLess(measured,rank)
+            self.assertIn(label,paper["study_evidence"])
+            self.assertNotIn("TARGET_EXPERIMENT_REPORTED",paper["study_evidence"])
+
+    def test_mixed_methods_and_different_target_assays(self):
+        from ..scientific.discovery_literature import classify
+        paper={"title":"Example protein inhibitor design", "publication_types":["Preprint"]}
+        abstract="Molecular docking selected ligands. We assayed substrate turnover of the example protein."
+        classify(paper,abstract,["Example protein"],["ENZYME_INHIBITION"])
+        self.assertTrue({"TARGET_EXPERIMENT_REPORTED","COMPUTATIONAL_METHOD","PREPRINT"} <= set(paper["study_evidence"]))
+        self.assertNotIn("REVIEW",paper["study_evidence"])
+        classify(paper,"Virtual screening identified hits. We assayed substrate turnover of the unrelated protein.",
+                 ["Example protein"],["ENZYME_INHIBITION"])
+        self.assertNotIn("TARGET_EXPERIMENT_REPORTED",paper["study_evidence"])
+        self.assertNotIn("COMPUTATIONAL_EVIDENCE_ONLY_IN_AVAILABLE_TEXT",paper["study_evidence"])
+
     def test_ionic_alias_is_not_target_and_text_receipt_is_traceable(self):
         from ..scientific.discovery_literature import retrieve
         out={"queries":[],"limitations":[]}

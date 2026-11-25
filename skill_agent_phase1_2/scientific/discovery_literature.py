@@ -91,6 +91,76 @@ def objective_query(wanted):
     return " OR ".join(variants[k] for k in wanted)
 
 
+_TARGET_ASSAY = re.compile(
+    r"\b(?:radioligand|ligand binding|binding (?:assays?|experiments?|affinit(?:y|ies)|kinetics?)|"
+    r"competition (?:binding|assay)|functional assays?|enzyme assays?|catalytic (?:activity|rate)|"
+    r"enzyme kinetics|substrate turnover|surface plasmon resonance|isothermal titration calorimetry|"
+    r"concentration.response|dose.response|camp accumulation|beta.arrestin recruitment|"
+    r"ic\s*50|ec\s*50|p?k[ibd])\b", re.I)
+_EXPERIMENT = re.compile(
+    r"\b(?:measured|assayed|quantified|titrated|experimentally (?:determined|confirmed|validated)|"
+    r"determined (?:using|by)|using (?:a |an )?(?:radioligand|functional assay|binding assay)|"
+    r"(?:yielded|exhibited|displayed|showed|was|were|of|=)\s+(?:an? )?(?:ic50|ec50|p?k[ibd])"
+    r"\s*(?:values?\s*)?(?:of|=|was|were)?\s*\d|(?:ic50|ec50|p?k[ibd])\s*[=<>]\s*\d)\b", re.I)
+_COMPUTATION = re.compile(
+    r"\b(?:in silico|molecular docking|docking (?:study|simulation|score)|molecular dynamics|"
+    r"virtual screening|homology model\w*|qsar|computational\w*|predicted (?:affinit\w*|binding|potenc\w*))\b", re.I)
+_BACKGROUND = re.compile(
+    r"\b(?:polymorphisms?|haplotypes?|disease association|gene expression|cohort|epidemiolog\w*|"
+    r"disease progression|survival analysis|downstream signaling|risk factors?)\b", re.I)
+_INDIRECT = re.compile(
+    r"\b(?:previous(?:ly)? (?:studies|reported|measured|published)|published (?:assays?|data|values?)|"
+    r"literature (?:values?|data)|reported by|will (?:measure|test)|propose to|"
+    r"not (?:measured|assayed|tested)|without (?:an? )?(?:assay|experimental validation))\b", re.I)
+
+
+def study_evidence(paper, abstract, names):
+    kinds = [str(k).casefold() for k in paper.get("publication_types", [])]
+    title = paper["title"]
+    review = any("review" in k or "meta-analysis" in k for k in kinds) or bool(
+        re.search(r"\b(?:systematic review|meta.analysis|narrative review|scoping review)\b", title, re.I))
+    preprint = any("preprint" in k for k in kinds)
+    labels, supported = [], []
+    sentences = [("title", 0, title)] + [
+        ("abstract", i, s) for i, s in enumerate(re.split(r"(?<=[.!?])\s+(?=[A-Z0-9])", abstract))]
+    previous_target = False
+    for field, index, sentence in sentences:
+        named = bool(phrases_in(sentence, names))
+        anchored = named or (previous_target and re.search(
+            r"\b(?:this|the same) (?:target|receptor|enzyme|protein)\b", sentence, re.I))
+        previous_target = named
+        if review or not anchored or _INDIRECT.search(sentence):
+            continue
+        # For a mixed study, an independent experimental clause can establish evidence.
+        # A predicted numeric endpoint alone is never an experimental assay.
+        for clause in re.split(r";|\bwhereas\b|\bwhile\b", sentence, flags=re.I):
+            if _COMPUTATION.search(clause) or not (_TARGET_ASSAY.search(clause) and _EXPERIMENT.search(clause)):
+                continue
+            if len(clause) < len(sentence) and not phrases_in(clause, names):
+                continue
+            supported.append({"field":field, "sentence_index":index})
+            break
+    text = title + " " + abstract
+    computational = bool(_COMPUTATION.search(text))
+    if supported:
+        labels.append("TARGET_EXPERIMENT_REPORTED")
+    if computational:
+        labels.append("COMPUTATIONAL_METHOD")
+        apparent_experiment = any(_EXPERIMENT.search(s) and _TARGET_ASSAY.search(s) and not _COMPUTATION.search(s)
+                                  for _, _, s in sentences)
+        if not supported and not review and not apparent_experiment:
+            labels.append("COMPUTATIONAL_EVIDENCE_ONLY_IN_AVAILABLE_TEXT")
+    if _BACKGROUND.search(text):
+        labels.append("DOWNSTREAM_OR_DISEASE_BACKGROUND")
+    if review:
+        labels.append("REVIEW")
+    if preprint:
+        labels.append("PREPRINT")
+    if not supported and not review:
+        labels.append("DIRECT_EXPERIMENT_UNCONFIRMED")
+    return labels, supported
+
+
 def classify(paper, abstract, names, wanted):
     title = paper["title"].casefold()
     text = title + " " + abstract.casefold()
@@ -113,19 +183,22 @@ def classify(paper, abstract, names, wanted):
                        ("SELECTIVITY",r"selectiv"), ("BACKGROUND",r"polymorphism|haplotype|disease association|gene expression")):
         if re.search(regex, text):
             tags.append(tag)
-    review = any("review" in str(t).lower() or "preprint" in str(t).lower() for t in paper["publication_types"])
+    study_types, assay_locations = study_evidence(paper, abstract, names)
+    review = "REVIEW" in study_types
     direct = bool(set(wanted) & set(directions))
     title_target = bool(title_hits)
     target_qualified = bool(title_hits or abstract_hits)
     assay_language = measurement or "BINDING_ASSAY" in tags or "FUNCTIONAL_ASSAY" in tags
-    background_only = "BACKGROUND" in tags and not title_direction
-    paper.update(categories=tags or ["BACKGROUND"], mechanism_mentions=directions,
+    background_only = "DOWNSTREAM_OR_DISEASE_BACKGROUND" in study_types and not assay_locations
+    paper.update(categories=tags or ["UNCLASSIFIED"], mechanism_mentions=directions, study_evidence=study_types,
                  ranking_evidence={"target_qualified":target_qualified,
                                    "target_aliases_in_title":title_hits,"target_aliases_in_abstract":abstract_hits,
                                    "objective_mention":direct, "objective_in_title":title_direction,
                                    "target_in_title":title_target, "quantitative_assay_language":measurement,
-                                   "review_or_preprint":review, "abstract_available":bool(abstract)})
-    return (not target_qualified, not direct, background_only, review, not assay_language,
+                                   "review_or_preprint":review or "PREPRINT" in study_types,
+                                   "target_assay_text_locations":assay_locations, "abstract_available":bool(abstract)})
+    return (not target_qualified, not direct, not bool(assay_locations), background_only, review,
+            "COMPUTATIONAL_EVIDENCE_ONLY_IN_AVAILABLE_TEXT" in study_types, not assay_language,
             not title_direction, not title_target, not measurement, "SAR" not in tags,
             paper.get("pmid") or paper.get("doi") or "")
 
@@ -238,4 +311,4 @@ def retrieve(out, names, wanted, read, read_raw):
     out["screened_count"] = len(papers)
     out["literature_selection"] = {"screened":len(papers),"retained":len(out["papers"]),
                                   "eligible":len(eligible), "target_not_verified_in_text":len(papers)-len(eligible),
-                                  "rule":"PUBLICATIONS_IDENTITY_ANCHORED_V3","coverage":"BOUNDED_SEARCH"}
+                                  "rule":"PUBLICATIONS_TARGET_ASSAY_EVIDENCE_V4","coverage":"BOUNDED_SEARCH"}

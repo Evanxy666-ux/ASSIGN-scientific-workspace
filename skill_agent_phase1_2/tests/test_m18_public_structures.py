@@ -143,7 +143,20 @@ class AlternativeArchive(unittest.TestCase):
     def test_metadata_without_stereo_identity_is_not_accepted(self):
         from skill_agent_phase1_2.scientific.public_structure_pdbe import ccd_descriptor
         with self.assertRaisesRegex(ValueError,"CCD_IDENTITY_OR_STEREO_UNAVAILABLE"):
-            ccd_descriptor({"LIG":[{"chem_comp_id":"LIG","inchi_key":KEY}]}, "LIG")
+            ccd_descriptor({"LIG":[{"chem_comp_id":"LIG","inchi_key":KEY,"release_status":"REL","superseded_by":None}]}, "LIG")
+
+
+    def test_pdbe_release_and_descriptor_provenance(self):
+        from skill_agent_phase1_2.scientific.public_structure_pdbe import ccd_descriptor
+        row={"release_status":"REL","superseded_by":None,"inchi_key":KEY,
+             "smiles":[{"program":"tool","version":"1.2","name":"CO"}],"revision_date":"2026-01-01"}
+        evidence=ccd_descriptor({"lig":[row]},"LIG")
+        self.assertEqual(evidence["smiles_sources"],[{"smiles":"CO","program":"tool","version":"1.2"}])
+        self.assertEqual(evidence["full_inchikey"],KEY)
+        for doc in ({"LIG":[dict(row,chem_comp_id="DIFF")]},{"OTHER":[row]},{"LIG":[row],"lig":[row]},
+                    {"LIG":[row,row]},{"LIG":[dict(row,superseded_by="NEW")]},
+                    {"LIG":[dict(row,release_status="OBS")]},{"LIG":[dict(row,smiles=[{"name":"CO"}])]}):
+            with self.assertRaises(ValueError):ccd_descriptor(doc,"LIG")
 
 
 class StructureRouteContracts(unittest.TestCase):

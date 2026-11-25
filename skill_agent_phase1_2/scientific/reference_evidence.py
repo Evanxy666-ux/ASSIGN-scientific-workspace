@@ -7,7 +7,7 @@ from .discovery_literature import names_of, objectives, retrieve
 from .discovery_pharmacology import discover_references
 from .public_evidence_transport import PublicFetchError, Transport
 
-DISCOVERY_VERSION = "PUBLIC_EVIDENCE_DISCOVERY_V3"
+DISCOVERY_VERSION = "PUBLIC_EVIDENCE_DISCOVERY_V4"
 UNIPROT = re.compile(r"(?:[OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9](?:[A-Z][A-Z0-9]{2}[0-9]){1,2})")
 
 

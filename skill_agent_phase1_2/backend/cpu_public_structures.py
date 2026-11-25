@@ -128,22 +128,29 @@ def import_pose(transport,entry,ccd,chain):
             "unobserved_mapped_positions","reported_missing_atoms","reported_missing_residues","sequence_discrepancies","sequence_substitutions")}
     artifacts["receptor_review"]=put_blob(json.dumps(audit,sort_keys=True).encode())
     receipts=[coordinate_receipt,target_receipt]; ccd_key=None
+    ccd_state="NOT_AVAILABLE"
+    instance_state="NOT_REQUESTED"
     try:
         if archived_by_pdbe:
             dic,cr=transport.read("rcsb",f"{pdbe.PDBE}/api/pdb/compound/summary/{ccd}")
-            descriptor=pdbe.ccd_descriptor(json.loads(dic), ccd)
         else:
             dic,cr=transport.read("rcsb",f"https://files.rcsb.org/ligands/download/{ccd}.cif")
-            descriptor=pdb.ccd_descriptors(dic,ccd)
         receipts.append(cr);artifacts["ccd"]=put_blob(dic)
+        ccd_state="RECEIVED"
+        descriptor=pdbe.ccd_descriptor(json.loads(dic),ccd) if archived_by_pdbe else pdb.ccd_descriptors(dic,ccd)
         ccd_key=descriptor["full_inchikey"]
+        ccd_state="VERIFIED_DESCRIPTOR_SOURCE"
+        artifacts["ccd_descriptor"]=put_blob(json.dumps(descriptor,sort_keys=True).encode())
         if icode:raise ValueError("INSERTION_CODE_INSTANCE_REQUIRES_REVIEW")
         query=urlencode({"auth_asym_id":ligand_chain,"auth_seq_id":number,"encoding":"sdf"})
         ligand_service=(f"{pdbe.PDBE}/coordinates/files/{code.lower()}" if archived_by_pdbe
                         else f"https://models.rcsb.org/v1/{code.lower()}")
+        instance_state="SOURCE_UNAVAILABLE"
         sdf,sr=transport.read("rcsb",ligand_service+"/ligand?"+query)
         receipts.append(sr);artifacts["instance_sdf"]=put_blob(sdf)
+        instance_state="RECEIVED"
         ident=ligand_identity(sdf,descriptor,scope["ligand"])
+        if ident["status"]=="QUALIFIED":instance_state="VERIFIED_INSTANCE"
         if ident["status"]=="QUALIFIED":artifacts["ligand"]=artifacts["instance_sdf"]
     except ValueError as exc:
         if str(exc)=="CANCELLED":raise
@@ -158,11 +165,11 @@ def import_pose(transport,entry,ccd,chain):
         "coverage":scope["coverage"],"mapped_scope":scope["mapped_scope"],"mapping_segments":scope["sequence_segments"],
         "sequence_sha256":sha256(sequence.encode()).hexdigest(),"construct_sequence_sha256":scope["construct_sequence_sha256"],
         "nearest_observed_heavy_atoms_angstrom":scope["nearest"],"eligible_instances_in_region":scope["alternative_instances"],
-        "ccd_inchikey":ccd_key,"ligand_identity":ident,"ligand_inchikey":ident.get("full_inchikey"),
+        "ligand_review_version":"ASSIGN_PUBLIC_CCD_INSTANCE_V2","ccd_inchikey":ccd_key,"ligand_identity":ident,"ligand_inchikey":ident.get("full_inchikey"),
         "contacts":[],"contact_status":"NOT_COMPUTED","receptor_context":"Observed accession-mapped region of the deposited construct",
         "version_id":None,"identity_hash":None,"artifacts":artifacts,"receipts":receipts,
         "limitations":[ident["reason"]] if ident.get("reason") else [],
-        "qualifications":{"display":"QUALIFIED","ligand_identity":ident["status"],"PLIP_CHEMICAL":"REQUIRES_METHOD_REVIEW",
+        "qualifications":{"display":"QUALIFIED","ccd_descriptor":ccd_state,"instance_sdf":instance_state,"ligand_identity":ident["status"],"PLIP_CHEMICAL":"REQUIRES_METHOD_REVIEW",
             "HEAVY_ATOM_DISTANCE":"REQUIRES_METHOD_REVIEW","contact_comparison":"NO_QUALIFIED_ANALYSIS"}}
 
 
@@ -254,7 +261,8 @@ def router(db,mutate):
                 raise HTTPException(409,"RESEARCH_TARGET_CHANGED")
             if not any(l["ccd"]==body.ccd for l in entry["ligands"]) or not any(body.chain in r["chains"] for r in entry["receptors"]):
                 raise HTTPException(422,"UNDISCOVERED_COMPLEX_INSTANCE")
-            meta={"entry_id":str(entry_id),"entry":entry["entry"],"ccd":body.ccd,"chain":body.chain,"operation":"IMPORT"}
+            meta={"entry_id":str(entry_id),"entry":entry["entry"],"ccd":body.ccd,"chain":body.chain,"operation":"IMPORT",
+                  "ligand_review_version":"ASSIGN_PUBLIC_CCD_INSTANCE_V2"}
             c.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",("structure-import-budget/"+str(rid),))
             reserved={r["entry"] for r in records(c,rid,TASK) if r["operation"]=="IMPORT"}
             if entry["entry"] not in reserved and len(reserved)>=2:raise HTTPException(409,"RESEARCH_COORDINATE_BUDGET")

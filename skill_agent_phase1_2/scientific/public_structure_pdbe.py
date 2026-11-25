@@ -98,12 +98,30 @@ def discover(transport, accession, species, prior_error):
 
 
 def ccd_descriptor(data, ccd):
-    rows = data.get(ccd) or data.get(ccd.lower()) or []
-    if len(rows)!=1 or rows[0].get("chem_comp_id","").upper()!=ccd:
+    # PDBe's single-compound endpoint keys its response by CCD ID. Some historic
+    # variants repeat that ID in the row. Both identities must agree if present.
+    if not isinstance(data, dict) or len(data) != 1 or not CCD.fullmatch(ccd):
+        raise ValueError("CCD_IDENTITY_MISMATCH")
+    response_id, rows = next(iter(data.items()))
+    if (not isinstance(response_id, str) or response_id.upper() != ccd
+            or not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict)):
         raise ValueError("CCD_IDENTITY_MISMATCH")
     row = rows[0]
-    key = row.get("inchi_key") or row.get("inchikey") or ""
-    smiles = [v["name"] for v in row.get("smiles") or [] if isinstance(v,dict) and isinstance(v.get("name"),str)]
-    if not KEY.fullmatch(key) or not smiles:
+    if "chem_comp_id" in row and str(row["chem_comp_id"]).upper() != ccd:
+        raise ValueError("CCD_IDENTITY_MISMATCH")
+    if row.get("release_status") != "REL":
+        raise ValueError("CCD_NOT_RELEASED")
+    if "superseded_by" not in row or row["superseded_by"] not in (None, "", []):
+        raise ValueError("CCD_SUPERSESSION_NOT_CLEARED")
+    key = row.get("inchi_key") or row.get("inchikey")
+    sources = []
+    for v in row.get("smiles") or []:
+        if not isinstance(v, dict) or not isinstance(v.get("name"), str) or not v["name"].strip():
+            continue
+        if not isinstance(v.get("program"), str) or not v["program"].strip():
+            continue
+        sources.append({"smiles":v["name"].strip(),"program":v["program"],"version":v.get("version")})
+    if not isinstance(key, str) or not KEY.fullmatch(key) or not sources:
         raise ValueError("CCD_IDENTITY_OR_STEREO_UNAVAILABLE")
-    return {"full_inchikey":key,"smiles":smiles}
+    return {"ccd":ccd,"full_inchikey":key,"smiles":list(dict.fromkeys(v["smiles"] for v in sources)),
+            "smiles_sources":sources,"release_status":"REL","revision_date":row.get("revision_date")}
