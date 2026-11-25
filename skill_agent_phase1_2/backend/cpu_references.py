@@ -341,6 +341,35 @@ def router(db,mutate):
         return {"items":doc.get("references",[]),"limitations":doc.get("limitations",[]),"target":doc.get("target",{}),
                 "provisional_evidence":doc.get("provisional_evidence",[]),"mechanism_controls":doc.get("mechanism_controls",[])}
 
+    @api.get("/references/{ref_id}/saved-admet")
+    def saved_admet(rid:UUID,ref_id:str,discovery:UUID):
+        from .cpu_discoveries import JOB, latest_evidence
+        with db.transaction() as c:
+            owned(c,rid,discovery,JOB)
+            doc=latest_evidence(c,rid,discovery)
+            match=next((r for r in doc.get("references",[]) if r["id"]==ref_id),None)
+            if not match:
+                raise HTTPException(404,"REFERENCE_NOT_IN_STUDY")
+            ident=match["identity"]
+            subject={"identity":ident,"identity_hash":ident["identity_hash"],"mol_id":match["name"]}
+            evidence={}
+            for version in records(c,rid,EVIDENCE):
+                saved=json.loads(get_blob(version["artifact_hash"]))
+                if saved.get("research_id")!=str(rid) or saved.get("version_id")!=version.get("version_id"):
+                    raise HTTPException(409,"REFERENCE_SCOPE_MISMATCH")
+                for ref in saved.get("references",[]):
+                    prior=ref.get("identity",{})
+                    item=ref.get("admet")
+                    if item and all(prior.get(k)==ident[k] for k in ("canonical_isomeric_smiles","full_inchikey","identity_hash")):
+                        evidence[item["source_sha256"]]=item
+            for item in records(c,rid,cpu_admet.KIND):
+                if (item.get("identity_hash")==ident["identity_hash"] and item.get("full_inchikey")==ident["full_inchikey"]
+                        and item.get("local_inference") is True):
+                    evidence[item["source_sha256"]]=item
+            for item in evidence.values():
+                cpu_admet_comparison.verify_source(item,subject)
+        return {"reference_id":ref_id,"discovery":str(discovery),"items":list(evidence.values())}
+
     @api.get("/reference-comparisons")
     def comparisons(rid:UUID,version_id:UUID,identity_hash:str|None=None,reference_id:str|None=None):
         with db.transaction() as c:

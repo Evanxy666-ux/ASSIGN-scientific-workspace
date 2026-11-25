@@ -221,6 +221,14 @@ def retrieve(out, names, wanted, read, read_raw):
                     "pmid":item.get("pmid"),"doi":item.get("doi"),
                     "title_field":"ArticleTitle" if item["source"]=="PubMed" else "title",
                     "abstract_field":("Abstract/AbstractText" if item["source"]=="PubMed" else "abstractText") if abstract else None}
+        license_name = str(item.get("license") or "").lower().strip()
+        if abstract and re.fullmatch(r"cc(?:0|[- ]by(?:[- ]sa)?)(?: [1-4]\.0)?", license_name):
+            item["abstract"] = abstract
+            item["abstract_access"] = {"status":"LICENSED_TEXT", "license":item["license"],
+                                        "source_url":item["url"], "source_sha256":item["response_sha256"]}
+        else:
+            item["abstract_access"] = {"status":"SOURCE_LINK" if abstract else "NOT_AVAILABLE",
+                                       "source_url":item["url"]}
         item["text_sources"] = [evidence]
         aliases = [a for a in (("pmid:" + item["pmid"]) if item.get("pmid") else None,
                                ("doi:" + str(item["doi"]).lower().removeprefix("https://doi.org/")) if item.get("doi") else None) if a]
@@ -232,6 +240,8 @@ def retrieve(out, names, wanted, read, read_raw):
                 return
             papers[key] = (item, abstract)
         previous, old_abstract = papers[key]
+        if item.get("abstract") and not previous.get("abstract"):
+            previous.update(abstract=item["abstract"], abstract_access=item["abstract_access"])
         if evidence not in previous["text_sources"]:
             previous["text_sources"].append(evidence)
         if not old_abstract and abstract:
@@ -263,7 +273,7 @@ def retrieve(out, names, wanted, read, read_raw):
                         "url":f"https://pubmed.ncbi.nlm.nih.gov/{pid}/" if pid else "https://doi.org/"+str(doi),
                         "evidence_level":"ABSTRACT" if abstract else "BIBLIOGRAPHIC",
                         "publication_types":p.get("pubTypeList",{}).get("pubType",[]),
-                        "source":"Europe PMC","response_sha256":receipt.get("sha256")}
+                        "source":"Europe PMC","license":p.get("license"),"response_sha256":receipt.get("sha256")}
                 admit(item, abstract, name)
             if len(records)<20 or not next_cursor or next_cursor==cursor or len(papers)>=200:
                 break

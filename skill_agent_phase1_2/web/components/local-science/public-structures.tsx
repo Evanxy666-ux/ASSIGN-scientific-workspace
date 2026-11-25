@@ -9,8 +9,9 @@ type Ligand={ccd:string;name:string;inchikey?:string};
 type Entry={id:string;entry:string;title:string;resolution:number[]|null;experimental_method:string[];receptors:{construct:string;chains:string[]}[];ligands:Ligand[];source_url:string};
 type Imported=Pose&{pdb_entry:string;instance:{ccd:string;auth_chain:string;auth_seq_id:number};qualifications:Record<string,string>};
 type Task={id:string;operation:string;last_event?:{status:string;reason?:string;pose_id?:string;items?:number}};
-type Link={pose_id:string;entry:string;status:string;reference_id:string};
-type Data={items:Entry[];poses:Imported[];tasks:Task[];associations:Link[]};
+type Link={pose_id:string;entry:string;status:string;reason:string;reference_id:string;reference_name:string;reference_role?:string;ligand_inchikey?:string;reference_inchikey?:string};
+type Control={id:string;name:string;source_pose_id:string;identity:{full_inchikey:string}};
+type Data={items:Entry[];poses:Imported[];tasks:Task[];associations:Link[];structural_controls?:Control[]};
 type Props={base:string;study:string;t:Translate;referenceId?:string|null};
 const err=(e:unknown)=>e instanceof ApiError?e.code:e instanceof Error?e.message:'LOCAL_SERVICE_UNAVAILABLE';
 
@@ -21,7 +22,7 @@ export function PublicStructures(props:Props){
 function StructureLibrary({base,study,t,referenceId}:Props){
   const [data,setData]=useState<Data>(),[failure,setFailure]=useState(''),[busy,setBusy]=useState(false);
   const [entryId,setEntry]=useState(''),[ccd,setLigand]=useState(''),[chain,setChain]=useState('');
-  const [poseId,setPose]=useState(''),[taskId,setTask]=useState('');
+  const [poseId,setPose]=useState(''),[taskId,setTask]=useState(''),[controlId,setControl]=useState('');
   const live=useRef(true),serial=useRef(0),lock=useRef(false);
   const refresh=useCallback(async()=>{
     const tag=++serial.current;
@@ -51,13 +52,30 @@ function StructureLibrary({base,study,t,referenceId}:Props){
     catch(e){if(live.current)setFailure(err(e));}
     finally{lock.current=false;if(live.current)setBusy(false);}
   }
+  async function registerControl(id:string){
+    if(lock.current)return;
+    lock.current=true;setBusy(true);setFailure('');
+    try{
+      await post<Control>(base+'/public-structures/'+id+'/structural-reference',{},crypto.randomUUID());
+      if(live.current)await refresh();
+    }catch(e){if(live.current)setFailure(err(e));}
+    finally{lock.current=false;if(live.current)setBusy(false);}
+  }
+  function statusText(status:string){
+    const names:Record<string,[string,string]>={
+      EXACT_MATCH:['精确匹配','Exact match'],CANDIDATE_MATCH:['身份待核验','Identity review required'],
+      CONFLICT:['完整身份冲突','Conflicting identities'],NO_VERIFIED_MATCH:['无精确匹配','No verified match']
+    };
+    const label=names[status];return label?t(label[0],label[1]):status;
+  }
   const entry=data?.items.find(e=>e.id===entryId)||data?.items[0];
   const ligand=entry?.ligands.find(l=>l.ccd===ccd)||entry?.ligands[0];
   const chains=Array.from(new Set(entry?.receptors.flatMap(r=>r.chains)||[]));
   const authChain=chains.includes(chain)?chain:chains[0];
   const associations=data?.associations||[];
-  const links=referenceId?associations.filter(a=>a.reference_id===referenceId):[];
-  const poses=(data?.poses||[]).filter(p=>!referenceId||links.some(l=>l.pose_id===p.id&&l.status==='EXACT_MATCH'));
+  const selectedReference = referenceId || controlId;
+  const links=selectedReference?associations.filter(a=>a.reference_id===selectedReference):[];
+  const poses=(data?.poses||[]).filter(p=>!selectedReference||links.some(l=>l.pose_id===p.id&&l.status==='EXACT_MATCH'));
   const pose=poses.find(p=>p.id===poseId)||poses.at(-1);
   return <section className="panel" aria-label={t('公开实验结构','Public experimental structures')}>
     <h2>{t('公开实验结构','Public experimental structures')}</h2>
@@ -74,14 +92,32 @@ function StructureLibrary({base,study,t,referenceId}:Props){
     </div><p><a href={entry.source_url} target="_blank" rel="noreferrer">{entry.entry}</a> · {entry.experimental_method.join(', ')} {entry.resolution?.length?' · '+entry.resolution.join(', ')+' Å':''}</p>
     <p>{entry.receptors.find(r=>r.chains.includes(authChain))?.construct}</p>
     {ligand&&authChain?<button type="button" disabled={busy||running} onClick={()=>void run('/public-structures/'+entry.id+'/imports',{ccd:ligand.ccd,chain:authChain})}>{t('导入所选复合物','Import selected complex')}</button>:<p>{t('无登记非聚合物配体。','No nonpolymer ligand listed.')}</p>}</>}
-    {referenceId&&!poses.length&&<p>{t('没有与此参考物完整身份相符的已核验复合物。','No verified complex matches this reference identity.')}</p>}
+    {!referenceId&&!!data?.structural_controls?.length&&<label>{t('结构身份对照','Structural identity control')}<select value={controlId} onChange={e=>{setControl(e.target.value);setPose('');}}>
+      <option value="">{t('全部已导入结构','All imported structures')}</option>
+      {data.structural_controls.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label>}
+    {selectedReference&&!poses.length&&<p>{t('没有与此参考物完整身份相符的已核验复合物。','No verified complex matches this reference identity.')}</p>}
     {pose&&<><label>{t('已导入复合物','Imported complex')}<select value={pose.id} onChange={e=>setPose(e.target.value)}>{poses.map(p=><option key={p.id} value={p.id}>{p.label}</option>)}</select></label>
       <PoseArt key={pose.id} p={pose} base={base} study={study} t={t} links={[]}/>
       <p>{pose.accession} · {pose.construct} · {pose.instance.ccd} {pose.instance.auth_chain}{pose.instance.auth_seq_id}</p>
       <a href={'/api/v1'+base+'/poses/'+pose.id+'/coordinates'} download>{t('下载原始 mmCIF','Download deposited mmCIF')}</a>
+      {!referenceId&&<section aria-label={t('配体与参考证据','Ligand and reference evidence')}>
+        <h3>{t('配体与参考证据','Ligand and reference evidence')}</h3>
+        {pose.qualifications.ccd_descriptor==='VERIFIED_DESCRIPTOR_SOURCE'&&!data?.structural_controls?.some(r=>r.source_pose_id===pose.id)&&
+          <button type="button" disabled={busy||running} onClick={()=>void registerControl(pose.id)}>{t('登记公开 CCD 结构对照','Register public CCD structural control')}</button>}
+        {associations.filter(a=>a.pose_id===pose.id).map(a=><details key={a.reference_id}>
+          <summary>{a.reference_name} · {statusText(a.status)}</summary>
+          <dl><div><dt>{t('配体实例','Ligand instance')}</dt><dd>{pose.instance.ccd} {pose.instance.auth_chain}{pose.instance.auth_seq_id}</dd></div>
+          <div><dt>{t('配体 InChIKey','Ligand InChIKey')}</dt><dd>{a.ligand_inchikey||'—'}</dd></div>
+          <div><dt>{t('参考物 InChIKey','Reference InChIKey')}</dt><dd>{a.reference_inchikey||'—'}</dd></div></dl>
+          {a.reference_role==='STRUCTURAL_AUTHORITY_CONTROL'
+            ?<button type="button" onClick={()=>setControl(a.reference_id)}>{t('查看该 CCD 对应复合物','View complexes for this CCD control')}</button>
+            :<a href={'/literature?study='+encodeURIComponent(study)+'&tab=references&reference='+encodeURIComponent(a.reference_id)}>{t('查看参考药理与来源','View reference pharmacology and sources')}</a>}
+          <p>{a.reason}</p>
+        </details>)}
+      </section>}
       <ContactMethods key={pose.id} path={base+'/poses/'+pose.id+'/analyses'} t={t}/>
-      <details><summary>{t('结构资格与来源','Qualification and provenance')}</summary><dl>{Object.entries(pose.qualifications).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>{pose.limitations.map(s=><p key={s}>{s}</p>)}<a href={pose.source_url} target="_blank" rel="noreferrer">RCSB PDB</a></details></>}
-    {links.some(l=>l.status!=='EXACT_MATCH')&&<details><summary>{t('待核实的配体关联','Other ligand associations')}</summary>{links.filter(l=>l.status!=='EXACT_MATCH').map(l=><p key={l.pose_id}>{l.entry} · {l.status}</p>)}</details>}
+      <details><summary>{t('结构资格与来源','Qualification and provenance')}</summary><dl>{Object.entries(pose.qualifications).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>{pose.limitations.map(s=><p key={s}>{s}</p>)}<a href={pose.source_url} target="_blank" rel="noreferrer">PDB</a></details></>}
+    {links.some(l=>['CONFLICT','CANDIDATE_MATCH'].includes(l.status))&&<details><summary>{t('待核实的配体关联','Other ligand associations')}</summary>{links.filter(l=>['CONFLICT','CANDIDATE_MATCH'].includes(l.status)).map(l=><p key={l.pose_id}>{l.entry} · {statusText(l.status)}</p>)}</details>}
   </section>;
 }
 

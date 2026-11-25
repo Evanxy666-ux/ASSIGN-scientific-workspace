@@ -24,3 +24,5 @@ Set `$auditDirectory` to a writable QA output directory and `$journeyReceipt` to
 ## Research discovery release acceptance
 
 Follow AGENTS.md and the Unified Workspace guidelines. From the normal Chrome homepage, record each study selection, upload, discovery, comparison, structure import, report download and reopened result. Keep candidate and production receipts, browser profiles and request ledgers separate. Use source failures and incomplete science as explicit gate outcomes.
+
+Record each environment, target, research, visible action, task, strategy fingerprint, actual requests, snapshot, download hashes and reopen result. Verify cold discovery with a new research scope. Qualify an exact structure match against an independent authority and a real negative control. Record research-specific missing structures separately.

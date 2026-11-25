@@ -116,7 +116,8 @@ def xyz(atom):
 def scope(raw, entry, ccd, chain, canonical_sequence=None):
     """Resolve one deposited receptor chain and an observed ligand touching its target-mapped region."""
     cats=read_categories(raw,{"entry","struct_ref","struct_ref_seq","atom_site","entity_poly","entity_src_gen","entity_src_nat",
-                              "pdbx_unobs_or_zero_occ_atoms","pdbx_unobs_or_zero_occ_residues","struct_ref_seq_dif"})
+                              "pdbx_unobs_or_zero_occ_atoms","pdbx_unobs_or_zero_occ_residues","struct_ref_seq_dif",
+                              "chem_comp_atom","chem_comp_bond","struct_conn"})
     if [r["id"].upper() for r in cats.get("entry",[])]!=[entry["entry"]]: raise ValueError("ENTRY_IDENTITY_MISMATCH")
     entities=[r for r in entry["receptors"] if chain in r["chains"]]
     if len(entities)!=1: raise ValueError("RECEPTOR_CHAIN_UNRESOLVED")
@@ -187,6 +188,18 @@ def scope(raw, entry, ccd, chain, canonical_sequence=None):
         if nearest_for_instance<=7: hits.append((nearest_for_instance,identity,rows))
     if not hits:raise ValueError("LIGAND_OUTSIDE_OBSERVED_TARGET_REGION")
     nearest,instance,ligand=min(hits,key=lambda item:(item[0],item[1]))
+    # Covalent adducts require chemistry for the actual attachment. An isolated CCD model is insufficient.
+    covalent = False
+    for link in cats.get("struct_conn", []):
+        if not link.get("conn_type_id", "").lower().startswith(("covale", "disulf")):
+            continue
+        for side in ("ptnr1", "ptnr2"):
+            if (link.get(side + "_label_asym_id") == instance[3]
+                    and link.get(side + "_label_comp_id") == ccd):
+                covalent = True
+    graph = {"component_atoms": [r for r in cats.get("chem_comp_atom", []) if r.get("comp_id") == ccd],
+             "component_bonds": [r for r in cats.get("chem_comp_bond", []) if r.get("comp_id") == ccd],
+             "covalent_attachment": covalent}
     lines=[]
     for group,rows in (("ATOM",receptor),("HETATM",ligand)):
         for a in rows:
@@ -198,7 +211,7 @@ def scope(raw, entry, ccd, chain, canonical_sequence=None):
                 raise ValueError("INSTANCE_EXCEEDS_EXISTING_VIEWER_SCOPE_FORMAT")
             lines.append(f"{group:6}{serial:5d} {atom:>4}{alt:1}{res:>3} {ch}{number:4d}{ins:1}   "+
                          "".join(f"{v:8.3f}" for v in coords)+f"{float(a.get('occupancy') or 1):6.2f}{float(a.get('b_iso_or_equiv') or 0):6.2f}          {a['type_symbol']:>2}")
-    return {"preview":("\n".join(lines)+"\nEND\n").encode(),"ligand":ligand,"instance":instance,
+    return {"preview":("\n".join(lines)+"\nEND\n").encode(),"ligand":ligand,"instance":instance,"component_graph":graph,
             "coverage":sorted(coverage),"mapped_scope":sorted(set(mapping.values())),"chain":chain,
             "sequence_substitutions":discrepancies,
             "nearest":nearest,"alternative_instances":len(hits),"sequence_segments":accepted_segments,

@@ -14,15 +14,17 @@ from .config import PLATFORM_ROOT, PROJECT, rdkit_command
 from .cpu_pose_evidence import POSE
 from .cpu_references import _POOL as POOL
 from .cpu_research import owned, ticket
-from .cpu_storage import put_blob
+from .cpu_storage import get_blob, put_blob
 from .models import StrictModel
 from .research_management import lookup
 from ..scientific import public_structure_discovery as pdb
 from ..scientific.contracts import digest
 from ..scientific.public_evidence_transport import try_lock
+from ..scientific.public_structure_identity import REVIEW
 
 TASK="CPU_PUBLIC_STRUCTURE_TASK"; EVENT="CPU_PUBLIC_STRUCTURE_EVENT"; ENTRY="CPU_PUBLIC_ENTRY"
 
+CONTROL = "CPU_PUBLIC_CCD_CONTROL"
 PENDING=set()
 MUTEX=threading.Lock()
 
@@ -48,22 +50,59 @@ def references(c,rid):
     return doc.get("references",[])
 
 
-def associations(ref,poses):
-    ident=ref.get("identity") or {}
-    key=ident.get("full_inchikey"); smiles=ident.get("canonical_isomeric_smiles")
-    out=[]
+def instance_proof(pose):
+    actual = pose.get("instance") or {}
+    artifacts = pose.get("artifacts") or {}
+    return digest({"method": REVIEW, "entry": pose.get("pdb_entry"), "receptor_chain": pose.get("receptor_chain"),
+                   "species": pose.get("species"), "accession": pose.get("accession"), "instance": actual,
+                   "coordinates": artifacts.get("coordinates"), "ccd": artifacts.get("ccd"),
+                   "ccd_descriptor": artifacts.get("ccd_descriptor"), "instance_sdf": artifacts.get("instance_sdf"),
+                   "instance_graph": artifacts.get("instance_graph"), "identity": pose.get("ligand_identity")})
+
+
+def verified_instance(pose):
+    inst = pose.get("instance") or {}
+    art = pose.get("artifacts") or {}
+    ident = pose.get("ligand_identity") or {}
+    return (pose.get("ligand_review_version") == REVIEW and pose.get("instance_evidence_hash") == instance_proof(pose)
+            and ident.get("status") == "QUALIFIED" and ident.get("review_version") == REVIEW
+            and inst.get("model") == 1 and inst.get("ccd") and inst.get("auth_chain") and inst.get("label_chain")
+            and inst.get("auth_seq_id") is not None and bool(art.get("coordinates") and art.get("ccd")
+            and art.get("ccd_descriptor") and (art.get("instance_sdf") or art.get("instance_graph"))))
+
+
+def associations(ref, poses, *, negatives=False):
+    identity = ref.get("identity") or {}
+    key = identity.get("full_inchikey") or ""
+    exact_smiles = identity.get("canonical_isomeric_smiles")
+    target = ref.get("target") or {}
+    out = []
     for pose in poses:
-        if pose["accession"]!=ref.get("target",{}).get("accession"):continue
-        if pose["species"].casefold()!=(ref.get("target",{}).get("species") or "").casefold():continue
-        verified=pose.get("ligand_identity") or {}; bound=verified.get("full_inchikey") or pose.get("ccd_inchikey")
-        if not key or not bound or bound[:14]!=key[:14]:continue
-        status="CANDIDATE_MATCH"
-        if verified.get("status")=="QUALIFIED":
-            status="EXACT_MATCH" if bound==key and smiles and smiles==verified.get("canonical_isomeric_smiles") else "CONFLICT"
-        out.append({"pose_id":pose["id"],"entry":pose["pdb_entry"],"instance":pose["instance"],
-            "status":status,"reference_id":ref["id"],"reference_inchikey":key,
-            "ligand_inchikey":bound,"artifacts":pose["artifacts"]})
+        if pose["accession"] != target.get("accession") or pose["species"].casefold() != (target.get("species") or "").casefold():
+            continue
+        ident = pose.get("ligand_identity") or {}
+        bound = ident.get("full_inchikey") or pose.get("ccd_inchikey") or ""
+        status, reason = "NO_VERIFIED_MATCH", "COMPLETE_IDENTITIES_REQUIRED"
+        if pdb.KEY.fullmatch(key) and pdb.KEY.fullmatch(bound):
+            if key[:14] != bound[:14]:
+                reason = "DIFFERENT_CONNECTIVITY"
+            elif not verified_instance(pose) or ref.get("identity_status") != "QUALIFIED":
+                status, reason = "CANDIDATE_MATCH", "INSTANCE_OR_REFERENCE_NOT_QUALIFIED"
+            elif key != bound or not exact_smiles or exact_smiles != ident.get("canonical_isomeric_smiles"):
+                status, reason = "CONFLICT", "FULL_CHEMICAL_IDENTITIES_DIFFER"
+            else:
+                status, reason = "EXACT_MATCH", "COMPLETE_GRAPH_AND_INSTANCE_VERIFIED"
+        if negatives or status != "NO_VERIFIED_MATCH":
+            out.append({"pose_id": pose["id"], "entry": pose["pdb_entry"], "instance": pose["instance"],
+                        "status": status, "reason": reason, "reference_id": ref["id"], "reference_name": ref.get("name") or ref["id"],
+                        "reference_role": ref.get("role"), "reference_inchikey": key, "ligand_inchikey": bound,
+                        "source_url": ref.get("source_url"), "artifacts": pose["artifacts"],
+                        "instance_evidence_hash": pose.get("instance_evidence_hash")})
     return out
+
+
+def structural_controls(c, rid):
+    return records(c, rid, CONTROL)
 
 
 def report_evidence(c,rid):
@@ -80,8 +119,9 @@ def report_evidence(c,rid):
             task["last_event"]={**last,"status":"RUNNING"}
         elif last.get("status","QUEUED") in {"RUNNING","QUEUED"} and task["id"] not in PENDING:
             task["last_event"]={**last,"status":"INTERRUPTED"}
-    return {"items":list(by_entry.values()),"poses":poses,"tasks":tasks,
-            "associations":[a for r in references(c,rid) for a in associations(r,poses)]}
+    controls = structural_controls(c, rid)
+    return {"items":list(by_entry.values()), "poses":poses, "tasks":tasks, "structural_controls":controls,
+            "associations":[a for r in [*references(c,rid), *controls] for a in associations(r,poses,negatives=True)]}
 
 
 def attest(c,rid,task_id,state,**extra):
@@ -89,14 +129,13 @@ def attest(c,rid,task_id,state,**extra):
     return ticket(c,rid,EVENT,digest(receipt),receipt)[0]
 
 
-def ligand_identity(data,descriptor,atoms):
-    arguments={"sdf":data.decode(),"descriptor":descriptor,"atoms":[{"element":a["type_symbol"],
-        "alt":a.get("label_alt_id",""),"xyz":pdb.xyz(a)} for a in atoms]}
+def ligand_check(arguments):
     try:
-        process=subprocess.run(rdkit_command("skill_agent_phase1_2.scientific.public_structure_identity"),
+        process = subprocess.run(rdkit_command("skill_agent_phase1_2.scientific.public_structure_identity"),
             input=json.dumps(arguments).encode(),capture_output=True,timeout=30,cwd=PROJECT,
             creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
-        if process.returncode:raise ValueError("RDKIT_INSTANCE_CHECK_UNAVAILABLE")
+        if process.returncode:
+            raise ValueError("RDKIT_INSTANCE_CHECK_UNAVAILABLE")
         return json.loads(process.stdout)
     except (OSError,ValueError,subprocess.TimeoutExpired):
         return {"status":"HOLD","reason":"RDKIT_INSTANCE_CHECK_UNAVAILABLE"}
@@ -141,23 +180,39 @@ def import_pose(transport,entry,ccd,chain):
         ccd_key=descriptor["full_inchikey"]
         ccd_state="VERIFIED_DESCRIPTOR_SOURCE"
         artifacts["ccd_descriptor"]=put_blob(json.dumps(descriptor,sort_keys=True).encode())
-        if icode:raise ValueError("INSERTION_CODE_INSTANCE_REQUIRES_REVIEW")
-        query=urlencode({"auth_asym_id":ligand_chain,"auth_seq_id":number,"encoding":"sdf"})
-        ligand_service=(f"{pdbe.PDBE}/coordinates/files/{code.lower()}" if archived_by_pdbe
-                        else f"https://models.rcsb.org/v1/{code.lower()}")
-        instance_state="SOURCE_UNAVAILABLE"
-        sdf,sr=transport.read("rcsb",ligand_service+"/ligand?"+query)
-        receipts.append(sr);artifacts["instance_sdf"]=put_blob(sdf)
-        instance_state="RECEIVED"
-        ident=ligand_identity(sdf,descriptor,scope["ligand"])
-        if ident["status"]=="QUALIFIED":instance_state="VERIFIED_INSTANCE"
-        if ident["status"]=="QUALIFIED":artifacts["ligand"]=artifacts["instance_sdf"]
+        if scope["component_graph"]["covalent_attachment"]:
+            raise ValueError("COVALENT_ATTACHMENT_REQUIRES_REVIEW")
+        atoms = [{"name": a["label_atom_id"], "element": a["type_symbol"], "alt": a.get("label_alt_id", ""),
+                  "charge": a.get("pdbx_formal_charge"), "xyz": pdb.xyz(a)} for a in scope["ligand"]]
+        graph = scope["component_graph"]
+        if graph["component_atoms"] and graph["component_bonds"]:
+            # Two public sources: archive atom names/bond orders/observed positions versus the CCD identity.
+            proof = {"atoms": atoms, "component_atoms": graph["component_atoms"],
+                     "component_bonds": graph["component_bonds"]}
+            artifacts["instance_graph"] = put_blob(json.dumps(proof, sort_keys=True).encode())
+            ident = ligand_check({"operation":"graph", "descriptor":descriptor, **proof})
+            instance_state = "NOT_REQUIRED_DEPOSITED_GRAPH_REVIEWED"
+        else:
+            if icode:
+                raise ValueError("INSERTION_CODE_INSTANCE_REQUIRES_REVIEW")
+            query = urlencode({"auth_asym_id":ligand_chain, "auth_seq_id":number, "encoding":"sdf"})
+            ligand_service = (f"{pdbe.PDBE}/coordinates/files/{code.lower()}" if archived_by_pdbe
+                              else f"https://models.rcsb.org/v1/{code.lower()}")
+            instance_state = "SOURCE_UNAVAILABLE"
+            sdf, sr = transport.read("rcsb", ligand_service+"/ligand?"+query)
+            receipts.append(sr)
+            artifacts["instance_sdf"] = put_blob(sdf)
+            instance_state = "RECEIVED"
+            ident = ligand_check({"sdf":sdf.decode(), "descriptor":descriptor, "atoms":atoms})
+            if ident["status"] == "QUALIFIED":
+                instance_state = "VERIFIED_INSTANCE"
+                artifacts["ligand"] = artifacts["instance_sdf"]
     except ValueError as exc:
         if str(exc)=="CANCELLED":raise
         ident={"status":"HOLD","reason":str(exc)[:160]}
     inst={"auth_chain":ligand_chain,"auth_seq_id":number,"insertion_code":icode,"label_chain":label_chain,"ccd":ccd,
           "model":1,"altlocs":sorted({a.get("label_alt_id","") for a in scope["ligand"]})}
-    return {"accession":entry["accession"],"species":entry["species"],"pdb_entry":code,"source_type":"EXPERIMENTAL_COMPLEX",
+    pose = {"accession":entry["accession"],"species":entry["species"],"pdb_entry":code,"source_type":"EXPERIMENTAL_COMPLEX",
         "provenance":"PUBLIC_EXPERIMENTAL_COORDINATES","scientific_status":"OBSERVED_COORDINATES","import_method":pdb.METHOD,
         "source_url":entry["source_url"],"receptor_chain":chain,"construct":next(r["construct"] for r in entry["receptors"] if chain in r["chains"]),
         "source_metadata_id":entry["id"],"experimental_method":entry["experimental_method"],"resolution":entry["resolution"],
@@ -165,12 +220,14 @@ def import_pose(transport,entry,ccd,chain):
         "coverage":scope["coverage"],"mapped_scope":scope["mapped_scope"],"mapping_segments":scope["sequence_segments"],
         "sequence_sha256":sha256(sequence.encode()).hexdigest(),"construct_sequence_sha256":scope["construct_sequence_sha256"],
         "nearest_observed_heavy_atoms_angstrom":scope["nearest"],"eligible_instances_in_region":scope["alternative_instances"],
-        "ligand_review_version":"ASSIGN_PUBLIC_CCD_INSTANCE_V2","ccd_inchikey":ccd_key,"ligand_identity":ident,"ligand_inchikey":ident.get("full_inchikey"),
+        "ligand_review_version":REVIEW,"ccd_inchikey":ccd_key,"ligand_identity":ident,"ligand_inchikey":ident.get("full_inchikey"),
         "contacts":[],"contact_status":"NOT_COMPUTED","receptor_context":"Observed accession-mapped region of the deposited construct",
         "version_id":None,"identity_hash":None,"artifacts":artifacts,"receipts":receipts,
         "limitations":[ident["reason"]] if ident.get("reason") else [],
         "qualifications":{"display":"QUALIFIED","ccd_descriptor":ccd_state,"instance_sdf":instance_state,"ligand_identity":ident["status"],"PLIP_CHEMICAL":"REQUIRES_METHOD_REVIEW",
             "HEAVY_ATOM_DISTANCE":"REQUIRES_METHOD_REVIEW","contact_comparison":"NO_QUALIFIED_ANALYSIS"}}
+    pose["instance_evidence_hash"] = instance_proof(pose)
+    return pose
 
 
 def execute(db,rid,task):
@@ -194,7 +251,7 @@ def execute(db,rid,task):
                 attest(c,rid,ident,"RUNNING")
                 refs=references(c,rid)
                 item=owned(c,rid,UUID(task["entry_id"]),ENTRY) if "entry_id" in task else None
-            t=DiscoveryTransport(root,cancelled=cancelled,journey=str(rid),run_id=ident,phase="recovery" if task.get("resuming") else "update" if task.get("update") else "initial")
+            t=DiscoveryTransport(root,cancelled=cancelled,purpose="structure",journey=str(rid),run_id=ident,phase="recovery" if task.get("resuming") else "update" if task.get("update") else "initial")
             if item is None:
                 found=pdb.discover(t,task["accession"],task["species"],refs)
                 with db.transaction() as c:
@@ -209,7 +266,7 @@ def execute(db,rid,task):
                 with db.transaction() as c:
                     if not writable(c):return
                     pose["research_id"]=str(rid)
-                    p=ticket(c,rid,POSE,digest([pdb.METHOD,pose["artifacts"],pose["instance"],pose["receptor_chain"]]),pose)[0]
+                    p=ticket(c,rid,POSE,digest([pdb.METHOD,REVIEW,pose["instance_evidence_hash"]]),pose)[0]
                     attest(c,rid,ident,"COMPLETED",pose_id=p["id"])
         except Exception as exc:
             if isinstance(exc,HTTPException):
@@ -262,7 +319,7 @@ def router(db,mutate):
             if not any(l["ccd"]==body.ccd for l in entry["ligands"]) or not any(body.chain in r["chains"] for r in entry["receptors"]):
                 raise HTTPException(422,"UNDISCOVERED_COMPLEX_INSTANCE")
             meta={"entry_id":str(entry_id),"entry":entry["entry"],"ccd":body.ccd,"chain":body.chain,"operation":"IMPORT",
-                  "ligand_review_version":"ASSIGN_PUBLIC_CCD_INSTANCE_V2"}
+                  "ligand_review_version":REVIEW}
             c.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",("structure-import-budget/"+str(rid),))
             reserved={r["entry"] for r in records(c,rid,TASK) if r["operation"]=="IMPORT"}
             if entry["entry"] not in reserved and len(reserved)>=2:raise HTTPException(409,"RESEARCH_COORDINATE_BUDGET")
@@ -291,12 +348,48 @@ def router(db,mutate):
             return {**task, "resuming": True}
         return start(db,rid,await mutate(request,claim))
 
+    @api.post("/public-structures/{pid}/structural-reference")
+    async def register_control(rid:UUID,pid:UUID,request:Request):
+        # An authority control is derived solely from the CCD, never from the instance identity result.
+        with db.transaction() as c:
+            pose = owned(c,rid,pid,POSE)
+            study = lookup(c,rid)
+            if (pose.get("import_method") != pdb.METHOD or pose.get("accession") != study["target_accession"]
+                    or pose.get("species","").casefold() != (study.get("species") or "").casefold()):
+                raise HTTPException(409,"RESEARCH_TARGET_CHANGED")
+        art = pose["artifacts"]
+        if not (art.get("ccd") and art.get("ccd_descriptor")):
+            raise HTTPException(409,"CCD_AUTHORITY_REQUIRED")
+        raw_ccd = get_blob(art["ccd"])
+        ccd = pose["instance"]["ccd"]
+        from ..scientific import public_structure_pdbe as pdbe
+        descriptor = (pdbe.ccd_descriptor(json.loads(raw_ccd), ccd) if raw_ccd.lstrip().startswith(b"{")
+                      else pdb.ccd_descriptors(raw_ccd, ccd))
+        if descriptor != json.loads(get_blob(art["ccd_descriptor"])):
+            raise HTTPException(409,"CCD_DESCRIPTOR_ARTIFACT_CONFLICT")
+        result = ligand_check({"operation":"authority","descriptor":descriptor})
+        if result.get("status") != "QUALIFIED":
+            raise HTTPException(422, result.get("reason","CCD_AUTHORITY_NOT_QUALIFIED"))
+        key = digest([pose["accession"],pose["species"],ccd,art["ccd"],REVIEW])
+        def reserve(c):
+            current = lookup(c,rid,lock=True)
+            if (current["target_accession"] != pose["accession"]
+                    or (current.get("species") or "").casefold() != pose["species"].casefold()):
+                raise HTTPException(409,"RESEARCH_TARGET_CHANGED")
+            return ticket(c,rid,CONTROL,key,{"role":"STRUCTURAL_AUTHORITY_CONTROL","name":"CCD "+ccd,
+                "research_id":str(rid),"ccd":ccd,"identity":{k:v for k,v in result.items() if k!="status"},
+                "target":{"accession":pose["accession"],"species":pose["species"]},
+                "identity_status":"QUALIFIED","mechanism_status":"NOT_EVALUATED","assays":[],
+                "source_url":"https://www.wwpdb.org/data/ccd","source_sha256":art["ccd"],
+                "descriptor_sha256":art["ccd_descriptor"],"method":REVIEW,"source_pose_id":str(pid)})[0]
+        return await mutate(request,reserve)
+
     @api.get("/references/{ref_id}/structures")
     def linked(rid:UUID,ref_id:str):
         with db.transaction() as c:
             lookup(c,rid)
-            ref=next((r for r in references(c,rid) if r["id"]==ref_id),None)
+            ref=next((r for r in [*references(c,rid), *structural_controls(c,rid)] if r["id"]==ref_id),None)
             if ref is None:raise HTTPException(404,"RESEARCH_REFERENCE_NOT_FOUND")
             result=associations(ref,[p for p in records(c,rid,POSE) if p.get("import_method")==pdb.METHOD])
-            return {"items":result,"status":"AVAILABLE" if result else "NO_VERIFIED_MATCH"}
+            return {"items":result,"status":"EXACT_MATCH" if any(a["status"]=="EXACT_MATCH" for a in result) else (result[0]["status"] if result else "NO_VERIFIED_MATCH")}
     return api

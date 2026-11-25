@@ -5,7 +5,8 @@ import json
 import unittest
 
 from skill_agent_phase1_2.scientific import public_structure_discovery as pdb
-from skill_agent_phase1_2.backend.cpu_public_structures import associations
+from skill_agent_phase1_2.backend.cpu_public_structures import associations, instance_proof
+from skill_agent_phase1_2.scientific.public_structure_identity import REVIEW
 
 KEY="AAAAAAAAAAAAAA-BBBBBBBBBB-C"
 
@@ -71,7 +72,7 @@ HETATM 4 C1 C LIG D 3 . X 505 60 0 0 1
 
 class ComplexContract(unittest.TestCase):
     def setUp(self):
-        self.ref={"id":"R1","target":{"species":"Test organism","accession":"T00001"},
+        self.ref={"id":"R1","identity_status":"QUALIFIED","target":{"species":"Test organism","accession":"T00001"},
                   "identity":{"canonical_isomeric_smiles":"CO","full_inchikey":KEY}}
         self.entry=pdb.discover(Source(),"T00001","Test organism",[self.ref])["items"][0]
 
@@ -91,12 +92,24 @@ class ComplexContract(unittest.TestCase):
 
     def test_association_requires_both_structure_and_identity(self):
         pose={"id":"p","accession":"T00001","species":"Test organism","ligand_identity":{"status":"QUALIFIED",
-              "full_inchikey":KEY,"canonical_isomeric_smiles":"CO"},"pdb_entry":"1TST","instance":{},"artifacts":{}}
+              "full_inchikey":KEY,"canonical_isomeric_smiles":"CO","review_version":REVIEW},"pdb_entry":"1TST",
+              "ligand_review_version":REVIEW,"receptor_chain":"A",
+              "instance":{"ccd":"LIG","auth_chain":"A","label_chain":"C","auth_seq_id":501,"model":1},
+              "artifacts":{"coordinates":"a"*64,"ccd":"b"*64,"ccd_descriptor":"c"*64,"instance_graph":"d"*64}}
+        pose["instance_evidence_hash"]=instance_proof(pose)
         self.assertEqual(associations(self.ref,[pose])[0]["status"],"EXACT_MATCH")
         altered=deepcopy(self.ref);altered["identity"]["canonical_isomeric_smiles"]="C[O-]"
         self.assertEqual(associations(altered,[pose])[0]["status"],"CONFLICT")
         self.assertEqual(associations(self.ref,[dict(pose,ligand_identity={"status":"HOLD"},ccd_inchikey=KEY)])[0]["status"],"CANDIDATE_MATCH")
         self.assertEqual(associations(self.ref,[dict(pose,accession="DIFFERENT")]),[])
+        moved=deepcopy(pose)
+        moved["instance"]["auth_seq_id"]=502
+        self.assertEqual(associations(self.ref,[moved])[0]["status"],"CANDIDATE_MATCH")
+        different=deepcopy(self.ref)
+        different["identity"]["full_inchikey"]="Z"*14+KEY[14:]
+        link=associations(different,[pose],negatives=True)[0]
+        self.assertEqual((link["status"],link["reason"]),("NO_VERIFIED_MATCH","DIFFERENT_CONNECTIVITY"))
+        self.assertEqual(associations(different,[pose]),[])
 
 
 class AlternativeArchive(unittest.TestCase):
@@ -161,6 +174,50 @@ class AlternativeArchive(unittest.TestCase):
 
 class StructureRouteContracts(unittest.TestCase):
     """Use the real routers with a read-only, study-scoped in-memory repository."""
+    def test_control_uses_raw_ccd_not_stored_instance_identity(self):
+        from contextlib import contextmanager
+        from unittest.mock import patch
+        from uuid import uuid4
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from skill_agent_phase1_2.backend import cpu_public_structures as module
+        from skill_agent_phase1_2.scientific.public_structure_pdbe import ccd_descriptor
+
+        rid, pid = uuid4(), uuid4()
+        raw = {"LIG":[{"release_status":"REL","superseded_by":None,"inchi_key":KEY,
+                        "smiles":[{"name":"CO","program":"fixture"}]}]}
+        descriptor = ccd_descriptor(raw, "LIG")
+        blobs = {"raw":json.dumps(raw).encode(),"descriptor":json.dumps(descriptor).encode()}
+        pose = {"import_method":pdb.METHOD,"accession":"T00001","species":"Test organism",
+                "instance":{"ccd":"LIG"},"artifacts":{"ccd":"raw","ccd_descriptor":"descriptor"},
+                "ligand_identity":{"full_inchikey":"UNRELATED"}}
+        class Repo:
+            @contextmanager
+            def transaction(self):
+                yield object()
+        async def mutate(request, operation):
+            return operation(object())
+        app=FastAPI()
+        app.include_router(module.router(Repo(),mutate))
+        endpoint=f"/api/v1/researches/{rid}/cpu/public-structures/{pid}/structural-reference"
+        generated={"status":"QUALIFIED","canonical_isomeric_smiles":"CO","full_inchikey":KEY}
+        with patch.object(module,"owned",return_value=pose) as owned, patch.object(module,"lookup",return_value={
+                "target_accession":"T00001","species":"Test organism"}), patch.object(module,"get_blob",side_effect=blobs.__getitem__), \
+             patch.object(module,"ligand_check",return_value=generated) as check, \
+             patch.object(module,"ticket",side_effect=lambda c,r,k,h,d:(dict(d,id="control"),True)):
+            response=TestClient(app).post(endpoint,json={})
+            self.assertEqual(response.status_code,200)
+            record=response.json()
+            self.assertEqual(record["role"],"STRUCTURAL_AUTHORITY_CONTROL")
+            self.assertEqual(record["assays"],[])
+            self.assertEqual(record["identity"]["full_inchikey"],KEY)
+            self.assertEqual(record["source_pose_id"],str(pid))
+            self.assertEqual(owned.call_args.args[1:],(rid,pid,module.POSE))
+            check.assert_called_once_with({"operation":"authority","descriptor":descriptor})
+            blobs["descriptor"]=b'{}'
+            self.assertEqual(TestClient(app).post(endpoint,json={}).status_code,409)
+            check.assert_called_once()
+
     def test_requested_pose_must_belong_to_study_and_entry_id_must_be_uuid(self):
         from contextlib import contextmanager
         from hashlib import sha256

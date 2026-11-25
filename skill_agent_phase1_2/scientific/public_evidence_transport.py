@@ -9,7 +9,9 @@ from pathlib import Path
 import tempfile
 import time
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
+
+from . import discovery_budget
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 CAPS = {"uniprot": 3, "literature": 24, "chembl": 40, "identity": 8}
@@ -174,11 +176,8 @@ class Transport:
         raw, rec = self.read(source, url)
         return json.loads(raw), rec
 
-# M1.8 keeps a separate dispatch ledger and response cache in each environment.
-INITIAL_CAPS = {"uniprot": 5, "europepmc": 15, "pubmed": 10, "chembl": 42,
-                "iuphar": 7, "rcsb": 15, "pubchem": 6}
-UPDATE_CAPS = {"uniprot": 2, "europepmc": 6, "pubmed": 4, "chembl": 16,
-               "iuphar": 2, "rcsb": 6, "pubchem": 4}
+INITIAL_CAPS = discovery_budget.INITIAL
+UPDATE_CAPS = discovery_budget.UPDATE
 PUBLIC_ENDPOINTS = {
     "uniprot": {"rest.uniprot.org": ("/uniprotkb/",)},
     "europepmc": {"www.ebi.ac.uk": ("/europepmc/webservices/rest/search",)},
@@ -196,13 +195,9 @@ PUBLIC_ENDPOINTS = {
 
 
 class DiscoveryTransport:
-    """All platform discoveries in one environment share the physical dispatch allowance.
-
-    Identical responses are content addressed, but their URL cache belongs to a study.
-    A new update run revalidates URLs. Restarting the same run consumes its saved replies.
-    An uncertain dispatch is charged and preserved for explicit reconciliation.
-    """
-    def __init__(self, root, cancelled=lambda: False, *, journey, run_id, phase="initial"):
+    """Research-owned response cache with durable grants per logical task."""
+    def __init__(self, root, cancelled=lambda: False, *, journey, run_id, phase="initial",
+                 purpose="discovery", budget_mode=None, revalidate_sources=False):
         if phase not in ("initial", "update", "recovery") or not journey or not run_id:
             raise ValueError("DISCOVERY_SCOPE_REQUIRED")
         self.environment = Path(root)
@@ -212,6 +207,14 @@ class DiscoveryTransport:
         self.run_id = str(run_id)
         self.phase = phase
         self.cancelled = cancelled
+        if purpose not in {"discovery", "structure", "identity", "pharmacology"}:
+            raise ValueError("UNKNOWN_SCIENTIFIC_PURPOSE")
+        self.purpose = purpose
+        self.revalidate_sources = revalidate_sources
+        self.work_stage = "target"
+        with lock(self.environment / "requests.lock"):
+            self.binding = discovery_budget.new_binding(self.environment, journey, run_id, phase,
+                                                        requested_mode=budget_mode)
         self.deadline = time.monotonic() + 1800
 
     def check(self):
@@ -220,26 +223,17 @@ class DiscoveryTransport:
         if time.monotonic() >= self.deadline:
             raise PublicFetchError("DISCOVERY_TIMEOUT")
 
-    def _allowance(self, rows, source):
-        if source not in INITIAL_CAPS:
-            return 0
-        same_source = [r for r in rows if r["source"] == source]
-        non_initial = [r for r in rows if r["phase"] != "initial"]
-        source_ceiling = 2 * INITIAL_CAPS[source] + UPDATE_CAPS[source]
-        limits = [240 - len(rows), source_ceiling - len(same_source)]
-        if self.phase == "initial":
-            first = [r for r in same_source if r["phase"] == "initial"]
-            limits.extend([2 * INITIAL_CAPS[source] - len(first),
-                           INITIAL_CAPS[source] - sum(r["journey"] == self.journey for r in first)])
-        else:
-            # The two studies share forty physical dispatches for updates and recovery.
-            limits.append(40 - len(non_initial))
-            if self.phase == "update":
-                limits.append(UPDATE_CAPS[source] - sum(r["source"] == source for r in non_initial))
-        return max(0, min(limits))
+    def work_package(self, source):
+        if self.purpose != "discovery":
+            return {"structure": "RC4", "identity": "RC3", "pharmacology": "RC5"}[self.purpose]
+        return "RC1" if source in {"europepmc", "pubmed"} or self.work_stage == "literature" else "RC2"
 
-    def _reserve(self, rows, source):
-        if self._allowance(rows,source) == 0:
+    def _allowance(self, rows, source, detail=None):
+        return discovery_budget.allowance(self.environment, rows, self.binding, self.journey,
+                                          self.run_id, source, self.work_package(source), detail)
+
+    def _reserve(self, rows, source, detail=None):
+        if self._allowance(rows, source, detail) == 0:
             raise PublicFetchError("REQUEST_BUDGET_EXHAUSTED")
 
     def remaining(self, source):
@@ -252,7 +246,7 @@ class DiscoveryTransport:
         raw = (self.root / receipt["sha256"]).read_bytes()
         if hashlib.sha256(raw).hexdigest() != receipt["sha256"]:
             raise PublicFetchError("CACHE_HASH_MISMATCH")
-        return raw, dict(receipt, cache_hit=True)
+        return raw, dict(receipt, cache_hit=True, physical_dispatch=False)
 
     def read(self, source, url):
         self.check()
@@ -267,11 +261,18 @@ class DiscoveryTransport:
             rows = json.loads(ledger.read_bytes()) if ledger.exists() else []
             same = [r for r in rows if r["journey"] == self.journey and r["key"] == key]
             last_good = next((r for r in reversed(same) if r.get("status") in (200, 204, 304)), None)
-            if last_good and (self.phase in ("initial", "recovery") or last_good["run_id"] == self.run_id):
-                return self._cached(last_good)
             attempts = [r for r in same if r["run_id"] == self.run_id]
             if attempts and attempts[-1]["status"] == "DISPATCHED":
                 raise PublicFetchError("DISPATCH_UNKNOWN")
+            verify = (self.revalidate_sources and source in {"europepmc", "pubmed"} and
+                      not any(r["journey"] == self.journey and r["run_id"] == self.run_id
+                              and r["source"] == source for r in rows))
+            if last_good and (last_good["run_id"] == self.run_id or
+                              (self.phase in ("initial", "recovery") and not verify)):
+                return self._cached(last_good)
+            detail = (source == "chembl" and any(k in parse_qs(loc.query) for k in
+                      ("molecule_chembl_id__in", "assay_chembl_id__in", "document_chembl_id__in"))
+                      and loc.path.rsplit("/", 1)[-1] in {"molecule.json", "assay.json", "document.json"})
             headers = {"User-Agent": "ASSIGN-Scientific-Workspace/1.8", "Accept-Encoding": "identity"}
             if last_good:
                 for key_in, key_out in (("etag", "If-None-Match"), ("last_modified", "If-Modified-Since")):
@@ -286,13 +287,18 @@ class DiscoveryTransport:
                 delay = max(0, next_time-time.time())
                 if delay > 4:
                     raise PublicFetchError("RETRY_AFTER_PENDING")
-                self._reserve(rows, source)
+                self._reserve(rows, source, detail)
                 if delay:
                     time.sleep(delay)
                 self.check()
                 rec = {"source": source, "host": loc.netloc, "key": key, "url": url, "journey": self.journey,
                        "run_id": self.run_id, "phase": self.phase, "attempt": number + 1, "sent_at": utc(),
                        "dispatch_unix": time.time(), "status": "DISPATCHED"}
+                rec.update(budget_mode=self.binding["mode"], budget_target=self.binding["target"],
+                           budget_phase=self.binding["phase"], work_package=self.work_package(source),
+                           detail_request=detail, scientific_stage=self.work_stage)
+                if self.binding["mode"] == "candidate_rc":
+                    rec["grant_revision"] = discovery_budget.current_limits(self.environment)[1]
                 rows.append(rec)
                 attempts.append(rec)
                 atomic(ledger, json.dumps(rows).encode())
@@ -316,13 +322,14 @@ class DiscoveryTransport:
                         rec.update(status=response.status, sha256=sha, size=len(data), received_at=utc(),
                                    etag=response.headers.get("ETag"), last_modified=response.headers.get("Last-Modified"),
                                    source_version=response.headers.get("X-UniProt-Release") or response.headers.get("Last-Modified"))
-                        return data, rec
+                        return data, dict(rec, physical_dispatch=True)
                 except HTTPError as exc:
                     rec.update(status=exc.code, received_at=utc())
                     if exc.code == 304 and last_good:
                         for attr in ("sha256", "size", "source_version", "last_modified", "etag"):
                             rec[attr] = last_good.get(attr)
-                        return self._cached(rec)
+                        raw, cached = self._cached(rec)
+                        return raw, dict(cached, physical_dispatch=True)
                     wait = exc.headers.get("Retry-After") if exc.headers else None
                     if wait:
                         try:

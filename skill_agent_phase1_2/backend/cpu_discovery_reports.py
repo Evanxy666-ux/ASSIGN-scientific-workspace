@@ -1,5 +1,7 @@
 """Study-scoped, content-addressed bilingual reports from one immutable evidence snapshot."""
+import base64
 import hashlib
+import time
 import html
 import io
 import json
@@ -30,9 +32,50 @@ def snapshot(c,rid):
     historical = {v["id"]:cpu_evidence_report.freeze(c,rid,v["id"]) for v in snapshots["CPU_SCREEN"]}
     if not any((evidence, any(molecules.values()), any(structures.values()), any(snapshots.values()))):
         raise HTTPException(409,"RESEARCH_EVIDENCE_REQUIRED")
-    return {"schema":"ResearchEvidenceReport.v1","study":{k:str(study.get(k) or "") for k in
+    return {"schema":"ResearchEvidenceReport.v2","study":{k:str(study.get(k) or "") for k in
              ("id","name","target_accession","objective","species")},"discovery":evidence,
             "molecules":molecules,"structures":structures,"research_records":snapshots,"screening_evidence":historical}
+
+
+def capture_figures(c,rid,doc,pair_id,batch_id,reverse):
+    from . import cpu_molecule_library as library
+    from . import comparison_graphics as graphics
+    from .cpu_research import owned
+    pairs=doc["molecules"]["molecular_comparisons"]
+    matrices=doc["molecules"]["comparison_batches"]
+    pair=(library.unpack(owned(c,rid,pair_id,library.PAIR)) if pair_id else
+          next((p for p in pairs if graphics.state(p)=="COMPUTED"),None))
+    matrix=(library.unpack(owned(c,rid,batch_id,library.MATRIX)) if batch_id else
+            (matrices[0] if matrices and not pair_id else None))
+    if pair_id and batch_id:
+        same=any(r["id"]==str(pair_id) and
+                 (r["left_id"],r["right_id"])==((pair["right_id"],pair["left_id"]) if reverse else
+                                               (pair["left_id"],pair["right_id"])) for r in matrix["rows"])
+        if not same: raise HTTPException(409,"REPORT_PAIR_NOT_IN_SELECTED_MATRIX")
+    if pair_id and graphics.state(pair)!="COMPUTED":
+        raise HTTPException(409,"COMPARISON_NOT_COMPUTED")
+    frozen=[]
+    for rec,views,is_matrix in [(pair,("structures","properties"),False),(matrix,("heatmap",),True)]:
+        if not rec:continue
+        spec,subjects=library.figure_inputs(c,rid,rec,is_matrix,reverse and not is_matrix)
+        for view in views:
+            started=time.monotonic()
+            svg=library.comparison_svg(spec,subjects,view)
+            remaining=30-(time.monotonic()-started)
+            if remaining<=0: raise HTTPException(409,"FIGURE_RENDER_TIMEOUT")
+            png=graphics.render_png(svg,remaining)
+            frozen.append({"view":view,"spec":spec,"svg_sha256":put_blob(svg),"png_sha256":put_blob(png)})
+    return frozen
+
+
+def assay_text(a,lang):
+    raw=" ".join(str(x) for x in [a.get("raw_endpoint"),a.get("raw_relation"),a.get("raw_value"),a.get("raw_units")] if x is not None)
+    standard=" ".join(str(x) for x in [a.get("endpoint"),a.get("relation"),a.get("value"),a.get("units")] if x is not None)
+    publication=a.get("primary_publication") or {}
+    source=" · ".join(str(x) for x in (a.get("assay_id"),a.get("document_id"),
+                            "PMID "+str(publication["pmid"]) if publication.get("pmid") else None) if x)
+    measure=(raw+" → "+standard) if raw and raw!=standard else standard
+    return measure+" · "+source+(" · "+a["system"] if a.get("system") else "")
 
 
 def render(doc, sid, lang):
@@ -52,54 +95,55 @@ def render(doc, sid, lang):
          [[p["title"],p.get("pmid") or p.get("doi"),p.get("evidence_level")] for p in papers[:10]]),
         ([tr("参考物","Reference"),"InChIKey",tr("机制","Mechanism"),tr("实验依据","Assay evidence")],
          [[r["name"],r["identity"]["full_inchikey"],r.get("mechanism"),"; ".join(
-            f"{a.get('endpoint','')} {a.get('relation','')} {a.get('value','')} {a.get('units','')} ({a.get('assay_id','')})"
+            assay_text(a,lang)
             for a in r.get("assays",[])[:3])] for r in refs]),
         ([tr("筛选","Screen"),tr("原始行","Rows"),tr("命中","Hits"),tr("唯一身份","Identities")],
          [[v.get("threshold"),v.get("row_count"),v.get("hit_count"),v.get("unique_count")] for v in rows["CPU_SCREEN"]]),
         ([tr("科研记录","Research records"),tr("数量","Count")],
          [[k,len(v)] for k,v in {**doc["molecules"],**doc["structures"],**rows}.items() if isinstance(v,list)]),
     ]
-    comparison_rows = doc["molecules"].get("molecular_comparisons", [])
-    names = {m.get("id"):m.get("original_name") for m in doc["molecules"].get("library_identities",[])}
-    for reference in refs:
-        names[reference["id"]] = reference["name"]
-    if comparison_rows:
-        tables.append(([tr("分子对","Molecule pair"),"Morgan Tanimoto",tr("骨架一致","Scaffold match")],
-                       [[str(names.get(row.get("left_id")) or row.get("left_id")) + " / " +
-                         str(names.get(row.get("right_id")) or row.get("right_id")),
-                         row.get("similarity"),row.get("scaffold_match")] for row in comparison_rows[:8]]))
-    for pair in comparison_rows[:1]:
-        tables.append(([tr("分子性质","Descriptor"),tr("左侧","Left"),tr("右侧","Right"),tr("变化","Delta"),tr("单位","Unit")],
-                       [[prop.get(k) for k in ("label","left","right","delta","unit")] for prop in pair.get("properties",[])]))
+    figures=doc.get("figures",[])
+    pair=next((v["spec"] for v in figures if v["spec"]["kind"]=="pair"),None)
+    if pair:
+        names=[pair["subjects"][pair[k][0]]["name"] for k in ("left","right")]
+        tables.append(([tr("方法","Method"),"Morgan Tanimoto",tr("左侧","Left"),tr("右侧","Right")],
+                       [[pair["method"],pair["cells"][0]["similarity"],*names]]))
+        tables.append(([tr("分子性质","Descriptor"),*names,tr("右减左","Right − left"),tr("单位","Unit")],
+                      [[r.get(k) for k in ("label","left","right","delta","unit")] for r in pair["properties"]]))
     observed_poses=doc["structures"].get("poses",[])
     if observed_poses:
         tables.append((["PDB",tr("受体链","Receptor chain"),tr("配体实例","Ligand instance"),tr("证据","Evidence")],
                        [[p.get("pdb_entry"),p.get("receptor_chain"),(p.get("instance") or {}).get("ccd"),p.get("scientific_status")] for p in observed_poses]))
     tables.append(([tr("后续操作","Next steps")],[[tr("按原始测定查看参考物；有结构资格时复核受体和配体实例。","Review the experimental assays for each reference and check receptor and ligand identity for eligible structures.")]]))
-    for section in (doc["structures"],doc["molecules"]):
-        for key, items in section.items():
-            if not isinstance(items,list) or not items: continue
-            selected=[]
-            for item in items[:8]:
-                if not isinstance(item,dict):continue
-                facts=[(k,item[k]) for k in ("name","mol_id","pdb_id","ligand_id","qualification","similarity","scaffold_match","method","role","filename","status") if isinstance(item.get(k),(str,float,int,bool))]
-                if facts:selected.append([key,", ".join(f"{k}={v}" for k,v in facts)])
-            if selected:tables.append(([tr("科研项目","Analysis"),tr("结果","Result")],selected))
+    pending=source.get("provisional_evidence") or []
+    if isinstance(pending,list) and pending:
+        tables.append(([tr("待核验药理记录","Pharmacology records pending qualification")],[[len(pending)]]))
     limits=source.get("limitations",[])
     if limits:tables.append(([tr("覆盖与限制","Coverage and limitations")],[[str(v)] for v in limits]))
     note=tr("实验药理保留原始测定；结构相似与计算性质不能证明实验活性。","Experimental activities retain their assay context. Structural similarity and computed properties do not establish activity.")
-    page=["<!doctype html><html lang='"+lang+"'><meta charset='utf-8'><title>"+html.escape(title)+"</title><main><h1>"+html.escape(title)+"</h1>"]
+    style="body{font:16px/1.5 Arial,'Microsoft YaHei',sans-serif;color:#17383d;margin:2rem auto;max-width:64rem;padding:0 1rem}table{border-collapse:collapse;width:100%;margin:1.5rem 0}th,td{text-align:left;vertical-align:top;border-bottom:1px solid #d7dfdf;padding:.45rem;overflow-wrap:anywhere}th{background:#e5f0ee}figure{margin:1.5rem 0;break-inside:avoid}figure img{width:100%;height:auto}footer{font:12px monospace;overflow-wrap:anywhere}"
+    page=["<!doctype html><html lang='"+lang+"'><meta charset='utf-8'><title>"+html.escape(title)+"</title><style>"+style+"</style><main><h1>"+html.escape(title)+"</h1>"]
     for head,body in tables:
         if not body:continue
         page.append("<table><thead><tr>"+"".join("<th>"+html.escape(str(h))+"</th>" for h in head)+"</tr></thead><tbody>")
         for row in body:page.append("<tr>"+"".join("<td>"+html.escape(str(x if x is not None else "—"))+"</td>" for x in row)+"</tr>")
         page.append("</tbody></table>")
+    pdf_figures=[]
+    captions={"structures":tr("分子结构","Molecular structures"),"properties":tr("理化性质","Physicochemical properties"),
+              "heatmap":tr("分子相似性矩阵","Molecular similarity matrix")}
+    for fig in figures:
+        caption=captions[fig["view"]]
+        raw=get_blob(fig["svg_sha256"])
+        page.append('<figure><figcaption>'+html.escape(caption)+'</figcaption><img alt="'+html.escape(caption)+
+                    '" src="data:image/svg+xml;base64,'+base64.b64encode(raw).decode()+'"></figure>')
+        pdf_figures.append((caption,get_blob(fig["png_sha256"])))
     page.append("<p>"+html.escape(note)+"</p><footer>"+sid+"</footer></main></html>")
-    return "".join(page).encode(),report_pdf(title,note,[(h,b) for h,b in tables if b],lang,sid)
+    return "".join(page).encode(),report_pdf(title,note,[(h,b) for h,b in tables if b],lang,sid,pdf_figures)
 
 
-def freeze(c,rid):
+def freeze(c,rid,pair_id=None,batch_id=None,reverse=False):
     doc=snapshot(c,rid)
+    doc["figures"]=capture_figures(c,rid,doc,pair_id,batch_id,reverse)
     sid=digest(doc)
     previous=next((r for r in records(c,rid,KIND) if r["snapshot_id"]==sid),None)
     if previous:return previous
@@ -115,7 +159,8 @@ def freeze(c,rid):
         out=io.BytesIO()
         with ZipFile(out,"w") as z:
             for name,data in [("summary.html",page),("summary.pdf",pdf),("evidence.json",raw),
-                              *((f"sources/{sha}",b) for sha,b in archive_sources.items())]:
+                              *((f"sources/{sha}",b) for sha,b in archive_sources.items()),
+                              *((f"figures/{f['view']}.{ext}",get_blob(f[ext+"_sha256"])) for f in doc["figures"] for ext in ("svg","png"))]:
                 info=ZipInfo(name,date_time=(2000,1,1,0,0,0))
                 info.compress_type=ZIP_DEFLATED
                 z.writestr(info,data)

@@ -90,6 +90,10 @@ def discover_references(out, wanted, read, progress, *, remaining=lambda: 42, up
         if mapping[-1]["verified"]:
             targets = exact = [item]
     if not exact and room():
+        if mapping:
+            progress("INTERNAL_RECOVERY", {"stage":"target_mapping","method":"ACCESSION_SEARCH"})
+            out.setdefault("phase_receipts", []).append({"stage":"internal_recovery","reason":"CROSS_REFERENCE_NOT_VERIFIED",
+                                                        "method":"ACCESSION_SEARCH"})
         found, stamp=read("chembl",endpoint("target",{"target_components__accession":acc,"limit":20}))
         targets=found.get("targets",[])
         exact=[t for t in targets if check_target(t)]
@@ -186,6 +190,16 @@ def discover_references(out, wanted, read, progress, *, remaining=lambda: 42, up
             unvisited.append(label)
             continue
         page(label,filters,0)
+    if (not groups and room() >= 4 and len(pages) < 8 and
+            not any(page["status"] == "FETCHED" and page["branch"] == "GENERAL_ACTIVITY"
+                    and page["available"] == 0 for page in pages)):
+        # A bounded alternate request for measured standard endpoints on the verified
+        # target. This never provides molecule IDs and uses the original task allowance.
+        detail = {"stage":"internal_recovery","reason":"NO_REVIEWABLE_ACTIVITY_IN_INITIAL_BRANCHES",
+                  "method":"MEASURED_ACTIVITY","target":tid}
+        progress("INTERNAL_RECOVERY",detail)
+        out.setdefault("phase_receipts", []).append(detail)
+        page("MEASURED_ACTIVITY", {"standard_type__in":"Ki,Kd,IC50,EC50","standard_relation":"="}, 0)
     coverage["unvisited_activity_branches"] = unvisited
     while pages_next and len(pages)<8 and len(groups)<24 and room()>6:
         label,filters,offset=pages_next.pop(0)
@@ -198,7 +212,8 @@ def discover_references(out, wanted, read, progress, *, remaining=lambda: 42, up
     def order(mid):
         rows=groups[mid]
         functional=any(hit_text({},row,wanted)&preferred for row,_ in rows)
-        return (not (any(a["action"] in preferred for a in actions.get(mid,())) or functional),
+        evidence_actions = any(a["action"] in preferred and a["references"] for a in actions.get(mid, ()))
+        return (not (evidence_actions or functional), not evidence_actions,
                 not any(row.get("molecule_pref_name") for row,_ in rows),
                 -len({row.get("document_chembl_id") for row,_ in rows}),mid)
     # Give distinct experimental series a first look before admitting several
@@ -271,12 +286,6 @@ def discover_references(out, wanted, read, progress, *, remaining=lambda: 42, up
         compound, csha=molecules.get(mid,({},None))
         struct=compound.get("molecule_structures") or {}
         key,smiles=struct.get("standard_inchi_key") or "", struct.get("canonical_smiles")
-        if not INCHIKEY.fullmatch(key) or not smiles:
-            rejected["MOLECULE_DETAIL_MISSING_OR_INCOMPLETE"]+=1
-            continue
-        if key in identities:
-            rejected["IDENTITY_ALIAS"]+=1
-            continue
         values, qualified_actions=[],set()
         curated={a["action"] for a in actions.get(mid,()) if a["references"] and a["direct_interaction"] is True}
         for row, sha in reviewed[mid]:
@@ -318,14 +327,30 @@ def discover_references(out, wanted, read, progress, *, remaining=lambda: 42, up
         roles=["KNOWN_ACTIVE_COMPOUND"]
         if status=="MECHANISM_QUALIFIED":
             roles.append("MECHANISM_QUALIFIED_REFERENCE")
-        identities.add(key)
-        out["references"].append({"id":mid,"source_id":mid,"name":compound.get("pref_name") or mid,"role":"REFERENCE_COMPOUND",
+        complete = bool(INCHIKEY.fullmatch(key) and smiles)
+        if complete and key in identities:
+            rejected["IDENTITY_ALIAS"]+=1
+            for known in out["references"]:
+                if known["identity"]["full_inchikey"] == key:
+                    known.setdefault("alternate_public_ids", []).append(mid)
+                    break
+            continue
+        if complete:
+            identities.add(key)
+        else:
+            rejected["MOLECULE_DETAIL_MISSING_OR_INCOMPLETE"] += 1
+        ref = {"id":mid,"source_id":mid,"name":compound.get("pref_name") or mid,"role":"REFERENCE_COMPOUND",
                                   "roles":roles,"mechanism":" / ".join(sorted(qualified_actions)) if status=="MECHANISM_QUALIFIED" else status,
                                   "mechanism_status":status,"target_mechanism_match":status=="MECHANISM_QUALIFIED" and bool(qualified_actions&preferred),
                                   "curated_actions":actions.get(mid,[]),"assays":values,"target":target,
                                   "identity":{"canonical_isomeric_smiles":smiles,"full_inchikey":key},
                                   "identity_status":"PENDING_LOCAL_STEREO_QC","source_url":f"https://www.ebi.ac.uk/chembl/explore/compound/{mid}",
-                                  "response_sha256":csha,"max_phase":compound.get("max_phase")})
+                                  "response_sha256":csha,"max_phase":compound.get("max_phase")}
+        if complete:
+            out["references"].append(ref)
+        else:
+            out.setdefault("pending_references", []).append(dict(ref, identity_status="AWAITING_IDENTITY",
+                identity_grade=None, computable=False, qualification_reason="MOLECULE_DETAIL_MISSING_OR_INCOMPLETE"))
     out["references"].sort(key=lambda r:(not r["target_mechanism_match"],r["id"]))
     funnel.update(source_qualified_molecules=len(out["references"]),
                   mechanism_qualified_before_chemistry=sum(r["target_mechanism_match"] for r in out["references"]),

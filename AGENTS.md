@@ -15,3 +15,5 @@ Validate the product through real Chrome user interactions, not merely through d
 A successful backend execution does not constitute a successful user-facing workflow.
 
 后台执行成功不等于用户端科研工作流成功。
+
+Release evidence and rollback criteria are maintained in [CPU browser QA](docs/CPU_BROWSER_QA.md) and [release issues](docs/RELEASE_ISSUES.md). Keep validation grants separate from ordinary user task budgets.

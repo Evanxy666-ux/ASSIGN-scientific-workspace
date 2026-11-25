@@ -1,6 +1,7 @@
 """Versioned, research-owned public evidence discovery, independent of candidate screens."""
 import json
 import os
+import re
 import subprocess
 import time
 from threading import Lock
@@ -17,6 +18,8 @@ from .cpu_research import owned, ticket
 from .cpu_storage import get_blob, put_blob
 from .models import StrictModel
 from ..scientific.contracts import digest
+from ..scientific.discovery_budget import policy
+from ..scientific.reference_evidence import strategy_pin
 from ..scientific.public_evidence_transport import try_lock, utc
 
 JOB = "CPU_DISCOVERY_JOB"
@@ -64,7 +67,7 @@ def event(c, rid, jid, status, stage, detail=None):
 
 
 def reference_qc(refs):
-    valid, limits = [], []
+    valid, limits, rejected = [], [], {}
     for i in range(0, min(len(refs), 24), 8):
         p = subprocess.run(rdkit_command("skill_agent_phase1_2.scientific.reference_comparison"),
                            input=json.dumps({"subjects": [], "references": refs[i:i+8]}).encode(),
@@ -75,6 +78,13 @@ def reference_qc(refs):
         doc = json.loads(p.stdout)
         valid.extend(doc["references"])
         limits.extend(doc["limitations"])
+        for row in doc.get("rejected", []):
+            rejected[row["id"]] = row["reason"]
+        # The frozen M1.7/M1.8 worker only returned a diagnostic string.
+        for line in doc["limitations"]:
+            match = re.fullmatch(r"(CHEMBL[0-9]+): chemical identity QC \(([A-Z_]+)\)", line)
+            if match:
+                rejected.setdefault(match[1], match[2])
     identities = {}
     for ref in valid:
         key = ref["identity"]["identity_hash"]
@@ -82,7 +92,18 @@ def reference_qc(refs):
             identities[key].setdefault("alternate_public_ids", []).append(ref["id"])
         else:
             identities[key] = ref
-    return list(identities.values())[:12], limits
+    unresolved, conflicts = [], []
+    for ref in refs:
+        reason = rejected.get(ref["id"])
+        if not reason:
+            continue
+        pending = {**ref, "qualification_reason": reason, "computable": False,
+                   "identity_grade": "B" if reason == "UNDEFINED_STEREO" else None}
+        if reason in {"REFERENCE_IDENTITY_MISMATCH", "FROZEN_IDENTITY_MISMATCH"}:
+            conflicts.append({**pending, "identity_status": "CONFLICTING_IDENTITY"})
+        else:
+            unresolved.append({**pending, "identity_status": "AWAITING_IDENTITY"})
+    return list(identities.values())[:12], limits, unresolved, conflicts
 
 
 def execute(db, rid, jid):
@@ -108,8 +129,16 @@ def execute(db, rid, jid):
                 is_recovery = any(e["job_id"]==jid and e["stage"]=="explicit_resume" for e in records(c,rid,EVENT))
                 event(c, rid, jid, "RUNNING", "target")
                 previous = latest_evidence(c, rid, job["previous"]) if job.get("previous") else {}
-            transport = DiscoveryTransport(root, cancelled=cancelled, journey=rid, run_id=jid,
-                                          phase="recovery" if is_recovery or job.get("operation")=="RECOVER_REFERENCES" else "update" if previous else "initial")
+            pin = strategy_pin()
+            if job.get("strategy_pin") and job["strategy_pin"] != pin:
+                raise ValueError("DISCOVERY_STRATEGY_CHANGED_NEW_TASK_REQUIRED")
+            phase = ("recovery" if job.get("operation") == "RECOVER_REFERENCES" else
+                     "update" if previous else "initial")
+            transport = DiscoveryTransport(root, cancelled=cancelled, journey=rid, run_id=jid, phase=phase,
+                                           budget_mode=job.get("budget_mode", "formal_validation"),
+                                           revalidate_sources=job.get("workflow_contract") == "DISCOVERY_RC1")
+            if is_recovery:
+                progress("RESUMED_ORIGINAL_GRANT", {"phase":phase})
             doc = discover(job["target_accession"], job["objective"], transport, species=job["species"],
                            stages=tuple(job["stages"]), progress=progress)
             if job.get("operation")=="RECOVER_REFERENCES":
@@ -124,12 +153,24 @@ def execute(db, rid, jid):
             if cancelled():
                 raise ValueError("DISCOVERY_CANCELLED_OR_TIMEOUT")
             progress("chemical_identity")
-            doc["references"], limits = reference_qc(doc.get("references", []))
+            doc["references"], limits, pending, conflicts = reference_qc(doc.get("references", []))
+            doc.setdefault("pending_references", []).extend(pending)
+            doc["conflicting_evidence"] = conflicts + [
+                ref for ref in doc["references"] if ref.get("mechanism_status") == "CONFLICTING_EVIDENCE"]
+            doc["budget_mode"] = transport.binding["mode"]
+            doc["fetch_summary"] = {
+                "physical_responses":sum(r.get("physical_dispatch") is True for r in doc["sources"]
+                                         if r.get("run_id") == jid),
+                "cached_responses":sum(r.get("cache_hit") is True and not r.get("physical_dispatch")
+                                       for r in doc["sources"])}
+
             doc.setdefault("limitations", []).extend(limits)
             for ref in doc["references"]:
                 ref["identity_status"]="QUALIFIED"
             doc.setdefault("funnel",{}).update(chemical_identity_qualified=len(doc["references"]),
                 registered_references=len(doc["references"]),
+                pending_identity_references=len(doc["pending_references"]),
+                conflicting_evidence=len(doc["conflicting_evidence"]),
                 mechanism_qualified_after_chemistry=sum(r.get("target_mechanism_match") is True for r in doc["references"]))
             outcomes = doc.setdefault("outcomes", {})
             if "references" not in job["stages"]:
@@ -146,7 +187,7 @@ def execute(db, rid, jid):
                 qualification = "WAITING_EXTERNAL"
             elif outcomes.get("target") != "VERIFIED":
                 qualification = outcomes.get("target", "TARGET_NOT_VERIFIED")
-            elif limits:
+            elif doc["pending_references"] or limits:
                 qualification = "IDENTITY_QUALIFICATION_FAILED"
             else:
                 qualification = "NO_ELIGIBLE_REFERENCES"
@@ -199,7 +240,8 @@ def router(db, mutate):
         objective_version = digest([study["target_accession"],study.get("species"),study.get("objective"),objective])
         item = {"research_id":str(rid),"target_accession":study["target_accession"],"species":study.get("species"),
                 "objective":objective,"objective_version":objective_version,"stages":sorted(set(stages)),
-                "previous":previous,"method":METHOD}
+                "previous":previous,"method":METHOD,"strategy_pin":strategy_pin(),
+                "workflow_contract":"DISCOVERY_RC1", "budget_mode":policy(PLATFORM_ROOT / "m18-public-cache")["mode"]}
         if operation!="DISCOVER":
             item["operation"]=operation
         return ticket(c,rid,JOB,digest(item),item)[0]

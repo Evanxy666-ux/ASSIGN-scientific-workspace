@@ -12,9 +12,10 @@ from threading import BoundedSemaphore
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import Field
 
+from . import comparison_graphics as graphics
 from . import cpu_references, research_management
 from .config import PLATFORM_ROOT, PROJECT, rdkit_command
 from .cpu_research import MAX_BYTES, MAX_ROWS, Source, owned, source_rows, ticket
@@ -237,9 +238,13 @@ def pair_key(a,b,method):
     return digest([METHODS[method],PINNED,[(item["id"],item["source"],item["smiles"]) for item in endpoints]])
 
 
+def figure_subject(item):
+    return {k:item.get(k) for k in ("id","smiles","source","name","role","grade","full_inchikey","identity_hash")}
+
+
 def orient(result,left,right):
     if result["left_id"]==left and result["right_id"]==right:
-        return dict(result)
+        return {**result,"plot_reversed":bool(result.get("plot_reversed",False))}
     if result["left_id"]!=right or result["right_id"]!=left:
         raise HTTPException(409,"COMPARISON_SCOPE_MISMATCH")
     props=[]
@@ -250,7 +255,9 @@ def orient(result,left,right):
         elif delta!="0":
             delta=", ".join(f"{-int(n):+d} {e}" for n,e in (v.split(" ",1) for v in delta.split(", ")))
         props.append({**p,"left":p["right"],"right":p["left"],"delta":delta})
-    return {**result,"left_id":left,"right_id":right,"left_scaffold":result.get("right_scaffold"),
+    return {**result,"left_id":left,"right_id":right,"plot_reversed":not result.get("plot_reversed",False),
+            "left_source":result.get("right_source"),"right_source":result.get("left_source"),
+            "left_scaffold":result.get("right_scaffold"),
             "right_scaffold":result.get("left_scaffold"),"properties":props}
 
 
@@ -292,6 +299,7 @@ def compare_batch(db,rid,body,batch):
                 item=output["results"][key]
                 data={**item,"left_id":left,"right_id":right,"left_source":items[left]["source"],"right_source":items[right]["source"],
                       "method":METHODS[body.method],"rdkit_version":output["rdkit_version"],"input_key":key,
+                      "subjects":{i:figure_subject(items[i]) for i in (left,right)},
                       "status":"RESTRICTED" if item.get("error") else "COMPUTED"}
                 resolved[key]=unpack(save_report_data(c,rid,PAIR,key,data))
     rows=[orient(resolved[keys[left,right]],left,right) | {"cache_hit":keys[left,right] not in pending}
@@ -347,7 +355,7 @@ def recover_item(db,rid,id_,body,job):
     limit_key=digest([str(rid),key])
     if limit_key not in cpu_references.admissions(root,"molecular-recoveries",[limit_key],8):
         raise HTTPException(409,"IDENTITY_RECOVERY_BUDGET_EXHAUSTED")
-    transport=DiscoveryTransport(root,cancelled=lambda:False,journey=str(rid),run_id=job,phase="initial")
+    transport=DiscoveryTransport(root,cancelled=lambda:False,journey=str(rid),run_id=job,phase="initial",purpose="identity")
     try:
         smiles,authority_key,origin=authority_fetch(body.namespace,body.public_id,transport)
     except PublicFetchError as exc:
@@ -363,7 +371,53 @@ def recover_item(db,rid,id_,body,job):
               "source_role":"RECOVERED_IDENTITY","source_molecule":id_,"source_sha256":item["source"],"screening_version":None}
         new=save_report_data(c,rid,LIBRARY,digest([key,origin["receipt"]["sha256"]]),data)
         return unpack(save_report_data(c,rid,RECOVERY,key,{"molecule_id":new["id"],"original_molecule":id_,
-                "score_link_status":result["score_link_status"],"scores":dict(EMPTY_SCORES),"authority":body.model_dump(),**origin}))
+                "score_link_status":result["score_link_status"],"assay_link_status":result["assay_link_status"],
+                "scores":dict(EMPTY_SCORES),"authority":body.model_dump(),**origin}))
+
+
+def figure_inputs(c,rid,record,matrix=False,reverse=False):
+    if reverse and matrix:
+        raise HTTPException(422,"MATRIX_DIRECTION_FROZEN")
+    if reverse:
+        record=orient(record,record["right_id"],record["left_id"])
+    rows=record["rows"] if matrix else [record]
+    legacy=None
+    subjects={}
+    for row in rows:
+        ids=[row["left_id"],row["right_id"]]
+        endpoints=row.get("subjects")
+        if not endpoints:
+            if legacy is None:
+                legacy=catalog(c,rid)
+            if not all(i in legacy for i in ids):
+                raise HTTPException(409,"HISTORICAL_COMPARISON_INPUT_UNAVAILABLE")
+            endpoints={i:figure_subject(legacy[i]) for i in ids}
+            # A historical selection may have changed. Only the screened role is provable.
+            for i in ids:
+                if i.startswith("screen:"):
+                    endpoints[i]["role"]="SCREENED_MOLECULE"
+        mode=next((m for m,v in METHODS.items() if v==row["method"]),None)
+        if mode is None or pair_key(endpoints[ids[0]],endpoints[ids[1]],mode)!=row["input_key"]:
+            raise HTTPException(409,"FROZEN_COMPARISON_INPUT_MISMATCH")
+        for i in ids:
+            if i in subjects and subjects[i]!=endpoints[i]:
+                raise HTTPException(409,"FROZEN_MOLECULE_CONFLICT")
+            subjects[i]=endpoints[i]
+    return graphics.spec_for(rid,record,subjects,matrix),subjects
+
+
+def comparison_svg(spec,subjects,view):
+    drawings=[]
+    if view in ("structures","scaffolds") and spec["kind"]=="pair":
+        if graphics.state(spec["cells"][0])!="COMPUTED":
+            raise HTTPException(409,"COMPARISON_NOT_COMPUTED")
+        smiles=([subjects[spec[side][0]]["smiles"] for side in ("left","right")] if view=="structures"
+                else [spec["left_scaffold"],spec["right_scaffold"]])
+        receipt=worker({"op":"depictions","structures":smiles},30)
+        if receipt["rdkit_version"]!=spec["cells"][0]["rdkit_version"]:
+            raise HTTPException(409,"RDKIT_VERSION_DRIFT")
+        drawings=receipt["drawings"]
+    return graphics.render_svg(spec,view,drawings)
 
 
 async def operation(db,mutate,request,rid,action,callback):
@@ -439,6 +493,37 @@ def router(db,mutate):
         with db.transaction() as c:
             research_management.lookup(c,rid)
             return {"items":[unpack(v) for v in records(c,rid,PAIR)],"batches":[unpack(v) for v in records(c,rid,MATRIX)]}
+
+    @api.get("/molecular-comparisons/{kind}/{record_id}/figures/{view}.{fmt}")
+    def figure(rid:UUID,kind:Literal["pairs","batches"],record_id:UUID,
+               view:Literal["structures","scaffolds","properties","differences","heatmap"],
+               fmt:Literal["svg","png","csv","json"],reverse:bool=False,download:bool=False):
+        is_matrix=kind=="batches"
+        if view not in (("heatmap",) if is_matrix else graphics.PAIR_VIEWS):
+            raise HTTPException(422,"CHART_VIEW_UNAVAILABLE")
+        with db.transaction() as c:
+            row=unpack(owned(c,rid,record_id,MATRIX if is_matrix else PAIR))
+            spec,subjects=figure_inputs(c,rid,row,is_matrix,reverse)
+        import time
+        started=time.monotonic()
+        if fmt=="csv":
+            raw=graphics.csv_bytes(spec)
+        elif fmt=="json":
+            raw=json.dumps(spec,ensure_ascii=False,sort_keys=True,allow_nan=False).encode()
+        else:
+            raw=comparison_svg(spec,subjects,view)
+            if fmt=="png":
+                remaining=30-(time.monotonic()-started)
+                if remaining<=0: raise HTTPException(409,"FIGURE_RENDER_TIMEOUT")
+                raw=graphics.render_png(raw,remaining)
+        sha=hashlib.sha256(raw).hexdigest()
+        types={"svg":"image/svg+xml","png":"image/png","csv":"text/csv","json":"application/json"}
+        disposition="attachment" if download else "inline"
+        filename=f"assign-{view}-{spec['snapshot_sha256'][:12]}.{fmt}"
+        return Response(raw,media_type=types[fmt],headers={
+            "Content-Disposition":f'{disposition}; filename="{filename}"',
+            "X-Content-SHA256":sha,"X-Snapshot-SHA256":spec["snapshot_sha256"],
+            "Cache-Control":"private, no-store","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; sandbox"})
 
     @api.post("/molecular-comparisons")
     async def compare(rid:UUID,body:PairRequest,request:Request):

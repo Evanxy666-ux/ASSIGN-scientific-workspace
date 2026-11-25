@@ -70,3 +70,5 @@ A successful backend execution does not constitute a successful user-facing work
 
 ## Browser and independent release review
 Start at the regular homepage in visible Chrome. Record inputs, controls, repeated selections, actual tasks, source receipts, download hashes, refresh and reopening. Builders provide technical tests separately. An independent reviewer verifies the user journey on a restored candidate and on the released application using separate science caches. Retain honest scientific outcomes for every source, method and environment.
+
+Scientific comparison figures in the workspace, downloaded graphics and research reports must identify the same immutable result, molecule order, display precision, units and rendering specification. Show exact identity, unresolved stereochemistry and a confirmed mismatch as distinct outcomes.

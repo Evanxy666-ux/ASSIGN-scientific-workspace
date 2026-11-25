@@ -97,7 +97,8 @@ def recover(original, authority, authority_key):
         raise ValueError("RECOVERY_CONNECTIVITY_CONFLICT")
     if not target.HasSubstructMatch(source, useChirality=True):
         raise ValueError("RECOVERY_EXISTING_STEREO_CONFLICT")
-    return describe(authority) | {"grade":"C", "score_link_status":"NO_VERIFIED_SCORED_IDENTITY"}
+    return describe(authority) | {"grade":"C", "score_link_status":"NO_VERIFIED_SCORED_IDENTITY",
+                                  "assay_link_status":"NO_VERIFIED_TESTED_STEREOISOMER"}
 
 
 def prepare(item, method):
@@ -131,6 +132,23 @@ def pair(left, right):
 
 def dispatch(job):
     op = job["op"]
+    if op == "depictions":
+        from rdkit.Chem.Draw import rdMolDraw2D
+        from rdkit.Chem import rdDepictor
+        if not 1 <= len(job["structures"]) <= 4:
+            raise ValueError("DEPICTION_LIMIT")
+        drawings = []
+        for structure in job["structures"]:
+            if not structure:
+                drawings.append(None)
+                continue
+            mol, _ = qualified_mol(structure)
+            rdDepictor.Compute2DCoords(mol)
+            drawer = rdMolDraw2D.MolDraw2DSVG(480, 290)
+            rdMolDraw2D.PrepareAndDrawMolecule(drawer, mol)
+            drawer.FinishDrawing()
+            drawings.append(drawer.GetDrawingText())
+        return {"drawings": drawings, "rdkit_version": rdBase.rdkitVersion}
     if op == "sdf":
         return {"rows":sdf_rows(base64.b64decode(job["encoded"],validate=True))}
     if op == "inspect":

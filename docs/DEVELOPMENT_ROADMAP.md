@@ -11,3 +11,5 @@ After the submission window and a separate request, create a development branch 
 Each issue requires its own acceptance evidence. No issue in this list is executed automatically after the source-freeze handoff.
 
 Independent review and release acceptance follow AGENTS.md and docs/UNIFIED_WORKSPACE.md. Record real Chrome journeys, research outcomes, source coverage, and restoration evidence for each release.
+
+M1.8 release completion continues on the M1.8 branch. Record RC0–RC8 and Gate A–H outcomes alongside the existing 59 handoff items. Candidate user records retain independent lineage and an exercised restore path. Production starts its own scientific acceptance records.

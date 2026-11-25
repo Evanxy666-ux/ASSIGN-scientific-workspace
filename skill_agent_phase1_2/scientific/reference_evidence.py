@@ -2,6 +2,7 @@
 import hashlib
 import json
 import re
+from pathlib import Path
 
 from .discovery_literature import names_of, objectives, retrieve
 from .discovery_pharmacology import discover_references
@@ -9,6 +10,13 @@ from .public_evidence_transport import PublicFetchError, Transport
 
 DISCOVERY_VERSION = "PUBLIC_EVIDENCE_DISCOVERY_V4"
 UNIPROT = re.compile(r"(?:[OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9](?:[A-Z][A-Z0-9]{2}[0-9]){1,2})")
+
+
+def strategy_pin():
+    # Include normalized source bytes so deployments using different native line endings agree.
+    source = Path(__file__).with_name("discovery_literature.py").read_text(encoding="utf8")
+    return {"strategy":DISCOVERY_VERSION, "ranking":"PUBLICATIONS_TARGET_ASSAY_EVIDENCE_V4",
+            "literature_source_sha256":hashlib.sha256(source.encode()).hexdigest()}
 
 
 def evidence_changes(before, after):
@@ -47,7 +55,7 @@ def discover(accession, objective, transport, *, species=None, stages=("literatu
     progress = progress or (lambda stage, info: None)
     out = {"method":DISCOVERY_VERSION,"papers":[],"references":[],"queries":[],"sources":[],
            "sentinels":[],"provisional_evidence":[],"target":{},"limitations":[],"coverage":{},"funnel":{},
-           "paper_inventory":[],"outcomes":{},"source_errors":[]}
+           "paper_inventory":[],"outcomes":{},"source_errors":[], "phase_receipts":[], "strategy_pin":strategy_pin()}
     def fetch(source, url, raw):
         try:
             # Archived endpoints retain their research-local transport protocol.
@@ -68,6 +76,10 @@ def discover(accession, objective, transport, *, species=None, stages=("literatu
             return (b"" if raw else {}),{}
     def read(source,url):
         return fetch(source,url,False)
+    def stage(name):
+        if hasattr(transport, "work_stage"):
+            transport.work_stage = name
+    stage("target")
     progress("TARGET_IDENTIFICATION",{})
     protein,receipt=read("uniprot",f"https://rest.uniprot.org/uniprotkb/{accession}.json")
     organism=protein.get("organism") or {}
@@ -88,16 +100,21 @@ def discover(accession, objective, transport, *, species=None, stages=("literatu
                        if record.get("database")=="ChEMBL" and re.fullmatch(r"CHEMBL[0-9]+", record.get("id",""))})}
     out["outcomes"]["target"]="VERIFIED"
     if "literature" in stages:
+        stage("literature")
         progress("LITERATURE_RETRIEVAL",{"target":accession})
         retrieve(out,names,wanted,read,lambda s,u:fetch(s,u,True))
         out["outcomes"]["literature"]=("LITERATURE_AVAILABLE" if out["papers"] else
                                       "SOURCE_UNAVAILABLE" if out["source_errors"] else "ZERO_ELIGIBLE_PUBLICATIONS")
     if "references" in stages:
+        stage("references")
         progress("ACTIVITY_RETRIEVAL",{"target":accession})
         available = getattr(transport, "remaining", None)
         discover_references(out,wanted,read,progress,
                             remaining=(lambda: available("chembl")) if available else (lambda: 42),
                             update=getattr(transport, "phase", None)=="update")
+        out["phase_receipts"].append({"stage":"reference_discovery","target_mapping":out["coverage"].get("target_resolution",[]),
+                                      "activity_pages":out["coverage"].get("activity_pages",[]),
+                                      "stop_reason":out["coverage"].get("reference_stop","AVAILABLE_EVIDENCE_REVIEWED")})
         out["outcomes"]["references"]=("PENDING_LOCAL_CHEMISTRY" if out["references"] else
             "BUDGET_EXHAUSTED" if out["coverage"].get("reference_stop")=="REQUEST_BUDGET_EXHAUSTED"
             or any(e["source"]=="chembl" and e["code"]=="REQUEST_BUDGET_EXHAUSTED" for e in out["source_errors"])

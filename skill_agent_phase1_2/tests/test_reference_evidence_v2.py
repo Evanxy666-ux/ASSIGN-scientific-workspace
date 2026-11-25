@@ -252,6 +252,7 @@ class BudgetTests(TestCase):
 
     def test_independent_per_source_caps(self):
         with TemporaryDirectory() as temp:
+            (Path(temp)/"release-budget.json").write_text(json.dumps({"mode":"formal_validation"}))
             t=net.DiscoveryTransport(temp,journey="one",run_id="job")
             rows=[{"source":"uniprot","journey":"one","phase":"initial"}]*5
             with self.assertRaisesRegex(net.PublicFetchError,"REQUEST_BUDGET_EXHAUSTED"):
@@ -264,6 +265,7 @@ class BudgetTests(TestCase):
 
     def test_recovery_cannot_expand_the_environment_source_or_shared_reserve(self):
         with TemporaryDirectory() as temp:
+            (Path(temp)/"release-budget.json").write_text(json.dumps({"mode":"formal_validation"}))
             t=net.DiscoveryTransport(temp,journey="study",run_id="job",phase="recovery")
             rows=[{"source":"chembl","journey":"study","phase":"update"}]*16
             self.assertEqual(t._allowance(rows,"chembl"),24)
