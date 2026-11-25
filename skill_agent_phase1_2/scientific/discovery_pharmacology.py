@@ -64,7 +64,7 @@ def reject_reason(row, target, species):
     return None
 
 
-def discover_references(out, wanted, read, progress, *, remaining=lambda: 42, update=False):
+def discover_references(out, wanted, read, progress, *, remaining=lambda: 42, update=False, cache=(frozenset(), None)):
     target = out["target"]
     acc, species = target["accession"], target["species"]
     coverage, funnel = out["coverage"], out["funnel"]
@@ -74,6 +74,10 @@ def discover_references(out, wanted, read, progress, *, remaining=lambda: 42, up
 
     def room():
         return max(0, remaining()-floor)
+
+    cached_urls, cached_details = cache
+    def readable(url, minimum=1):
+        return url in cached_urls or room() >= minimum
 
     def check_target(t):
         return (t.get("organism")==species and t.get("target_type")=="SINGLE PROTEIN"
@@ -89,7 +93,7 @@ def discover_references(out, wanted, read, progress, *, remaining=lambda: 42, up
                         "sha256":stamp.get("sha256"),"verified":item.get("target_chembl_id")==cross[0] and check_target(item)})
         if mapping[-1]["verified"]:
             targets = exact = [item]
-    if not exact and room():
+    if not exact and readable(endpoint("target", {"target_components__accession":acc,"limit":20})):
         if mapping:
             progress("INTERNAL_RECOVERY", {"stage":"target_mapping","method":"ACCESSION_SEARCH"})
             out.setdefault("phase_receipts", []).append({"stage":"internal_recovery","reason":"CROSS_REFERENCE_NOT_VERIFIED",
@@ -108,13 +112,14 @@ def discover_references(out, wanted, read, progress, *, remaining=lambda: 42, up
         out["limitations"].append(reason)
         return
     tid = target["chembl_id"] = exact[0]["target_chembl_id"]
-    if not room():
+    if not room() and not cached_urls:
         coverage.update(reference_stop="REQUEST_BUDGET_EXHAUSTED",stopped_stage="ACTIVITY_RETRIEVAL")
         out["limitations"].append("ACTIVITY_UNOBSERVED_NO_REMAINING_ALLOWANCE")
         return
     mech, rec = ({},{})
-    if room()>=8:
-        mech, rec = read("chembl", endpoint("mechanism", {"target_chembl_id":tid, "limit":100}))
+    mechanism_url = endpoint("mechanism", {"target_chembl_id":tid, "limit":100})
+    if readable(mechanism_url, 8):
+        mech, rec = read("chembl", mechanism_url)
     actions = defaultdict(list)
     for record in mech.get("mechanisms",[]):
         mid = record.get("molecule_chembl_id") or ""
@@ -127,9 +132,9 @@ def discover_references(out, wanted, read, progress, *, remaining=lambda: 42, up
     cue = ("inhibition" if "ENZYME_INHIBITION" in wanted else "antagonist" if "ANTAGONIST" in wanted
            else "inverse agonist" if "INVERSE_AGONIST" in wanted else "agonist" if "AGONIST" in wanted else "activity")
     focused, focused_stamp = ({}, {})
-    if room()>=5:
-        focused, focused_stamp = read("chembl", endpoint("assay", {"target_chembl_id":tid,"description__icontains":cue,
-                                                                   "confidence_score":9,"limit":20}))
+    assay_url = endpoint("assay", {"target_chembl_id":tid,"description__icontains":cue,"confidence_score":9,"limit":20})
+    if readable(assay_url, 5):
+        focused, focused_stamp = read("chembl", assay_url)
     selected_assays = [a["assay_chembl_id"] for a in focused.get("assays",[]) if a.get("target_chembl_id")==tid
                        and IDENTIFIER.fullmatch(a.get("assay_chembl_id") or "")][:20]
     base = {"target_chembl_id":tid, "limit":200}
@@ -186,7 +191,7 @@ def discover_references(out, wanted, read, progress, *, remaining=lambda: 42, up
     for label,filters in branches:
         # A first activity page plus a molecule, assay and document batch is
         # the smallest useful evidence chain. Keep the latter batches reserved.
-        if room() <= 3 and pages:
+        if pages and not readable(endpoint("activity", {**base, **filters, "offset":0}), 4):
             unvisited.append(label)
             continue
         page(label,filters,0)
@@ -209,31 +214,43 @@ def discover_references(out, wanted, read, progress, *, remaining=lambda: 42, up
                               "unique_activity_rows":len(seen),"page_count":len(pages),
                               "truncated":any(isinstance(p["available"],int) and p["offset"]+p["returned"]<p["available"] for p in pages)}
     preferred=set(wanted)
+    def priority(mid):
+        rows = groups[mid]
+        functional = any(hit_text({}, row, wanted) & preferred for row, _ in rows)
+        curated = any(a["action"] in preferred and a["references"] for a in actions.get(mid, ()))
+        return 0 if functional else 1 if curated else 2
+
     def order(mid):
-        rows=groups[mid]
-        functional=any(hit_text({},row,wanted)&preferred for row,_ in rows)
-        evidence_actions = any(a["action"] in preferred and a["references"] for a in actions.get(mid, ()))
-        return (not (evidence_actions or functional), not evidence_actions,
-                not any(row.get("molecule_pref_name") for row,_ in rows),
-                -len({row.get("document_chembl_id") for row,_ in rows}),mid)
-    # Give distinct experimental series a first look before admitting several
-    # analogues from the same publication/assay. Rank within each series by evidence.
-    series = {}
-    for mid in sorted(groups,key=order):
-        records=groups[mid]
-        strongest=min(records,key=lambda pair:(not bool(hit_text({},pair[0],wanted)&preferred),
-                      pair[0].get("assay_type")!="F",str(pair[0].get("activity_id"))))[0]
-        family=(strongest.get("document_chembl_id"), strongest.get("assay_chembl_id"))
-        series.setdefault(family,[]).append(mid)
-    candidates=[]
-    # With little budget use at most one page of molecule, assay and document detail.
-    max_candidates=12 if room()<8 else 24
-    while len(candidates)<max_candidates and any(series.values()):
-        heads=sorted([values for values in series.values() if values],key=lambda group:order(group[0]))
-        for values in heads:
-            if len(candidates)>=max_candidates:
-                break
-            candidates.append(values.pop(0))
+        rows = groups[mid]
+        return (not any(row.get("molecule_pref_name") for row, _ in rows),
+                -len({row.get("document_chembl_id") for row, _ in rows}), mid)
+
+    # Diversify experimental series within each evidence tier. A background assay
+    # from a new publication must not displace direct objective-specific experiments.
+    strata = defaultdict(dict)
+    for mid in sorted(groups, key=order):
+        strongest = min(groups[mid], key=lambda pair:(
+            not bool(hit_text({}, pair[0], wanted) & preferred),
+            pair[0].get("assay_type") != "F", str(pair[0].get("activity_id"))))[0]
+        series_key = (strongest.get("document_chembl_id"), strongest.get("assay_chembl_id"))
+        strata[priority(mid)].setdefault(series_key, []).append(mid)
+    candidates = []
+    # Cached activity pages and identity detail remain usable even when external
+    # grants are nearly exhausted. New detail batches still require real grants.
+    max_candidates = 24 if (room() >= 8 or any(p.get("response_sha256") and
+        endpoint("activity", {**base, **p["filters"], "offset":p["offset"]}) in cached_urls for p in pages)) else 12
+    tier_receipts = []
+    for rank, series in sorted(strata.items()):
+        before = len(candidates)
+        count = sum(len(items) for items in series.values())
+        while len(candidates) < max_candidates and any(series.values()):
+            for values in sorted((v for v in series.values() if v), key=lambda v:order(v[0])):
+                if len(candidates) == max_candidates:
+                    break
+                candidates.append(values.pop(0))
+        tier_receipts.append({"tier":("OBJECTIVE_EXPERIMENT","CURATED_ACTION","OTHER_MEASUREMENT")[rank],
+                              "eligible":count,"selected":len(candidates)-before})
+    coverage["detail_selection"] = tier_receipts
     funnel.update(activity_records=total,unique_activity_records=len(seen),unique_molecules=len(raw_ids),
                   target_species_rows=sum(r.get("target_chembl_id")==tid and r.get("target_organism")==species for r in seen.values()),
                   eligible_measurement_rows=sum(map(len,groups.values())),eligible_measurement_molecules=len(groups),
@@ -251,6 +268,12 @@ def discover_references(out, wanted, read, progress, *, remaining=lambda: 42, up
     def details(resource, plural, key, identifiers, available=None, reserve=0):
         requested=sorted({i for i in identifiers if IDENTIFIER.fullmatch(i or "")})
         mapping={i:item for i,item in (available or {}).items() if i in requested}
+        reused = {}
+        if cached_details:
+            reused, receipts = cached_details(resource, set(requested).difference(mapping))
+            mapping.update(reused)
+            recorded = {(r.get("url"),r.get("sha256")) for r in out["sources"]}
+            out["sources"].extend(r for r in receipts if (r.get("url"),r.get("sha256")) not in recorded)
         ids=[i for i in requested if i not in mapping]
         for start in range(0,len(ids),12):
             if room()<=reserve:
@@ -260,7 +283,7 @@ def discover_references(out, wanted, read, progress, *, remaining=lambda: 42, up
             for item in data.get(plural,[]):
                 if item.get(key) in chunk:
                     mapping[item[key]]=(item,stamp["sha256"])
-        detail_log.append({"resource":resource,"requested_ids":len(requested),"resolved_ids":len(mapping),
+        detail_log.append({"resource":resource,"requested_ids":len(requested),"resolved_ids":len(mapping),"cached_detail_objects":len(reused),
                            "unresolved_ids":[i for i in requested if i not in mapping]})
         return mapping
     molecules=details("molecule","molecules","molecule_chembl_id",candidates,reserve=2)

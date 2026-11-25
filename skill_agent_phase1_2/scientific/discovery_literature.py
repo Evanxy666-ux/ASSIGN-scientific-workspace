@@ -161,10 +161,103 @@ def study_evidence(paper, abstract, names):
     return labels, supported
 
 
-def classify(paper, abstract, names, wanted):
+# Signals below prioritize original measurements; independent review determines scientific labels.
+_ACTION = {"ANTAGONIST":r"\bantagoni|\bblockad[ei]|\bblockers?\b",
+           "INVERSE_AGONIST":r"\binverse agoni|\bnegative intrinsic efficacy",
+           "AGONIST":r"(?<!inverse )(?<!partial )\bagonis",
+           "PARTIAL_AGONIST":r"\bpartial agoni",
+           "ENZYME_INHIBITION":r"\binhibi", "GENERAL":r"\bligand|\bbind|\baffinit"}
+_MATERIAL = re.compile(r"\b(?:new |these |the |tested |selected |synthesized |novel )?(?:compounds?|derivatives?|"
+                       r"analog(?:ue)?s?|antagonists?|agonists?|inhibitors?|ligands?|sulfonamides?)\b", re.I)
+_NUMERIC = re.compile(r"\b(?:p?k[iabd]|pA2|[IE]C\s*50)\b.{0,45}?\d"
+                      r"|\d(?:[.,]\d+)?\s*(?:[npµμu]M\b|[npµμu]mol\b|nanomolar|micromolar)", re.I)
+_WET = re.compile(r"\b(?:assay(?:s|ed)?|measur(?:ed|ements?)|test(?:ed|ing)|evaluated|synthesi[sz]ed|"
+                  r"characteri[sz]ed|in vitro|recombinant|purified|transfect(?:ed|ants?)|express(?:ed|ing)|"
+                  r"radioligand|stopped.flow|cataly[sz]ed|membrane preparations|intrinsic efficacy|"
+                  r"concentration.response|functional response|transfected cells)\b", re.I)
+_COMPUTED = re.compile(r"\b(?:model(?:l?ing)?|predicted|prediction|in silico|virtual screening|docking)\b",re.I)
+_ASSAY_CONTEXT = re.compile(r"\b(?:enzyme|receptor|iso(?:form|enzyme)|protein|ligand|binding|affinity|"
+                            r"inhibit|antagoni|potenc|activit|affinit|selectiv|efficac|enzyme kinetics)",re.I)
+
+
+def target_variants(names, species):
+    """Generate equivalent typography and an explicitly human-prefixed subtype abbreviation."""
+    names = query_names(names)
+    variants = list(names)
+    for name in names:
+        greek = re.match(r"^(alpha|beta|gamma|delta)[ -]?(\d+)[ -](.+)$", name, re.I)
+        if greek:
+            word, subtype, receptor = greek.groups()
+            symbol = {"alpha":"α","beta":"β","gamma":"γ","delta":"δ"}[word.lower()]
+            variants.append(f"{symbol}{subtype}-{receptor}")
+            suffix = receptor.split()
+            if len(suffix) > 1 and suffix[-1].casefold() == "receptor":
+                variants.append(f"{symbol}{subtype}"+"".join(w[0].upper() for w in suffix))
+        isoform = re.fullmatch(r"([a-zA-Z]+(?: [a-zA-Z]+)+) ([IVX]{1,5})",name)
+        if isoform and species=="Homo sapiens":
+            family,number=isoform.groups()
+            variants.append("h"+"".join(w[0].upper() for w in family.split())+" "+number)
+    return list(dict.fromkeys(variants))
+
+
+def objective_experiment(paper, abstract, names, wanted, species):
+    title = paper["title"]
+    chunks = [("title",0,title)]+[("abstract",i,t) for i,t in enumerate(
+        re.split(r"(?<=[.!?])\s+(?=[A-Z0-9])",abstract)) if t]
+    title_anchor = bool(phrases_in(title,names))
+    title_direction = any(re.search(_ACTION[k],title,re.I) for k in wanted)
+    locations=[]
+    human = species=="Homo sapiens"
+    for index,(field,num,chunk) in enumerate(chunks):
+        if _INDIRECT.search(chunk) or not _ASSAY_CONTEXT.search(chunk):
+            continue
+        # Numeric or measured values must be tied to targeted experimental text.
+        # Calculations, cohort outcomes and background alone do not qualify.
+        if _COMPUTATION.search(chunk) or _COMPUTED.search(chunk):
+            continue
+        prior = chunks[index-1][2] if field=="abstract" and index>=1 else ""
+        here = phrases_in(chunk,names)
+        neighboring = phrases_in(prior,names)
+        if not (here or (neighboring and re.search(r"\b(?:these|this|the) (?:isoforms?|enzymes?|receptors?|compounds?|inhibitors?|ligands?)\b", chunk,re.I))):
+            continue
+        context=prior+" "+chunk
+        direction = any(re.search(_ACTION[k],chunk,re.I) for k in wanted)
+        if not direction:
+            direction = (any(re.search(_ACTION[k],prior,re.I) for k in wanted) and bool(neighboring)
+                         or title_anchor and title_direction)
+        direction_terms = "|".join(_ACTION[k] for k in wanted)
+        if re.search(r"(?:in the presence of|as (?:an? )?(?:control|tracer)|(?:control|tracer) (?:ligand )?was)"
+                     r".{0,55}(?:"+direction_terms+r")",chunk,re.I):
+            continue
+        if not direction or not _MATERIAL.search(context) or not _WET.search(context):
+            continue
+        if not (_NUMERIC.search(chunk) or (_TARGET_ASSAY.search(chunk) and _EXPERIMENT.search(chunk))):
+            continue
+        species_anchor = False
+        if species:
+            species_anchor = (bool(re.search(r"\bhuman\b",context,re.I)) or
+                              any(a.startswith("h") and a in context for a in here+neighboring)) if human else species.casefold() in context.casefold()
+        locations.append({"field":field,"sentence_index":num,"species_in_context":species_anchor,
+                          "explicit_target_in_sentence":bool(here),"numeric_measurement":bool(_NUMERIC.search(chunk))})
+    return locations
+
+
+def focused_query_terms(wanted, *, pubmed=False):
+    terms = {"ANTAGONIST":("antagonist","antagonism","blockade"),"INVERSE_AGONIST":("inverse agonist","inverse agonism","intrinsic efficacy"),
+             "AGONIST":("agonist","agonism"),"PARTIAL_AGONIST":("partial agonist","partial agonism"),
+             "ENZYME_INHIBITION":("inhibition","inhibitor","inhibitors"),"GENERAL":("ligand","binding")}
+    experiments=("binding affinity","functional assay","radioligand","Ki","IC50","potency",
+                 "structure-activity","enzyme inhibition","inhibitory activity")
+    def disjunction(words):
+        return "("+" OR ".join((f'"{w}"[Title/Abstract]' if pubmed else f'TITLE_ABS:"{w}"')
+                               for w in dict.fromkeys(words))+")"
+    return disjunction(w for k in wanted for w in terms[k])+" AND "+disjunction(experiments)
+
+
+def classify(paper, abstract, names, wanted, species=None):
     title = paper["title"].casefold()
     text = title + " " + abstract.casefold()
-    names = query_names(names)
+    names = target_variants(names,species)
     title_hits = phrases_in(title, names)
     abstract_hits = phrases_in(abstract, names)
     tags = []
@@ -185,6 +278,8 @@ def classify(paper, abstract, names, wanted):
             tags.append(tag)
     study_types, assay_locations = study_evidence(paper, abstract, names)
     review = "REVIEW" in study_types
+    objective_locations = [] if review else objective_experiment(paper, abstract, names, wanted, species)
+    experimental_species = any(loc["species_in_context"] for loc in objective_locations)
     direct = bool(set(wanted) & set(directions))
     title_target = bool(title_hits)
     target_qualified = bool(title_hits or abstract_hits)
@@ -196,15 +291,18 @@ def classify(paper, abstract, names, wanted):
                                    "objective_mention":direct, "objective_in_title":title_direction,
                                    "target_in_title":title_target, "quantitative_assay_language":measurement,
                                    "review_or_preprint":review or "PREPRINT" in study_types,
+                                   "objective_experiment_locations":objective_locations,"species_in_objective_experiment":experimental_species,
                                    "target_assay_text_locations":assay_locations, "abstract_available":bool(abstract)})
-    return (not target_qualified, not direct, not bool(assay_locations), background_only, review,
+    return (not target_qualified, review, not experimental_species, not bool(objective_locations),
+            not bool(assay_locations), not direct, background_only,
             "COMPUTATIONAL_EVIDENCE_ONLY_IN_AVAILABLE_TEXT" in study_types, not assay_language,
             not title_direction, not title_target, not measurement, "SAR" not in tags,
             paper.get("pmid") or paper.get("doi") or "")
 
 
 def retrieve(out, names, wanted, read, read_raw):
-    names = query_names(names)
+    species = (out.get("target") or {}).get("species")
+    names = target_variants(names, species)
     if not names:
         raise ValueError("NO_UNAMBIGUOUS_PUBLIC_TARGET_TERMS")
     terms = "(" + " OR ".join(f'TITLE_ABS:"{name}"' for name in names[:8]) + ")"
@@ -214,6 +312,12 @@ def retrieve(out, names, wanted, read, read_raw):
                ("Mechanism and selectivity", f"{terms} AND {objective} AND (selectivity OR mechanism OR efficacy)"),
                ("Structural evidence", f'{terms} AND (crystal OR "cryo-EM") AND ligand'),
                ("Background", f"{terms} AND (polymorphism OR disease)")]
+    primary = f"{terms} AND {focused_query_terms(wanted)}"
+    if species=="Homo sapiens":
+        primary += ' AND TITLE_ABS:"human"'
+    elif species:
+        primary += f' AND TITLE_ABS:"{species}"'
+    queries.insert(0, ("Objective-specific experimental pharmacology", primary))
     papers, identifiers = {}, {}
 
     def admit(item, abstract, query_name):
@@ -255,7 +359,7 @@ def retrieve(out, names, wanted, read, read_raw):
 
     for name, query in queries:
         cursor = "*"
-        for page in range(1, 2 if name == "Background" else 3):
+        for page in range(1, 2 if name in {"Background","Objective-specific experimental pharmacology"} else 3):
             params = {"query":query,"format":"json","resultType":"core","pageSize":20,"cursorMark":cursor}
             result, receipt = read("europepmc", EP + urlencode(params))
             records = result.get("resultList", {}).get("result", [])
@@ -280,7 +384,12 @@ def retrieve(out, names, wanted, read, read_raw):
             cursor = next_cursor
 
     target = "(" + " OR ".join(f'"{n}"[Title/Abstract]' for n in names[:6]) + ")"
-    query = f"{target} AND {objective} AND (potency OR assay OR affinity OR selectivity)"
+    query = f"{target} AND {focused_query_terms(wanted, pubmed=True)}"
+    if species=="Homo sapiens":
+        query += ' AND (humans[MeSH Terms] OR human[Title/Abstract])'
+    elif species:
+        query += f' AND "{species}"[Title/Abstract]'
+    query += " NOT (Review[Publication Type] OR Meta-Analysis[Publication Type])"
     data, rec = read("pubmed", NCBI+"esearch.fcgi?"+urlencode(
         {"db":"pubmed","term":query,"sort":"relevance","retmode":"json","retmax":25}))
     result = data.get("esearchresult", {})
@@ -314,11 +423,11 @@ def retrieve(out, names, wanted, read, read_raw):
                            "publication_types":[p.text for p in article.findall("PublicationTypeList/PublicationType")],
                            "evidence_level":"ABSTRACT" if abstract else "BIBLIOGRAPHIC","response_sha256":rec.get("sha256")},
                           abstract,"PubMed direct")
-    ranked = sorted(papers.values(), key=lambda pair: classify(pair[0], pair[1], names, wanted))
+    ranked = sorted(papers.values(), key=lambda pair: classify(pair[0], pair[1], names, wanted, species))
     out["paper_inventory"] = [p for p,_ in ranked]
     eligible = [p for p in out["paper_inventory"] if p["ranking_evidence"]["target_qualified"]]
     out["papers"] = eligible[:30]
     out["screened_count"] = len(papers)
     out["literature_selection"] = {"screened":len(papers),"retained":len(out["papers"]),
                                   "eligible":len(eligible), "target_not_verified_in_text":len(papers)-len(eligible),
-                                  "rule":"PUBLICATIONS_TARGET_ASSAY_EVIDENCE_V4","coverage":"BOUNDED_SEARCH"}
+                                  "rule":"PUBLICATIONS_OBJECTIVE_EXPERIMENT_V5","coverage":"BOUNDED_SEARCH"}

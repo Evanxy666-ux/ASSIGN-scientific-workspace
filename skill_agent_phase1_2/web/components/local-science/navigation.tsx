@@ -61,7 +61,7 @@ export function destination(view:View,study:string,changes:Record<string,string|
   for(const [key,val] of Object.entries(changes))if(val)query.set(key,val);else query.delete(key);
   return path+'?'+query.toString();
 }
-export function Navigation({view,study,studyName,t,en,onLanguage,onStudies,children}:{view:View;study:string;studyName?:string;t:Translate;en:boolean;onLanguage:()=>void;onStudies:()=>void;children:ReactNode}){
+export function Navigation({view,study,studyName,resolvingStudy=false,t,en,onLanguage,onStudies,children}:{view:View;study:string;studyName?:string;resolvingStudy?:boolean;t:Translate;en:boolean;onLanguage:()=>void;onStudies:()=>void;children:ReactNode}){
   useSearch();
   const [open,setOpen]=useState(false);
   const menu=useRef<HTMLButtonElement>(null),drawer=useRef<HTMLElement>(null);
@@ -78,15 +78,19 @@ export function Navigation({view,study,studyName,t,en,onLanguage,onStudies,child
     }
     window.addEventListener('keydown',key);return()=>{document.body.style.overflow=previous;window.removeEventListener('keydown',key);};
   },[open]);
+  // Wait for study authorization before exposing links that would otherwise drop its ID on reload.
+  const link = (item:View) => resolvingStudy
+    ? {role:'link' as const,'aria-disabled':true as const,tabIndex:-1}
+    : {href:destination(item,study)};
   const groups:View[][]=[['overview','cases','tasks','research','workflow'],['candidates','nominations'],['constructs','interactions','admet'],['target-fishing','syncraft'],['reports','evidence'],['history','literature','approvals','replay','system']];
   return <div className="research-shell"><a href="#main" className="skip-link">{t('跳到内容','Skip to content')}</a>
     {open&&<button className="research-scrim" aria-label={t('关闭菜单','Close navigation')} onClick={()=>{setOpen(false);menu.current?.focus();}}/>}
     <aside className={'research-nav '+(open?'is-open':'')} id="research-navigation" ref={drawer}>
-      <div className="research-brand"><a href={destination('overview',study)}>ASSIGN<span>Scientific Workspace</span></a><button className="research-close" onClick={()=>{setOpen(false);menu.current?.focus();}} aria-label={t('关闭菜单','Close navigation')}>×</button></div>
-      <nav aria-label={t('科研导航','Research navigation')}>{groups.map(group=><div className="unified-nav-group" key={group[0]}>{group.map(item=><a key={item} href={destination(item,study)} aria-current={view===item?'page':undefined}><Icon name={routes[item][2]} size={17}/>{label(item,t)}</a>)}</div>)}</nav>
+      <div className="research-brand"><a {...link('overview')}>ASSIGN<span>Scientific Workspace</span></a><button className="research-close" onClick={()=>{setOpen(false);menu.current?.focus();}} aria-label={t('关闭菜单','Close navigation')}>×</button></div>
+      <nav aria-busy={resolvingStudy} aria-label={t('科研导航','Research navigation')}>{groups.map(group=><div className="unified-nav-group" key={group[0]}>{group.map(item=><a key={item} {...link(item)} aria-current={view===item?'page':undefined}><Icon name={routes[item][2]} size={17}/>{label(item,t)}</a>)}</div>)}</nav>
     </aside><div className="research-main"><header className="research-topbar">
       <button className="research-menu" ref={menu} aria-label={t('打开菜单','Open navigation')} aria-controls="research-navigation" aria-expanded={open} onClick={()=>setOpen(true)}>☰</button>
       <span className="context-crumb">{studyName??t('科研工作区','Research')} <span aria-hidden="true">/</span> <b>{label(view,t)}</b></span>
-      <div className="context-controls"><button onClick={onStudies}>{t('全部研究','Studies')}</button><a href={destination('system',study)}>{t('工具状态','Local tools')}</a><button onClick={onLanguage} lang={en?'zh-CN':'en'}>{en?'中文':'English'}</button></div>
+      <div className="context-controls"><button onClick={onStudies}>{t('全部研究','Studies')}</button><a {...link('system')}>{t('工具状态','Local tools')}</a><button onClick={onLanguage} lang={en?'zh-CN':'en'}>{en?'中文':'English'}</button></div>
     </header><main id="main" tabIndex={-1}>{children}</main></div></div>;
 }

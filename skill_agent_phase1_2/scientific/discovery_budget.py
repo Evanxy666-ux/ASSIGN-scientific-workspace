@@ -30,6 +30,15 @@ def policy(root):
         data = {"mode": "formal_validation" if any(not r.get("budget_mode") for r in previous) else "product"}
     if not isinstance(data, dict) or data.get("mode") not in MODES:
         raise ValueError("INVALID_DISCOVERY_BUDGET_POLICY")
+    caps = data.get("source_package_target_caps", {})
+    if not isinstance(caps, dict):
+        raise ValueError("INVALID_SOURCE_PACKAGE_TARGET_CAPS")
+    for wallet, source_limits in caps.items():
+        if wallet not in OPENING or wallet.endswith(".reserve") or not isinstance(source_limits, dict):
+            raise ValueError("INVALID_SOURCE_PACKAGE_TARGET_CAPS")
+        for source, ceiling in source_limits.items():
+            if source not in SOURCE or type(ceiling) is not int or not 0 <= ceiling <= SOURCE[source]:
+                raise ValueError("INVALID_SOURCE_PACKAGE_TARGET_CAPS")
     return data
 
 
@@ -116,7 +125,8 @@ def allowance(root, rows, binding, journey, run_id, source, package, detail=None
     if source not in SOURCE:
         return 0
     mode, phase = binding["mode"], binding["phase"]
-    if policy(root)["mode"] != mode:
+    current = policy(root)
+    if current["mode"] != mode:
         return 0
     if mode == "product":
         task_rows = [r for r in rows if r.get("budget_mode") == mode and r["journey"] == journey
@@ -127,6 +137,17 @@ def allowance(root, rows, binding, journey, run_id, source, package, detail=None
     release = [r for r in rows if r.get("budget_mode") != "product"]
     source_used = sum(r["source"] == source for r in release)
     limits = [240 - len(release), SOURCE[source] - source_used]
+    # A release wallet may reserve a scarce official source across authenticated
+    # journeys. Failed attempts, redirects and retries are already ledger rows.
+    caps = current.get("source_package_target_caps", {})
+    target = binding.get("target")
+    if caps and target is None and any(k.startswith(package+".") for k in caps):
+        return 0
+    source_cap = caps.get(f"{package}.{target}", {}).get(source)
+    if source_cap is not None:
+        charged = sum(r.get("budget_mode") == mode and r.get("budget_target") == target
+                      and r.get("work_package") == package and r["source"] == source for r in release)
+        limits.append(source_cap - charged)
     if mode == "candidate_rc":
         rc = [r for r in release if r.get("budget_mode") == mode]
         grants, _ = current_limits(root)

@@ -242,6 +242,55 @@ class DiscoveryTransport:
             rows = json.loads(ledger.read_bytes()) if ledger.exists() else []
         return self._allowance(rows,source)
 
+    def cached_receipts(self, source):
+        """Successful public responses eligible for reuse in this research and phase."""
+        self.check()
+        ledger = self.environment / "requests.json"
+        with lock(self.environment / "requests.lock"):
+            rows = json.loads(ledger.read_bytes()) if ledger.exists() else []
+        return [r for r in rows if r["journey"] == self.journey and r["source"] == source
+                and r.get("status") in (200, 304) and r.get("sha256")
+                and (self.phase in ("initial", "recovery") or r["run_id"] == self.run_id)]
+
+    def chembl_cache(self):
+        """Index original, research-owned ChEMBL batch responses without scientific conclusions."""
+        receipts = self.cached_receipts("chembl")
+        urls = {r["url"] for r in receipts}
+        batches = []
+        for receipt in reversed(receipts):
+            loc = urlsplit(receipt["url"])
+            if (loc.scheme != "https" or loc.netloc != "www.ebi.ac.uk"
+                    or loc.path not in {"/chembl/api/data/molecule.json", "/chembl/api/data/assay.json",
+                                        "/chembl/api/data/document.json"}):
+                continue
+            resource = loc.path.rsplit("/", 1)[-1].split(".")[0]
+            field = resource + "_chembl_id"
+            query = parse_qs(loc.query)
+            if field + "__in" not in query or set(query) - {field + "__in", "limit"}:
+                continue
+            requested = set(query[field+"__in"][0].split(","))
+            batches.append((resource, field, requested, receipt))
+        def find(resource, requested):
+            found, used = {}, []
+            for kind, field, originally_requested, receipt in batches:
+                missing = requested.difference(found)
+                if not missing:
+                    break
+                if kind != resource or not missing.intersection(originally_requested):
+                    continue
+                raw, stamp = self._cached(receipt)
+                data = json.loads(raw)
+                matched = False
+                for row in data.get({"molecule":"molecules","assay":"assays","document":"documents"}[kind], []):
+                    public_id = row.get(field)
+                    if public_id in missing and public_id in originally_requested:
+                        found[public_id] = (row, stamp["sha256"])
+                        matched = True
+                if matched:
+                    used.append(stamp)
+            return found, used
+        return urls, find
+
     def _cached(self, receipt):
         raw = (self.root / receipt["sha256"]).read_bytes()
         if hashlib.sha256(raw).hexdigest() != receipt["sha256"]:

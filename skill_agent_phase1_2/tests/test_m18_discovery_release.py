@@ -70,6 +70,33 @@ class BudgetCampaigns(TestCase):
             with self.assertRaisesRegex(ValueError,"JOURNEY_NOT_AUTHORIZED"):
                 transport.DiscoveryTransport(root, journey="not-authorized",run_id="new")
 
+    def test_scarce_source_within_each_release_target_counts_failures(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            config(root,"candidate_rc")
+            p=root/budget.CONFIG_FILE
+            data=json.loads(p.read_bytes())
+            data["source_package_target_caps"]={"RC1.primary":{"europepmc":5},"RC1.independent":{"europepmc":5}}
+            p.write_text(json.dumps(data))
+            a=transport.DiscoveryTransport(root,journey="s",run_id="final-primary")
+            b=transport.DiscoveryTransport(root,journey="c",run_id="final-independent")
+            a.work_stage=b.work_stage="literature"
+            rows=[{"budget_mode":"candidate_rc","source":"europepmc","budget_target":target,
+                   "journey":jid,"run_id":"baseline","phase":"initial","work_package":"RC1","status":status}
+                  for target,jid in (("primary","s"),("independent","c")) for status in (200,500,200,304)]
+            (root/"requests.json").write_text(json.dumps(rows))
+            budget.transfer(root,"FINAL_REVIEW.reserve","RC1.primary",3,"protect final verification")
+            budget.transfer(root,"FINAL_REVIEW.reserve","RC1.independent",3,"protect final verification")
+            self.assertEqual(a._allowance(rows,"europepmc"),1)
+            extra={**rows[0],"run_id":"final-primary","status":429}
+            self.assertEqual(a._allowance(rows+[extra],"europepmc"),0)
+            self.assertEqual(b._allowance(rows+[extra],"europepmc"),1)
+            self.assertGreater(a._allowance(rows+[extra],"pubmed"),0)
+            data["source_package_target_caps"]["RC1.primary"]["europepmc"]=True
+            p.write_text(json.dumps(data))
+            with self.assertRaisesRegex(ValueError,"INVALID_SOURCE_PACKAGE_TARGET_CAPS"):
+                a._allowance(rows,"europepmc")
+
     def test_live_reassessment_cannot_substitute_cached_papers(self):
         with TemporaryDirectory() as tmp, patch.object(transport,"build_opener") as op, patch.object(transport.time,"sleep"):
             root=Path(tmp)
@@ -116,8 +143,64 @@ class RecoveryEvidence(TestCase):
                     result["resultList"]["result"][0]["license"]="CC BY 4.0"
                 return result,rec
         result=discover.discover("P12345","ANTAGONIST",Licensed(),stages=["literature"])
-        self.assertEqual(result["strategy_pin"]["strategy"],"PUBLIC_EVIDENCE_DISCOVERY_V4")
+        self.assertEqual(result["strategy_pin"]["strategy"],"PUBLIC_EVIDENCE_DISCOVERY_V5")
         self.assertEqual(result["papers"][0]["abstract_access"]["status"],"LICENSED_TEXT")
         other=discover.discover("P12345","ANTAGONIST",Source(),stages=["literature"])
         self.assertNotIn("abstract",other["papers"][0])
         self.assertEqual(other["papers"][0]["abstract_access"]["status"],"SOURCE_LINK")
+
+class FrozenRevisionTests(TestCase):
+    def test_experimental_objective_same_target_species_compared_to_control_and_prediction(self):
+        from ..scientific.discovery_literature import classify
+        names = ["Example metal enzyme"]
+        def rank(abstract):
+            record={"title":"Ligands of the example metal enzyme","publication_types":[]}
+            return classify(record,abstract,names,["ENZYME_INHIBITION"],"Homo sapiens"),record["ranking_evidence"]
+        original="We tested compound inhibitors against the purified human example metal enzyme and measured Ki = 24 nM."
+        control="We measured Ki = 24 nM at the human example metal enzyme in the presence of a control inhibitor."
+        predicted="Molecular docking predicted Ki = 24 nM for compound inhibitors of the human example metal enzyme."
+        r,e=rank(original)
+        self.assertTrue(e["species_in_objective_experiment"])
+        for other in (control,predicted):
+            lower,diagnostic=rank(other)
+            self.assertFalse(diagnostic["objective_experiment_locations"])
+            self.assertLess(r,lower)
+
+    def test_cross_batch_sources_require_same_research_and_requested_ids(self):
+        import hashlib
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            config(root,"candidate_rc")
+            client=transport.DiscoveryTransport(root,journey="s",run_id="current")
+            url="https://www.ebi.ac.uk/chembl/api/data/molecule.json?molecule_chembl_id__in=CHEMBL1,CHEMBL2&limit=2"
+            data=json.dumps({"molecules":[{"molecule_chembl_id":x} for x in ("CHEMBL1","CHEMBL2","CHEMBL9")]}).encode()
+            digest=hashlib.sha256(data).hexdigest()
+            (client.root/digest).write_bytes(data)
+            (root/"requests.json").write_text(json.dumps([{"journey":"s","source":"chembl","run_id":"initial",
+                                                           "url":url,"sha256":digest,"status":200}]))
+            urls,lookup=client.chembl_cache()
+            self.assertIn(url,urls)
+            found,receipts=lookup("molecule",{"CHEMBL2","CHEMBL9"})
+            self.assertEqual(set(found),{"CHEMBL2"})
+            self.assertFalse(receipts[0]["physical_dispatch"])
+            other=transport.DiscoveryTransport(root,journey="c",run_id="cold")
+            self.assertEqual(other.chembl_cache()[1]("molecule",{"CHEMBL2"}),({},[]))
+            (client.root/digest).write_bytes(b"changed")
+            with self.assertRaisesRegex(transport.PublicFetchError,"CACHE_HASH_MISMATCH"):
+                lookup("molecule",{"CHEMBL2"})
+
+    def test_direct_experimental_series_cannot_be_displaced_by_unrelated_series(self):
+        class ManySeries(Source):
+            def json(self, source, url):
+                doc, receipt=super().json(source,url)
+                if urlsplit(url).path.endswith("/activity.json"):
+                    template=doc["activities"][0]
+                    doc["activities"]=[{**template,"activity_id":i,"molecule_chembl_id":"CHEMBL"+str(300+i),
+                        "assay_chembl_id":"CHEMBL"+str(500+i if i<25 else 601+(i%2)),
+                        "assay_description":"antagonist activity at a receptor" if i>=25 else "binding measurement"}
+                        for i in range(50)]
+                return doc,receipt
+        result=discover.discover("P12345","ANTAGONIST",ManySeries(),stages=["references"])
+        tier=result["coverage"]["detail_selection"]
+        self.assertEqual(tier[0],{"tier":"OBJECTIVE_EXPERIMENT","eligible":25,"selected":24})
+        self.assertEqual(tier[1]["selected"],0)

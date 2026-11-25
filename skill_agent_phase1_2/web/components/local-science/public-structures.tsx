@@ -96,7 +96,7 @@ function StructureLibrary({base,study,t,referenceId}:Props){
       <option value="">{t('全部已导入结构','All imported structures')}</option>
       {data.structural_controls.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label>}
     {selectedReference&&!poses.length&&<p>{t('没有与此参考物完整身份相符的已核验复合物。','No verified complex matches this reference identity.')}</p>}
-    {pose&&<><label>{t('已导入复合物','Imported complex')}<select value={pose.id} onChange={e=>setPose(e.target.value)}>{poses.map(p=><option key={p.id} value={p.id}>{p.label}</option>)}</select></label>
+    {pose&&<><label>{t('已导入复合物','Imported complex')}<select value={pose.id} onChange={e=>setPose(e.target.value)}>{poses.map(p=><option key={p.id} value={p.id}>{p.label}{poses.filter(other=>other.label===p.label).length>1?' · '+(p.qualifications.ligand_identity==='QUALIFIED'?t('已核验配体身份','Verified ligand identity'):t('仅坐标展示','Coordinates only')):''}</option>)}</select></label>
       <PoseArt key={pose.id} p={pose} base={base} study={study} t={t} links={[]}/>
       <p>{pose.accession} · {pose.construct} · {pose.instance.ccd} {pose.instance.auth_chain}{pose.instance.auth_seq_id}</p>
       <a href={'/api/v1'+base+'/poses/'+pose.id+'/coordinates'} download>{t('下载原始 mmCIF','Download deposited mmCIF')}</a>

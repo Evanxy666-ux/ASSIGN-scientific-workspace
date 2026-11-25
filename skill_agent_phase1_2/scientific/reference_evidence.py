@@ -8,15 +8,19 @@ from .discovery_literature import names_of, objectives, retrieve
 from .discovery_pharmacology import discover_references
 from .public_evidence_transport import PublicFetchError, Transport
 
-DISCOVERY_VERSION = "PUBLIC_EVIDENCE_DISCOVERY_V4"
+DISCOVERY_VERSION = "PUBLIC_EVIDENCE_DISCOVERY_V5"
 UNIPROT = re.compile(r"(?:[OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9](?:[A-Z][A-Z0-9]{2}[0-9]){1,2})")
 
 
 def strategy_pin():
     # Include normalized source bytes so deployments using different native line endings agree.
-    source = Path(__file__).with_name("discovery_literature.py").read_text(encoding="utf8")
-    return {"strategy":DISCOVERY_VERSION, "ranking":"PUBLICATIONS_TARGET_ASSAY_EVIDENCE_V4",
-            "literature_source_sha256":hashlib.sha256(source.encode()).hexdigest()}
+    def module_digest(filename):
+        source = Path(__file__).with_name(filename).read_text(encoding="utf8")
+        return hashlib.sha256(source.encode()).hexdigest()
+    return {"strategy":DISCOVERY_VERSION, "ranking":"PUBLICATIONS_OBJECTIVE_EXPERIMENT_V5",
+            "literature_source_sha256":module_digest("discovery_literature.py"),
+            "pharmacology":"OBJECTIVE_STRATIFIED_EXPERIMENT_SERIES_V2",
+            "pharmacology_source_sha256":module_digest("discovery_pharmacology.py")}
 
 
 def evidence_changes(before, after):
@@ -109,7 +113,8 @@ def discover(accession, objective, transport, *, species=None, stages=("literatu
         stage("references")
         progress("ACTIVITY_RETRIEVAL",{"target":accession})
         available = getattr(transport, "remaining", None)
-        discover_references(out,wanted,read,progress,
+        cache = transport.chembl_cache() if hasattr(transport, "chembl_cache") else (set(), None)
+        discover_references(out,wanted,read,progress, cache=cache,
                             remaining=(lambda: available("chembl")) if available else (lambda: 42),
                             update=getattr(transport, "phase", None)=="update")
         out["phase_receipts"].append({"stage":"reference_discovery","target_mapping":out["coverage"].get("target_resolution",[]),
