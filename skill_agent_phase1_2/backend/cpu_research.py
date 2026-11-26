@@ -300,6 +300,18 @@ def workspace(conn,rid):
 def router(db,mutate):
     api=APIRouter(prefix="/api/v1/researches/{rid}/cpu")
 
+    @api.get("/overview")
+    def study_overview(rid: UUID):
+        from .m21_study_views import overview
+        with db.transaction() as c:
+            return overview(c, rid)
+
+    @api.get("/binding-predictions/optimization")
+    def optimization_view(rid: UUID, snapshot_id: UUID | None = None):
+        from .m21_study_views import optimization
+        with db.transaction() as c:
+            return optimization(c, rid, snapshot_id)
+
     @api.get("/workspace")
     def get_workspace(rid:UUID):
         with db.transaction() as c:

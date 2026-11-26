@@ -1,0 +1,126 @@
+'use client';
+import {useEffect,useState} from 'react';
+import {get,explain} from './api-client';
+import {destination} from './navigation';
+import {useBindingPreference} from './binding-preferences';
+import type {Translate} from './science-types';
+import css from './binding-summary.module.css';
+
+export type ViewProps={base:string;study:string;t:Translate;en:boolean};
+export type PredictionRun={id:string;molecule_id:string|null;construct_id:string|null;full_inchikey:string|null;
+  ligand_name:string|null;role:string;seed:number|null;sequence_sha256:string|null;comparison_protocol:string;
+  selected_index:number|null;pose_id:string|null;concentration:number|null;raw_value:number|null;
+  probability:number|null;iptm:number|null;comparison:string|null;unit_qualification:string|null;adapter:string;confidence_scope:string|null};
+export type SeedSummary={full_inchikey:string|null;sequence_sha256:string|null;comparison_protocol:string;
+  valid_seed_count:number;seeds:number[];median_ic50_like_nm:number|null;minimum_ic50_like_nm:number|null;maximum_ic50_like_nm:number|null};
+type Identity={id:string;name:string|null;roles:string[];aliases:string[];grade:string;eligible:boolean;full_inchikey:string|null};
+type Counts={molecules:number;eligible:number;historical_roles:number;historical_imports:number;properties:number;
+  lineage:number;constructs:number;runs:number;poses:number;selected_poses:number;frames:number;analyses:number;
+  distances:number;historical_plip:number;new_plip:number;pairs:number;groups:number;reports:number;m2_figures:number;
+  m2_report_files:number;legacy_analyses:number;legacy_pairs:number;sources:number;screenings:number;selections:number;report_sources:Record<string,number>};
+type SummaryView={research_id:string;counts:Counts;seeds:number[];molecules:Identity[];runs:PredictionRun[];
+  summaries:SeedSummary[];constructs:{id:string;accession:string;type:string;length:number}[]};
+
+export function useStudyView<T extends {research_id:string}>(path:string,study:string,en:boolean) {
+  const [result,setResult]=useState<{path:string;data?:T;fault?:string}|null>(null),[attempt,retry]=useState(0);
+  useEffect(()=>{
+    const controller=new AbortController();
+    get<T>(path,controller.signal).then(doc=>{
+      if(doc.research_id!==study)throw Error('WORKSPACE_CONTEXT_MISMATCH');
+      if(!controller.signal.aborted)setResult({path,data:doc});
+    }).catch(e=>{if(!controller.signal.aborted)setResult({path,fault:explain(e,en)});});
+    return ()=>controller.abort();
+  },[path,study,attempt,en]);
+  return {data:result?.path===path?result.data:undefined,fault:result?.path===path?result.fault:undefined,
+    retry:()=>{setResult(null);retry(i=>i+1);}};
+}
+export function ReadStatus({fault,retry,t}:{fault?:string;retry:()=>void;t:Translate}){
+  return fault?<p role="alert">{t('暂时无法读取','Unable to read saved results')} · {fault} <button onClick={retry}>{t('重试','Retry')}</button></p>:
+    <p role="status">{t('正在读取科研记录…','Loading study records…')}</p>;
+}
+export const metricValue=(v:number|null|undefined)=>typeof v==='number'&&Number.isFinite(v)?Number(v.toPrecision(5)).toString():'—';
+export function roleLabel(role:string,t:Translate){
+  const labels:Record<string,[string,string]>={PARENT:['母体','Parent'],DERIVATIVE:['衍生物','Derivative'],REFERENCE:['参考物','Reference'],
+    PREDICTED_REFERENCE:['预测参考物','Predicted reference'],CANDIDATE:['候选物','Candidate'],USER_PROVIDED:['用户提供','User-provided'],
+    IMPORTED_PREDICTION:['导入的预测','Imported prediction'],SCREEN_INPUT:['筛选输入','Screening input'],
+    UNSCREENED:['未筛选','Unscreened'],TECHNICAL_TEST:['技术测试','Technical test']};
+  return labels[role]?t(...labels[role]):role;
+}
+function identityName(m:Identity,t:Translate){return m.name||t('分子 ','Molecule ')+m.id.slice(0,8);}
+function target(study:string,tab:string){
+  return destination('binding-predictions',study,{bpTab:tab});
+}
+function Tiles({items}:{items:[string,number,string][]}){
+  return <dl className={css.tiles}>{items.map(([label,n,href])=><div key={label}><dt><a href={href}>{label}</a></dt><dd>{n}</dd></div>)}</dl>;
+}
+export function StudyOverview({base,study,t,en}:ViewProps){
+  const {data,fault,retry}=useStudyView<SummaryView>(base+'/overview',study,en);
+  if(!data)return <ReadStatus fault={fault} retry={retry} t={t}/>;
+  const c=data.counts, bp=(tab:string)=>target(study,tab);
+  const advances=c.runs>0;
+  return <section className={'panel '+css.study} aria-label={t('研究概览','Study overview')}>
+    <h2>{t('研究概览','Study overview')}</h2>
+    <div className="actions"><a className="primary-link" href={advances?bp('overview'):destination('candidates',study)}>{advances?t('查看预测结果','View prediction results'):t('候选筛选','Candidate screening')} →</a>
+      {c.frames>0&&<a href={bp('structure')}>{t('查看三维结构','View 3D structure')}</a>}
+      {c.report_sources.M2_OUTPUT_SNAPSHOT>0&&<a href={bp('outputs')}>{t('图件与报告','Figures and reports')}</a>}
+      <a href={destination('history',study)}>{t('查看研究历史','View study history')}</a></div>
+    <Tiles items={[[t('已登记分子','Registered molecules'),c.molecules,bp('overview')],[t('预测构建体','Prediction constructs'),c.constructs,bp('tasks')],
+      [t('预测任务','Prediction runs'),c.runs,bp('tasks')],[t('登记的预测构象','Prediction poses'),c.poses,bp('structure')],
+      [t('已保存对齐框架','Saved frames'),c.frames,bp('structure')],[t('报告快照（全部来源）','Report snapshots (all sources)'),c.reports,c.report_sources.M2_OUTPUT_SNAPSHOT?bp('outputs'):destination('reports',study)]]}/>
+    <details><summary>{t('登记来源与科研记录','Registration and scientific records')}</summary>
+      <dl className={css.details}>{([
+        [t('预测输入合格身份','Prediction-eligible identities'),c.eligible],[t('历史资产导入批次','Historical asset imports'),c.historical_imports],
+        [t('历史角色登记','Historical role registrations'),c.historical_roles],[t('登记母子关系','Parent–derivative links'),c.lineage],
+        [t('历史性质证据','Historical property records'),c.properties],[t('M2 距离分析','M2 distance analyses'),c.distances],
+        [t('历史 PLIP 回放','Historical PLIP replays'),c.historical_plip],[t('新执行的 PLIP','New PLIP analyses'),c.new_plip],
+        [t('M2 两两比较','M2 pairwise comparisons'),c.pairs],[t('M2 群组结果','M2 group results'),c.groups],
+        [t('既有结构分析','Earlier structural analyses'),c.legacy_analyses],[t('既有残基比较','Earlier residue comparisons'),c.legacy_pairs],
+        [t('旧筛选报告快照','Screening report snapshots'),c.report_sources.CPU_REPORT],
+        [t('研究证据报告快照','Discovery report snapshots'),c.report_sources.CPU_DISCOVERY_REPORT],
+        [t('M2 输出快照','M2 output snapshots'),c.report_sources.M2_OUTPUT_SNAPSHOT],[t('M2 报告文件','M2 report files'),c.m2_report_files],
+        [t('M2 科研图','M2 figures'),c.m2_figures]] as [string,number][]).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl></details>
+  </section>;
+}
+export function BindingOverview({base,study,t,en}:ViewProps){
+  const {data,fault,retry}=useStudyView<SummaryView>(base+'/overview',study,en);
+  const [requestedSeed,chooseSeed]=useBindingPreference(study,'bpSeed','17');
+  const [requestedMol,chooseMol]=useBindingPreference(study,'bpMolecule','');
+  if(!data)return <ReadStatus fault={fault} retry={retry} t={t}/>;
+  const c=data.counts, seeds=Array.from(new Set(data.runs.flatMap(r=>r.seed===null?[]:[r.seed]))).sort((a,b)=>a-b);
+  const activeSeed=seeds.includes(Number(requestedSeed))?Number(requestedSeed):seeds.includes(17)?17:seeds[0]??null;
+  const molecule=data.molecules.find(m=>m.aliases.includes(requestedMol));
+  const active=data.runs.filter(r=>!molecule||!!r.molecule_id&&molecule.aliases.includes(r.molecule_id));
+  const byId=new Map(data.molecules.flatMap(m=>m.aliases.map(id=>[id,m] as const)));
+  const names=(r:PredictionRun)=>{const m=r.molecule_id&&byId.get(r.molecule_id);return m?identityName(m,t):
+    r.ligand_name&&r.ligand_name!==r.full_inchikey?r.ligand_name:t('预测任务 ','Prediction ')+r.id.slice(0,8);};
+  return <section className={css.study} aria-label={t('预测总览','Prediction overview')}>
+    <div className={css.counts}><span>{t('已登记分子','Registered molecules')} <b>{c.molecules}</b></span><span>{t('预测任务','Prediction runs')} <b>{c.runs}</b></span>
+      <span>{t('有效 Seed','Valid seeds')} <b>{data.seeds.join(' · ')||'—'}</b></span><span>{t('构建体','Constructs')} <b>{c.constructs}</b></span></div>
+    <div className={css.filters}><label>{t('分子','Molecule')} <select value={molecule?.id||''} onChange={e=>chooseMol(e.target.value)}><option value="">{t('全部分子','All molecules')}</option>
+      {data.molecules.map(m=><option key={m.id} value={m.id}>{identityName(m,t)}</option>)}</select></label>
+      <label>Seed <select value={activeSeed??''} onChange={e=>chooseSeed(e.target.value)} disabled={!seeds.length}>{!seeds.length&&<option value="">{t('未知','Unknown')}</option>}
+        {seeds.map(s=><option key={s}>{s}</option>)}</select></label></div>
+    {!active.length?<p>{t('所选范围没有已登记的预测任务。','No registered predictions for this selection.')}</p>:
+    <div className={css.tableScroll}><table className={css.summaryTable}><thead><tr>
+      <th>{t('分子 / 角色','Molecule / role')}</th><th>{t('多 Seed 中位数','Multi-seed median')}<small>IC50-like · nM</small></th>
+      <th>{activeSeed===null?t('当前任务','Current run'):'Seed '+activeSeed}<small>IC50-like · nM</small></th>
+      <th>{t('结合概率','Binder probability')}<small>{activeSeed===null?t('当前任务','Current run'):'Seed '+activeSeed}</small></th><th>iPTM<small>{t('对应构象','Bound pose')}</small></th>
+    </tr></thead><tbody>{data.summaries.map((s,i)=>{
+      const group=active.filter(r=>r.full_inchikey===s.full_inchikey&&r.sequence_sha256===s.sequence_sha256&&r.comparison_protocol===s.comparison_protocol);
+      if(!group.length)return null;
+      const matches=group.filter(r=>r.seed===activeSeed), run=matches.length===1?matches[0]:undefined, first=group[0];
+      const identity=first.molecule_id&&byId.get(first.molecule_id);
+      return <tr key={i}><th scope="row">{names(first)}<small>{roleLabel(identity?identity.roles[0]:first.role,t)}</small></th>
+        <td>{metricValue(s.median_ic50_like_nm)}<small>{s.valid_seed_count?metricValue(s.minimum_ic50_like_nm)+'–'+metricValue(s.maximum_ic50_like_nm)+' · n='+s.valid_seed_count:t('无合格浓度','No qualified concentration')}</small></td>
+        <td>{metricValue(run?.concentration)}{run?.unit_qualification&&<small>{t('原始值','Raw value')} {metricValue(run.raw_value)} · {t('单位未核验','units unverified')}</small>}</td>
+        <td>{metricValue(run?.probability)}</td><td>{metricValue(run?.iptm)}{run?.confidence_scope==='STRUCTURE_STAGE_SAMPLE'&&<small>{t('结构阶段','Structure stage')}</small>}</td></tr>;
+    })}</tbody></table></div>}
+    <nav className="actions"><a href={target(study,'structure')}>{t('查看三维结构','View 3D structure')}</a>
+      <a href={target(study,'residues')}>{t('比较残基','Compare residues')}</a><a href={target(study,'outputs')}>{t('打开报告','Open reports')}</a></nav>
+    <details><summary>{t('构建体、预测身份与来源','Constructs, prediction identities and sources')}</summary>
+      <ul>{data.constructs.map(v=><li key={v.id}>{v.accession} · {v.type} · {v.length} aa</li>)}</ul>
+      <ul>{data.molecules.map(m=><li key={m.id}>{identityName(m,t)} · {m.roles.map(v=>roleLabel(v,t)).join(', ')} · {m.grade} · <code>{m.full_inchikey||m.id}</code></li>)}</ul>
+      {active.map(r=><details key={r.id}><summary>{names(r)} · Seed {r.seed??'—'} · {r.adapter}</summary><dl className={css.details}>
+        {Object.entries(r).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v??'—'}</dd></div>)}</dl></details>)}</details>
+  </section>;
+}

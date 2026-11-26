@@ -52,6 +52,25 @@ def snapshots(c,rid):
     return records(c,rid,FRAME)
 
 
+def display_frames(c, rid):
+    """Attach previously registered domain use only to the exact, unchanged global frame."""
+    frames = snapshots(c, rid)
+    uses = records(c, rid, "M2_DOMAIN_FRAME_USE")
+    for frame in frames:
+        if frame.get("mode") != "GLOBAL" or not frame.get("mapping_evidence"):
+            continue
+        for use in uses:
+            if (use.get("frame_id") == frame["id"]
+                    and use.get("method_version") == frame.get("method_version")
+                    and use.get("requested_region") == "DOMAIN"
+                    and use.get("fitted_region") == "GLOBAL"
+                    and use.get("new_fits") == 0
+                    and use.get("mapping_hashes") == frame["mapping_evidence"]):
+                frame["domain_equivalence"] = use
+                break
+    return frames
+
+
 def checked(condition,code):
     if not condition:
         raise HTTPException(422,code)
@@ -102,7 +121,7 @@ def inputs(c,rid):
         except HTTPException as exc:
             if exc.status_code!=422:
                 raise
-    return {"inputs":items,"frames":snapshots(c,rid)}
+    return {"inputs":items,"frames":display_frames(c,rid)}
 
 
 def reserve(c,rid,request):
@@ -280,7 +299,7 @@ def router(db,mutate):
 
     @api.get("/alignments")
     def frames(rid:UUID):
-        with db.transaction() as c:return {"frames":snapshots(c,rid)}
+        with db.transaction() as c:return {"frames":display_frames(c,rid)}
 
     @api.post("/alignments")
     async def align(rid:UUID,body:FrameRequest,request:Request):

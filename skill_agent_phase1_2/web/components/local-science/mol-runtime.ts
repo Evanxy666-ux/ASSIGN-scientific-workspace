@@ -6,10 +6,30 @@ import {OrderedSet} from 'molstar/lib/mol-data/int';
 import {setSubtreeVisibility} from 'molstar/lib/mol-plugin/behavior/static/state';
 import {Color} from 'molstar/lib/mol-util/color';
 
+import type {Camera} from 'molstar/lib/mol-canvas3d/camera';
 import type {ContactLine, ResidueSite} from './coordinate-view';
 
 export type Mode = 'cartoon'|'ball-and-stick'|'backbone';
 export type View = 'whole'|'pocket'|'ligand'|'residue'|'interactions';
+
+/** View-only state, keyed by the authorized input/frame digest; never persisted to the study. */
+function retainCamera(plugin:PluginContext, host:HTMLDivElement, key?:string){
+  const resize=new ResizeObserver(()=>plugin.handleResize());
+  resize.observe(host);
+  plugin.handleResize();
+  if(!key)return ()=>resize.disconnect();
+  const camera=plugin.canvas3d!.camera, storage='assign/m21/camera/'+key;
+  try{
+    const value=JSON.parse(localStorage.getItem(storage)||'null') as Camera.Snapshot|null;
+    const vector=(x:unknown)=>Array.isArray(x)&&x.length===3&&x.every(Number.isFinite);
+    if(value&&vector(value.position)&&vector(value.target)&&vector(value.up)&&Number.isFinite(value.radius)&&value.radius>0){
+      plugin.canvas3d!.requestCameraReset({snapshot:value,durationMs:0});
+    }
+  }catch{/* A restricted browser session can still display the current structure. */}
+  const save=()=>{try{localStorage.setItem(storage,JSON.stringify(camera.getSnapshot()));}catch{/* Budgeted local preference. */}};
+  window.addEventListener('pagehide',save);
+  return ()=>{save();window.removeEventListener('pagehide',save);resize.disconnect();};
+}
 
 /** The reviewed PDB view supplies the exact instance scope when rendering the deposited mmCIF. */
 function identity(text:string) {
@@ -35,11 +55,12 @@ function loci(s:Structure, atoms:Atom[]){
   for(const a of atoms){const list=groups.get(a.unit)||[];list.push(a.index);groups.set(a.unit,list);}
   return StructureElement.Loci(s,[...groups].map(([unit,indices])=>({unit,indices:OrderedSet.ofSortedArray(indices as StructureElement.UnitIndex[])})));
 }
-export async function startViewer(canvas:HTMLCanvasElement, host:HTMLDivElement, source:string, pdbScope:string, cif:boolean, label:string, signal:AbortSignal){
+export async function startViewer(canvas:HTMLCanvasElement, host:HTMLDivElement, source:string, pdbScope:string, cif:boolean, label:string, signal:AbortSignal, cameraKey?:string){
   const scope=identity(pdbScope),plugin=new PluginContext({...DefaultPluginSpec(),actions:[],config:[[PluginConfig.VolumeStreaming.Enabled,false]]});
   let disposed=false;
+  let releaseView:(()=>void)|undefined;
   function check(){if(disposed||signal.aborted)throw Error('Viewer closed');}
-  const close=()=>{if(!disposed){disposed=true;plugin.dispose();}};
+  const close=()=>{if(!disposed){disposed=true;releaseView?.();plugin.dispose();}};
   try{
     await plugin.init();check();
     if(!await plugin.initViewerAsync(canvas,host))throw Error('WebGL unavailable');
@@ -99,6 +120,7 @@ export async function startViewer(canvas:HTMLCanvasElement, host:HTMLDivElement,
       plugin.managers.camera.focusLoci(target,{durationMs:0,minRadius:v==='pocket'?11:v==='interactions'?9:5,extraRadius:v==='pocket'?3:v==='interactions'?2:0});
     };
     focus('whole');
+    releaseView=retainCamera(plugin,host,cameraKey);
     return {
       close,focus,plugin,chains:[...new Set(protein.map(a=>a.chain))],atomCount:protein.length+ligand.length,
       ligandIdentity:JSON.parse(scope.ligand) as [string,number,string,string],
@@ -161,19 +183,21 @@ export type OverlaySource={
   id:string;label:string;coordinates:string;color:number;model:number;sites:[string,number,string,number][];
   ligand:{chain:string;auth_seq_id:number;insertion_code:string;resname:string};anchor:boolean
 };
-export async function startOverlayViewer(canvas:HTMLCanvasElement,host:HTMLDivElement,sources:OverlaySource[],signal:AbortSignal){
+export async function startOverlayViewer(canvas:HTMLCanvasElement,host:HTMLDivElement,sources:OverlaySource[],signal:AbortSignal,cameraKey?:string){
   const plugin=new PluginContext({...DefaultPluginSpec(),actions:[],config:[[PluginConfig.VolumeStreaming.Enabled,false]]});
   let disposed=false;
+  let releaseView:(()=>void)|undefined;
   const check=()=>{if(disposed||signal.aborted)throw Error('Viewer closed');};
-  const close=()=>{if(!disposed){disposed=true;plugin.dispose();}};
+  const close=()=>{if(!disposed){disposed=true;releaseView?.();plugin.dispose();}};
   try{
     await plugin.init();check();
     if(!await plugin.initViewerAsync(canvas,host))throw Error('WebGL unavailable');
     plugin.canvas3d!.setProps({renderer:{backgroundColor:Color(0xffffff)},transparentBackground:false,cameraResetDurationMs:0});
     const build=plugin.builders.structure;
     async function member(input:OverlaySource){
+      check();
       const raw=await plugin.builders.data.rawData({data:input.coordinates,label:input.label});
-      const tr=await build.parseTrajectory(raw,'mmcif');
+      const tr=await build.parseTrajectory(raw,'mmcif');check();
       const model=await build.createModel(tr,{modelIndex:0});
       if(model.obj?.data.modelNum!==input.model)throw Error('Coordinate model does not match the scientific frame');
       const root=await build.createStructure(model,{name:'model',params:{}});
@@ -198,7 +222,7 @@ export async function startOverlayViewer(canvas:HTMLCanvasElement,host:HTMLDivEl
       }
       if(!ligand.length||!protein.length)throw Error('Verified instance or receptor missing in transformed coordinates');
       const component=async(name:string,atoms:Atom[])=>build.tryCreateComponent(root,{type:{name:'bundle',params:StructureElement.Bundle.fromLoci(loci(s,atoms))},label:name,nullIfEmpty:true},name);
-      const p=await component('Receptor',protein),l=await component('Ligand',ligand);
+      const p=await component('Receptor',protein),l=await component('Ligand',ligand);check();
       if(!p||!l)throw Error('Empty frame selection');
       const prot=await build.representation.addRepresentation(p,{type:'cartoon',typeParams:{alpha:input.anchor?0.75:0.45},color:'uniform',colorParams:{value:Color(input.color)}});
       const lig=await build.representation.addRepresentation(l,{type:'ball-and-stick',color:'element-symbol',colorParams:{carbonColor:{name:'uniform',params:{value:Color(input.color)}}}});
@@ -225,6 +249,7 @@ export async function startOverlayViewer(canvas:HTMLCanvasElement,host:HTMLDivEl
       check();plugin.managers.camera.focusLoci(members.map(m=>v==='whole'?m.all:m.lig),{durationMs:0,minRadius:v==='whole'?5:10,extraRadius:2});
     };
     focus('whole');
+    releaseView=retainCamera(plugin,host,cameraKey);
     return {close,focus,async show(id:string,v:OverlayVisibility){await views.get(id)?.display(v);},
       async select(pos:number|null){for(const m of members)await m.select(pos);},
       async png(){
@@ -243,4 +268,3 @@ export async function startOverlayViewer(canvas:HTMLCanvasElement,host:HTMLDivEl
   }catch(e){close();throw e;}
 }
 export type OverlayRuntime=Awaited<ReturnType<typeof startOverlayViewer>>;
-
