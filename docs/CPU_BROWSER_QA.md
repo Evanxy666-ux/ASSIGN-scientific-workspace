@@ -36,3 +36,8 @@ Start from the normal home page in an independent Chrome session. In the P2Y14R 
 Exercise a genuinely missing comparison key through the UI on an independently restored, qualified scope. Keep both original caches. Compare the saved scientific evidence with an independent set audit. In isolation, test failure while a result is visible, change of combination after failure, out-of-order responses and double submission. Record fault injection separately from successful real calculations.
 
 E-Critical also covers target/ligand instance, CCD and download identity, pre-computation method eligibility, matrix cell/figure identity, objective-specific pharmacology, immutable snapshots and the recoverability of user data. Record the environment, build and source hashes and the budget used. Run this regression on future M2/M3 structure changes.
+
+
+## M2.1 binding workspace
+
+Compare actual Chrome first screens at 1920×1080 and 1366×768 with native 100% and 125% zoom. Measure the real canvas and its tab content. Reopen a saved framework after full-screen exit and two cycles of all six tabs. Check inactive WebGL cleanup, report and coordinate file hashes, gallery requests and scoped selections. Exercise the permanent P2Y14R recompare path with verified cached pairs. Confirm that browsing creates zero new scientific computations, scientific records and scientific artifacts.

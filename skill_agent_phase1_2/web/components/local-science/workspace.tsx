@@ -69,6 +69,7 @@ export default function Workspace({view}:{view:View}){
   function move(id:string){
     const url=new URL(location.href);
     for(const key of ['study','research','run','task','source','version','view','candidate','derivative','construct','pose','reference','parent','generation','proposal','mode','tab'])url.searchParams.delete(key);
+    for(const key of Array.from(url.searchParams.keys()))if(/^bp[A-Z]/.test(key))url.searchParams.delete(key);
     if(id)url.searchParams.set('study',id);
     history.pushState(null,'',url);window.dispatchEvent(new Event(contextEvent));
   }

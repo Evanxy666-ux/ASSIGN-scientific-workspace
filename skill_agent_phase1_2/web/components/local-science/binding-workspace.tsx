@@ -4,14 +4,26 @@ import {ApiError,explain,get,post} from './api-client';
 import type {Translate} from './science-types';
 import {BindingPackages} from './binding-packages';
 import {BindingContacts} from './binding-contacts';
-import {BindingOverlay} from './binding-overlay';
+import {BindingOverlay,type BindingRunSource} from './binding-overlay';
 import {BindingOutputs} from './binding-outputs';
+
+import {BindingOverview} from './binding-overview';
+import {BindingOptimization} from './binding-optimization';
+import {BindingJobs} from './binding-jobs';
+import {useBindingPreference} from './binding-preferences';
+import './binding-ui.css';
+
+const tabs=[
+  ['overview','预测总览','Overview'],['tasks','任务与导入','Tasks & Import'],
+  ['structure','三维结构','3D Structure'],['residues','残基比较','Residue Comparison'],
+  ['optimization','改构评估','Optimization'],['outputs','图件与报告','Figures & Reports']
+] as const;
 
 type Kind='historical_research_assets'|'boltz_native'|'historical_d2';
 type Selected={name:string;size:number;sha256:string};
 type Session={id:string;kind:Kind;files:Selected[];part_bytes:number};
 type Receipt={id:string;preview_sha256:string;preview:Record<string,unknown>};
-type Item={id?:string;label?:string;name?:string;ligand_name?:string;role?:string;full_inchikey?:string;seed?:number;job_id?:string;historical_run?:string;pose_id?:string;accession?:string};
+type Item=BindingRunSource&{id?:string;label?:string;name?:string;ligand_name?:string;role?:string;full_inchikey?:string;job_id?:string;historical_run?:string;accession?:string};
 type Workspace={research_id:string;assets:{molecules:Item[];constructs:Item[];lineage:unknown[];evidence:unknown[]};predictions:{runs:Item[];summaries:unknown[]}};
 const MIB=1024*1024;
 
@@ -33,11 +45,13 @@ export function BindingWorkspace({base,study,t,en}:{base:string;study:string;t:T
   const [busy,setBusy]=useState(false),[status,setStatus]=useState(''),[error,setError]=useState<unknown>(null);
   const [completed,setCompleted]=useState(0),[total,setTotal]=useState(0);
   const ctrl=useRef<AbortController|null>(null),alive=useRef(true),uploadId=useRef(''),locked=useRef(false);
-  const directory=useRef<HTMLInputElement>(null);
+  const fallback=data?.predictions.runs.length?'overview':'tasks';
+  const [requestedTab,setTab]=useBindingPreference(study,'bpTab',fallback);
+  const active=tabs.some(([id])=>id===requestedTab)?requestedTab:fallback;
   const displayError=(e:unknown)=>e instanceof ApiError?explain(e,en)+' ('+e.code+')':String(e instanceof Error?e.message:e);
   const reload=useCallback(async(signal?:AbortSignal)=>{
     const result=await get<Workspace>(endpoint+'/workspace',signal);
-    if(alive.current&&!signal?.aborted&&result.research_id===study)setData(result);
+    if(alive.current&&!signal?.aborted&&result.research_id===study){setData(result);setError(null);}
   },[study,endpoint]);
   useEffect(()=>{
     alive.current=true;
@@ -49,7 +63,6 @@ export function BindingWorkspace({base,study,t,en}:{base:string;study:string;t:T
       .catch(e=>{if(!abort.signal.aborted&&e instanceof ApiError&&[404,409,410].includes(e.status))localStorage.removeItem(storage);});
     return ()=>{alive.current=false;abort.abort();ctrl.current?.abort();};
   },[reload,endpoint,storage]);
-  useEffect(()=>{directory.current?.setAttribute('webkitdirectory','');},[]);
   const changeFiles=(list:FileList|null)=>{setFiles(Array.from(list||[]));setReceipt(null);setError(null);setStatus('');};
   async function perform(action:(signal:AbortSignal)=>Promise<void>){
     if(locked.current)return;
@@ -110,9 +123,24 @@ export function BindingWorkspace({base,study,t,en}:{base:string;study:string;t:T
       localStorage.removeItem(storage);setStatus(t('已取消导入。','Import cancelled.'));
     }catch(e){if(alive.current)setError(e);}
   }
-  const names=Object.fromEntries((data?.predictions.runs||[]).map(r=>[r.pose_id||'',r.ligand_name||r.label||'']));
-  return <div className="science">
-    <section className="panel"><h2>{t('导入科研资产','Import research assets')}</h2>
+  const names=Object.fromEntries((data?.predictions.runs||[]).flatMap(r=>[r.pose_id,...(r.poses||[]).map(p=>p.pose_id)].filter(Boolean).map(id=>[id,r.ligand_name||r.label||''])));
+  if(!data)return error?<div role="alert">{displayError(error)} <button onClick={()=>{setError(null);void reload().catch(setError);}}>{t('重试','Retry')}</button></div>:<p role="status">{t('正在读取预测工作台','Loading binding workspace')}</p>;
+  const switchTab=(id:string)=>{setTab(id);window.scrollTo({top:0,behavior:'instant'});};
+  return <div className="binding-ui" data-bp-tab={active}>
+    <nav className="bp-tabs" role="tablist" aria-label={t('结合预测工作区','Binding prediction workspace')}>
+      {tabs.map(([id,zh,label],index)=><button type="button" key={id} role="tab" id={'bp-tab-'+id}
+        aria-selected={active===id} aria-controls={'bp-panel-'+id} tabIndex={active===id?0:-1}
+        onClick={()=>switchTab(id)} onKeyDown={ev=>{
+          const directions:Record<string,number>={ArrowRight:(index+1)%tabs.length,ArrowLeft:(index+tabs.length-1)%tabs.length,Home:0,End:tabs.length-1};
+          const target=directions[ev.key];if(target===undefined)return;
+          ev.preventDefault();const next=tabs[target][0];switchTab(next);document.getElementById('bp-tab-'+next)?.focus();
+        }}>{t(zh,label)}</button>)}
+    </nav>
+    <div className="bp-content" role="tabpanel" id={'bp-panel-'+active} aria-labelledby={'bp-tab-'+active} tabIndex={0}>
+    {active==='overview'&&<BindingOverview {...{base,study,t,en}}/>}
+    {active==='tasks'&&<div className="bp-tasks">
+    <div className="bp-task-actions">
+    <details className="bp-operation"><summary>{t('导入科研资产或预测结果','Import assets or prediction results')}</summary>
       <fieldset disabled={busy||!!session}><label>{t('资料类型','Source type')}
         <select value={kind} onChange={e=>{setKind(e.target.value as Kind);setReceipt(null);}}>
           <option value="historical_research_assets">{t('历史科研资产','Historical research assets')}</option>
@@ -120,7 +148,7 @@ export function BindingWorkspace({base,study,t,en}:{base:string;study:string;t:T
           <option value="historical_d2">{t('历史 D2 结果','Historical D2 results')}</option>
         </select></label></fieldset>
       <fieldset disabled={busy}><label>{t('结果包或原始文件','Package or source files')}<input type="file" multiple onChange={e=>changeFiles(e.target.files)}/></label>
-        <details><summary>{t('选择输出目录','Select output directory')}</summary><input ref={directory} type="file" multiple aria-label={t('输出目录','Output directory')} onChange={e=>changeFiles(e.target.files)}/></details></fieldset>
+        <details><summary>{t('选择输出目录','Select output directory')}</summary><input ref={el=>{el?.setAttribute('webkitdirectory','');}} type="file" multiple aria-label={t('输出目录','Output directory')} onChange={e=>changeFiles(e.target.files)}/></details></fieldset>
       {session&&!receipt&&!files.length&&<p>{t('重新选择以下文件以恢复上传。','Reselect these files to resume the upload.')} {session.files.map(f=>f.name).join(', ')}</p>}
       <div className="actions"><button className="primary" disabled={busy||!files.length} onClick={()=>void perform(validate)}>{t('校验并预览','Validate and preview')}</button>
         {(session||busy)&&<button onClick={()=>void cancel()}>{t('取消导入','Cancel import')}</button>}</div>
@@ -130,19 +158,22 @@ export function BindingWorkspace({base,study,t,en}:{base:string;study:string;t:T
         <ResultRows values={receipt.preview} t={t}/>
         <button className="primary" disabled={busy||Array.isArray(receipt.preview.conflicts)&&receipt.preview.conflicts.length>0} onClick={()=>void perform(confirm)}>{t('确认登记','Confirm registration')}</button></section>}
       {error!=null&&<p role="alert">{displayError(error)}</p>}
+    </details>
+    <details className="bp-operation"><summary>{t('准备和下载预测输入','Prepare and download prediction inputs')}</summary>
+      <BindingPackages base={base} study={study} registryRevision={data.assets.molecules.length+data.predictions.runs.length} t={t} en={en}/>
+    </details></div>
+    <BindingJobs base={base} t={t} en={en}/>
+    <section className="bp-card"><h2>{t('已登记预测任务','Registered prediction runs')} · {data.predictions.runs.length}</h2>
+      {data.predictions.runs.length?<ResultRows values={{runs:data.predictions.runs}} t={t}/>:<p>{t('尚无已登记的预测任务。','No registered prediction runs.')}</p>}
     </section>
-    {data&&<><section className="panel"><h2>{t('研究分子与构建体','Study molecules and constructs')}</h2>
-      <p>{data.assets.molecules.length} {t('个分子','molecules')} · {data.assets.constructs.length} {t('个构建体','constructs')} · {data.assets.lineage.length} {t('条母子关系','parent–derivative links')}</p>
-      {data.assets.molecules.map((m,i)=><article className="row" key={m.id||m.full_inchikey||i}><strong>{m.label||m.name}</strong><span>{m.role}</span><small>{m.full_inchikey}</small></article>)}
-      {data.assets.evidence.length>0&&<details><summary>{t('已登记科研来源','Registered evidence')}</summary><pre>{JSON.stringify(data.assets.evidence,null,2)}</pre></details>}
-    </section><section className="panel"><h2>{t('预测结果','Prediction results')}</h2>
-      {data.predictions.runs.length===0?<p>{t('当前研究还没有已登记的预测结果。','No registered predictions in this study.')}</p>:
-      <ResultRows values={data.predictions as unknown as Record<string,unknown>} t={t}/>}
-    </section></>}
-    {data&&<BindingPackages key={'packages'+study} base={base} study={study} registryRevision={data.assets.molecules.length+data.predictions.runs.length} t={t} en={en}/>}
-    {data&&<BindingOverlay key={'overlay'+study} registryRevision={data.predictions.runs.length} base={base} study={study} t={t} en={en}/>}
-    <BindingContacts base={base} names={names} t={t} en={en} revision={data?.predictions.runs.length||0}/>
-    <BindingOutputs key={'outputs'+study+(data?.predictions.runs.length||0)} base={base} study={study} t={t} en={en}/>
+    <details className="bp-operation"><summary>{t('历史登记与来源','Historical registration and sources')}</summary>
+      <ResultRows values={data.assets} t={t}/>
+    </details></div>}
+    {active==='structure'&&<BindingOverlay base={base} study={study} runs={data.predictions.runs} registryRevision={data.predictions.runs.length} t={t} en={en}/>}
+    {active==='residues'&&<BindingContacts base={base} study={study} runs={data.predictions.runs} names={names} t={t} en={en} revision={data.predictions.runs.length}/>}
+    {active==='optimization'&&<BindingOptimization {...{base,study,t,en}}/>}
+    {active==='outputs'&&<BindingOutputs {...{base,study,t,en}}/>}
+    </div>
   </div>;
 }
 function ResultRows({values,t}:{values:Record<string,unknown>;t:Translate}){

@@ -5,6 +5,7 @@ import {ApiError,explain,get,guidedText,post} from './api-client';
 import {SynCraft} from './syncraft-view';
 import {DiscoveryWorkspace,ResearchReports} from './discovery-workspace';
 import {BindingWorkspace} from './binding-workspace';
+import {StudyOverview} from './binding-overview';
 import {HistoricalEvidence,historicalPage} from './historical-evidence';
 import type {HistoricalAssets} from './historical-evidence';
 import {PublicStructures} from './public-structures';
@@ -145,6 +146,7 @@ export default function ScienceWorkspace({study,en,admetAvailable,view,children}
   const returns=data.fishing_returns.filter(r=>r.version_id===version?.id);
   const next=!data.versions.length?'candidates':!data.selections.length?'nominations':!data.reports.length?'reports':'evidence';
   return <div className="science">
+    {index&&<StudyOverview key={study} base={base} study={study} t={t} en={en}/>}
     {index&&<nav className="actions" aria-label={t('研究级科研操作','Research actions')}>
       <a href={destination('literature',study)}>{t('检索文献与参考物','Discover literature and references')}</a>
       <a href={destination('constructs',study)}>{t('搜索公开结构','Search public structures')}</a>
@@ -159,7 +161,8 @@ export default function ScienceWorkspace({study,en,admetAvailable,view,children}
     {reports&&<ResearchReports key={base} base={base} t={t}/>}
     {notice&&<p role="status" className="notice">{notice}</p>}
     {error!=null&&<p role="alert" className="error">{fieldError(error,en)}</p>}
-    {(index||workflow)&&<><section className="panel"><h2>{t('研究概览','Study overview')}</h2>
+    {index&&<details className="panel"><summary>{t('候选筛选工作流','Candidate screening workflow')}</summary><p>{t('原始筛选文件','Screening inputs')} {data.sources.length} · {t('筛选版本','Screening versions')} {data.versions.length} · {t('母体选择','Parent selections')} {data.selections.length}</p><Workflow study={study} steps={steps} t={t}/></details>}
+    {workflow&&<><section className="panel"><h2>{t('研究概览','Study overview')}</h2>
       <dl className="metrics">{[[t('保存的原件','Saved inputs'),data.sources.length],[t('筛选版本','Screening versions'),data.versions.length],[t('母体选择','Parent selections'),data.selections.length],[t('报告快照','Report snapshots'),data.reports.length]].map(([name,value])=><div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
       <div className="actions"><a className="primary-link" href={destination(next,study)}>{label(next,t)} →</a>{version&&<><a href={destination('literature',study,{source:version.source_id,version:version.id,tab:'publications'})}>{t('文献结果','Publications')}</a><a href={destination('literature',study,{source:version.source_id,version:version.id,tab:'comparison',candidate:query.get('candidate')||selections[0]?.identity_hash||null,derivative:query.get('derivative')})}>{t('与参考物比较','Compare with references')}</a></>}<a href={destination('history',study)}>{t('查看研究历史','View study history')}</a></div>
     </section><Workflow study={study} steps={steps} t={t}/></>}

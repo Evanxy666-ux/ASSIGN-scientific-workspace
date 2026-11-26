@@ -3,6 +3,7 @@ import {useEffect,useState} from 'react';
 import {post,explain} from './api-client';
 import {useRecord} from './syncraft-data';
 import {useSearch} from './research-context';
+import {useBindingPreference} from './binding-preferences';
 import type {Translate} from './science-types';
 
 type Inputs={
@@ -11,7 +12,7 @@ type Inputs={
   packages:Result[];
 };
 type Result={id:string;protocol:string;guidance:string;seed:number;qualification:string;limits:string[];warnings:string[]};
-type Props={base:string;study:unknown;registryRevision?:number;t:Translate;en:boolean};
+type Props={base:string;study:string;registryRevision?:number;t:Translate;en:boolean};
 
 async function attachment(file:File|null){
   if(!file)return null;
@@ -26,14 +27,16 @@ async function attachment(file:File|null){
 
 export function BindingPackages(props:Props){return <Packages key={props.base} {...props}/>;}
 
-function Packages({base,t,en,registryRevision=0}:Props){
+function Packages({base,study,t,en,registryRevision=0}:Props){
   const endpoint=base+'/binding-predictions';
   const [revision,update]=useState(0);
   useEffect(()=>{update(v=>v+1);},[registryRevision]);
   const {data,error:readError}=useRecord<Inputs>(endpoint+'/package-inputs',revision);
-  const [mol,setMol]=useState(''),[construct,setConstruct]=useState('');
+  const [mol,setMol]=useBindingPreference(study,'bpMolecule',''),[construct,setConstruct]=useBindingPreference(study,'bpConstruct','');
   const [protocol,setProtocol]=useState('STANDARD'),[guidance,setGuidance]=useState('UNCONSTRAINED');
-  const [seed,setSeed]=useState(17),[contacts,setContacts]=useState(''),[chain,setChain]=useState('A');
+  const [inputSeed,chooseSeed]=useBindingPreference(study,'bpInputSeed','17');
+  const seed=Number(inputSeed);
+  const [contacts,setContacts]=useState(''),[chain,setChain]=useState('A');
   const [msa,setMsa]=useState<File|null>(null),[template,setTemplate]=useState<File|null>(null);
   const [processed,setProcessed]=useState<File|null>(null);
   const [fasta,setFasta]=useState<File|null>(null),[positions,setPositions]=useState(''),[type,setType]=useState('continuous region');
@@ -46,9 +49,11 @@ function Packages({base,t,en,registryRevision=0}:Props){
   const requested=['molecule','derivative','reference','parent','candidate'].map(key=>query.get(key)).find(Boolean);
   const matching=requested?ids.filter(m=>m.id===requested||
     (m.identity_hash===requested&&(!m.version_id||!query.get('version')||m.version_id===query.get('version')))): [];
-  const selected=mol||(requested?(matching.length===1?matching[0].id:''):ids[0]?.id||'');
+  const registeredMol=ids.find(m=>m.id===mol)?.id||'';
+  const selected=query.has('bpMolecule')?registeredMol:requested?(matching.length===1?matching[0].id:''):registeredMol||ids[0]?.id||'';
   const requestedConstruct=query.get('construct');
-  const selectedConstruct=construct||(requestedConstruct?(constructs.some(c=>c.id===requestedConstruct)?requestedConstruct:''):constructs[0]?.id||'custom');
+  const savedConstruct=construct==='custom'||constructs.some(c=>c.id===construct)?construct:'';
+  const selectedConstruct=query.has('bpConstruct')?savedConstruct:requestedConstruct?(constructs.some(c=>c.id===requestedConstruct)?requestedConstruct:''):savedConstruct||constructs[0]?.id||'custom';
   const d2=protocol==='D2';
   async function create(){
     setBusy(true);setErr('');
@@ -94,7 +99,7 @@ function Packages({base,t,en,registryRevision=0}:Props){
       <option value="STANDARD">Standard Boltz-2</option><option value="D2">{t('历史D2协议','Historical D2 protocol')}</option><option value="RECONSTRUCTED">{t('历史输入重建','Historical input reconstruction')}</option></select></label>{' '}
     <label>{t('引导方式','Guidance')} <select disabled={protocol!=='STANDARD'} value={guidance} onChange={e=>setGuidance(e.target.value)}>
       <option value="UNCONSTRAINED">{t('无约束','Unconstrained')}</option><option value="POCKET">{t('口袋引导','Pocket-guided')}</option><option value="TEMPLATE">{t('模板引导','Template-guided')}</option></select></label>{' '}
-    <label>Seed <input type="number" min="0" value={seed} onChange={e=>setSeed(Number(e.target.value))}/></label></div>
+    <label>Seed <input type="number" min="0" value={seed} onChange={e=>chooseSeed(e.target.value)}/></label></div>
     <label>MSA <input type="file" accept=".a3m,.csv" onChange={e=>{if(e.target.files?.[0])setMsa(e.target.files[0]);}}/></label>
     {d2&&<label>{t('处理后 MSA 参考文件','Processed MSA reference')} <input type="file" accept=".npz" onChange={e=>{if(e.target.files?.[0])setProcessed(e.target.files[0]);}}/></label>}
     {guidance==='POCKET'&&<div><label>{t('用户指定标准残基','User-selected canonical residues')} <input value={contacts} onChange={e=>setContacts(e.target.value)}/></label>

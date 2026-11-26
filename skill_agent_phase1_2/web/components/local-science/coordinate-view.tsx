@@ -24,11 +24,11 @@ async function verifiedText(path:string,hash:string){
   if(bytes.byteLength>16*1024*1024||await digestHex(bytes)!==hash)throw Error('Structure size or digest check failed');
   return new TextDecoder('utf-8',{fatal:true}).decode(bytes);
 }
-type Props={path:string;expected:string;t:Translate;links?:ContactLine[];residues?:number[];active?:number|null;auto?:boolean;sites?:ResidueSite[];selected?:ResidueSite;coordinates?:{path:string;sha:string};evidence?:ViewEvidence;compact?:boolean};
+type Props={cameraKey?:string;path:string;expected:string;t:Translate;links?:ContactLine[];residues?:number[];active?:number|null;auto?:boolean;sites?:ResidueSite[];selected?:ResidueSite;coordinates?:{path:string;sha:string};evidence?:ViewEvidence;compact?:boolean};
 export function CoordinateView(props:Props){
   return <BoundViewer key={[props.path,props.expected,props.coordinates?.sha].join(':')} {...props}/>;
 }
-function BoundViewer({path,expected,t,links=noLinks,active=null,auto=false,selected,coordinates,evidence,compact}:Props){
+function BoundViewer({cameraKey,path,expected,t,links=noLinks,active=null,auto=false,selected,coordinates,evidence,compact}:Props){
   const [requested,setRequested]=useState(auto),[revision,retry]=useState(0);
   const [run,setRun]=useState<MolRuntime|null>(null),[error,setError]=useState(''),[problem,setProblem]=useState('');
   const [mode,setMode]=useState<Mode>('cartoon'),[surface,setSurface]=useState(false),[show,setShow]=useState(true),[view,setView]=useState<View>('whole');
@@ -46,11 +46,11 @@ function BoundViewer({path,expected,t,links=noLinks,active=null,auto=false,selec
     if(requested)void(async()=>{
       const [mod,pdb,cif]=await Promise.all([import('./mol-runtime'),verifiedText(path,expected),cifPath&&cifSha?verifiedText(cifPath,cifSha):Promise.resolve(null)]);
       if(ctl.signal.aborted||!canvas.current||!host.current)return;
-      instance=await mod.startViewer(canvas.current,host.current,cif??pdb,pdb,!!cif,evidence?.label||'Protein–ligand complex',ctl.signal);
+      instance=await mod.startViewer(canvas.current,host.current,cif??pdb,pdb,!!cif,evidence?.label||'Protein–ligand complex',ctl.signal,cameraKey);
       if(ctl.signal.aborted){instance.close();return;}current.current=instance;setRun(instance);
     })().catch(e=>{if(!ctl.signal.aborted)setError(e instanceof Error?e.message:'Structure unavailable');});
     return()=>{ctl.abort();current.current=null;instance?.close();};
-  },[path,expected,cifPath,cifSha,requested,revision,evidence?.label]);
+  },[path,expected,cifPath,cifSha,requested,revision,evidence?.label,cameraKey]);
   function command(fn:(r:MolRuntime)=>Promise<void>){
     const r=current.current;if(!r)return;
     queue.current=queue.current.catch(()=>{}).then(async()=>{if(current.current===r)await fn(r);}).catch(()=>{if(current.current===r)setProblem(t('视图更新失败。','View update failed.'));});
