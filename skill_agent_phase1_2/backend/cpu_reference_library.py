@@ -193,11 +193,14 @@ def library_view(c, rid, *, scope="current", objective=None, intent=None, snapsh
     # An explicitly browsed past objective retains its original assertions.
     # Its labels may not be used as qualifications under today's selected objective.
     if view["objective_version"] != default:
-        context = {r["identity_key"]:r for r in project(docs,default)["references"]}
+        current_view = project(docs, default)
+        view["context_view_hash"] = current_view["view_hash"]
+        context = {r["identity_key"]:r for r in current_view["references"]}
         for r in view["references"]:
             active = context.get(r["identity_key"], {})
             r["context_relevance"] = "CURRENT_OBJECTIVE" if active else "OTHER_OBJECTIVE"
             r["context_mechanism_status"] = active.get("mechanism_status", "MECHANISM_UNRESOLVED")
+            r["context_mechanism"] = active.get("mechanism", "MECHANISM_UNRESOLVED")
     return {**view,"research_id":str(rid),"default_intent":current_intent,"default_objective_version":default,
             "objectives":[{"version":v,"intent":i} for v,i in versions.items()],
             "snapshots":[{k:d[k] for k in ("job_id","objective_version","objective","artifact_hash","legacy")} for d in docs]}

@@ -16,7 +16,7 @@ export type Assay = {
 };
 export type Reference = {
   id:string; name?:string; identity_key?:string;evidence_row_id?:string;catalog_id?:string;source_job_id?:string;source_snapshot?:string;
-  coverage_status?:string;objective_relevance?:string;context_relevance?:string;context_mechanism_status?:string;
+  coverage_status?:string;objective_relevance?:string;context_relevance?:string;context_mechanism_status?:string;context_mechanism?:string;
   assertions?:{job_id:string;objective?:string;objective_version?:string;original_mechanism?:string;mechanism?:string;mechanism_status?:string;artifact_hash:string}[];mechanism?:string; mechanism_status?:string; roles?:string[];
   target_mechanism_match?:boolean; target?:{species?:string}; identity_status?:string;
   identity?:{full_inchikey?:string; canonical_isomeric_smiles?:string};
@@ -103,7 +103,7 @@ export function ReferenceTable({refs,selected,pick,t}:{refs:Reference[];selected
   return <div className={styles.scroll}><table className={styles.table}><thead><tr>{[t('结构','Structure'),t('参考化合物','Reference compound'),t('机制','Mechanism'),t('代表性测定','Representative assay')].map(h=><th key={h}>{h}</th>)}</tr></thead>
     <tbody>{refs.map(r=><tr key={referenceRowKey(r)} aria-selected={(referenceRowKey(r))===selected}><td><Diagram r={r}/></td>
       <td><button type="button" aria-pressed={(referenceRowKey(r))===selected} onClick={()=>pick(referenceRowKey(r))}>{r.name||r.id}</button>{r.name&&r.name!==r.id&&<small>{r.id}</small>}</td>
-      <td>{term(r.mechanism,t)}{(r.context_relevance||r.objective_relevance)==='OTHER_OBJECTIVE'&&<small>{term('OTHER_OBJECTIVE',t)}</small>}</td><td>{activity(representative(r))}</td></tr>)}</tbody></table></div>;
+      <td>{term(r.mechanism,t)}{r.context_mechanism?<small>{t('当前研究目标','Current objective')} · {term(r.context_mechanism,t)}</small>:r.objective_relevance==='OTHER_OBJECTIVE'&&<small>{term('OTHER_OBJECTIVE',t)}</small>}</td><td>{activity(representative(r))}</td></tr>)}</tbody></table></div>;
 }
 type SavedForecast={source_sha256:string;model?:string;model_version?:string;endpoints:{endpoint_id:string;value:number|null;units:string;status?:string}[]};
 export function ReferenceDetails({r,t,compare,base,job}:{r:Reference;t:Translate;compare?:()=>void;base:string;job?:string}){
@@ -112,6 +112,7 @@ export function ReferenceDetails({r,t,compare,base,job}:{r:Reference;t:Translate
   const smiles=r.identity?.canonical_isomeric_smiles;
   return <section className={styles.details}><div className={styles.identity}><Diagram r={r} large/>
     <div><h3>{r.name||r.id}</h3><p>{[r.id,term(r.identity_status,t),term(r.mechanism,t)].join(' · ')}</p>
+    {r.context_mechanism&&<p>{t('当前研究目标','Current objective')} · {term(r.context_mechanism,t)}</p>}
     <p>{r.roles?.map(role=>term(role,t)).join(' · ')}</p>
     <p><strong>{activity(representative(r))}</strong></p>
     <div className={styles.sources}>{compare&&<button onClick={compare}>{t('比较','Compare')}</button>}
