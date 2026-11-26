@@ -73,12 +73,11 @@ def run_one(db, rid, job, poses):
         identities = {m["id"]:m for m in history.project(c,rid)["molecules"]}
         runs={r["pose_id"]:r for r in (owned(c,rid,UUID(str(i)),predictions.RUN) for i in registered_job.get("run_ids",[]))}
         ordered=sorted(inputs,key=lambda p:(p.get("role")!="PREDICTED_REFERENCE",len(p.get("mapping",[])),str(p.get("molecule_id")),p["id"]))
-        complete=(len(runs)==12 and len(ordered)==4 and
-                  all({r["seed"] for r in runs.values() if r["molecule_id"]==p["molecule_id"]}=={17,29,43} for p in ordered))
+
     assessments = []
     candidates=[(p,False) for p in ordered]
-    if complete:
-        candidates.extend((p,True) for p in ordered if any(k in p["artifacts"] for k in ("stage_transfer_receipt","stage_recovery_receipt")))
+    candidates.extend((p, True) for p in ordered if p["id"] in runs and
+                      any(k in p["artifacts"] for k in ("stage_transfer_receipt", "stage_recovery_receipt")))
     for original,structure_stage in candidates:
         pose=original
         parent_run=runs.get(original["id"],{}).get("id")
@@ -153,7 +152,7 @@ def run_one(db, rid, job, poses):
                 with db.transaction() as c:
                     ticket(c,rid,FAILED,key,{"job_id":job["id"],"pose_id":pose["id"],"reason":code,"started":True})
                 return {**base,"pose":pose["id"],"reason":code,"started":True,"input_reviews":assessments}
-            if code in {"M2_VALIDATION_BUDGET_EXHAUSTED","START_WITHOUT_QUALIFIED_RESULT"}:
+            if code in {"M2_VALIDATION_BUDGET_EXHAUSTED","START_WITHOUT_QUALIFIED_RESULT","M2_PLIP_MEMORY_LOW"}:
                 return {**base,"reason":code,"started":False,"input_reviews":assessments}
     return {**base,"reason":"NO_STRICTLY_QUALIFIED_COMPLEX","started":False,"input_reviews":assessments}
 

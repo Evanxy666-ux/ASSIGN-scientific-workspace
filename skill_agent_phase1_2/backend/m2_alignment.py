@@ -231,7 +231,7 @@ class Capture(StrictModel):
     png_base64: str = Field(min_length=32,max_length=3_400_000)
     png_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     coordinates: dict[str,str]
-    renderer: str = Field(pattern=r"^Mol\\* [0-9.]+$")
+    renderer: str = Field(pattern=r"^Mol\* [0-9.]+$")
     camera: dict
     visibility: dict
     selected_position: int | None = None

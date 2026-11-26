@@ -35,7 +35,7 @@ def check_stage_receipt(assets,read,trace,qc):
         row=matches[0]
         if is_transfer:
             require(row["status"]=="MATCH" and row["local_sha256"]==row["sha256"] and
-                    int(row["local_size"])==int(row["size"]),"PLIP_STAGE_TRANSFER_MISMATCH")
+                    int(row["local_size"])==len(read(assets[key])) and (not row["size"] or int(row["size"])==int(row["local_size"])),"PLIP_STAGE_TRANSFER_MISMATCH")
         if key=="structure_stage":
             require(row["path"].endswith("_model_0.cif") and "/10_future_outputs/" in "/"+row["path"],"PLIP_STAGE_MODEL_LEVEL_MISMATCH")
     return {"receipt_sha256":assets[keys[0]],"source_type":keys[0],"job_id":job,"attempt":attempt,"seed":int(qc["seed"])}

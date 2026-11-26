@@ -8,7 +8,7 @@ from typing import Literal
 from uuid import UUID
 
 import psycopg
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response
 from pydantic import Field
 
 from . import cpu_contact_analyses as engine, m2_historical_assets as assets
@@ -25,6 +25,7 @@ from ..scientific.contracts import digest
 ROOT = "/api/v1/researches/{rid}/cpu/binding-predictions"
 JOB = "M2_ANALYSIS_JOB"
 STOP = "M2_ANALYSIS_CANCEL"
+RESUME = "M2_ANALYSIS_RESUME"
 START = "M2_CONTACT_START"
 RESULT = "M2_CONTACT_RESULT"
 PAIR = "M2_CONTACT_PAIR"
@@ -88,8 +89,28 @@ def claim(c, rid, job, pose, method, key):
     ticket(c, rid, START, key, {"method":method, "profile":profile, "job_id":job["id"], "pose_id":pose["id"]})
 
 
+def latest_event(c, rid, job, kinds):
+    row = c.execute("SELECT kind,metadata FROM input_batches WHERE research_id=%s AND kind=ANY(%s) "
+                    "AND metadata->>'job_id'=%s ORDER BY created_at DESC,id DESC LIMIT 1",
+                    (rid, list(kinds), str(job["id"]))).fetchone()
+    return row or {}
+
+
 def cancelled(c,rid,job):
-    return bool(cached(c,rid,STOP,digest([job["id"],STOP])))
+    return latest_event(c,rid,job,(STOP,RESUME)).get("kind") == STOP
+
+
+def control(c,rid,jid,kind):
+    job = owned(c,rid,jid,JOB)
+    c.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("m2:control/"+str(jid),))
+    latest = latest_event(c,rid,job,(STOP,RESUME,END))
+    metadata = latest.get("metadata", {})
+    if metadata.get("status") == "COMPLETED":
+        raise HTTPException(409,"ANALYSIS_ALREADY_FINISHED")
+    if latest.get("kind") == kind:
+        return metadata
+    return ticket(c,rid,kind,digest([str(jid),kind,metadata.get("id")]),{
+        "job_id":str(jid),"status":"QUEUED" if kind == RESUME else "CANCELLED"})[0]
 
 
 def analysis(db,rid,job,pose,method):
@@ -180,8 +201,10 @@ def run(db,rid,jid):
             return
         with db.transaction() as c:
             job=owned(c,rid,jid,JOB)
-            if cached(c,rid,END,digest([job["id"],END])) or cancelled(c,rid,job):
+            last = latest_event(c,rid,job,(STOP,RESUME,END))
+            if last.get("kind") in (END,STOP):
                 return
+            attempt = last.get("metadata",{}).get("id",job["id"])
             poses=[predictions.pose(c,rid,pid) for pid in job["pose_ids"]]
             lineage={(e["parent_id"],e["child_id"]) for e in assets.project(c,rid)["lineage"]}
         stages=[]
@@ -206,7 +229,7 @@ def run(db,rid,jid):
         with db.transaction() as c:
             status=("CANCELLED" if cancelled(c,rid,job) else "PARTIAL" if any(
                 i.get("status")=="RESTRICTED" for i in stages) else "COMPLETED")
-            ticket(c,rid,END,digest([job["id"],END]),{"job_id":job["id"],"status":status,"stages":stages,
+            ticket(c,rid,END,digest([job["id"],END,attempt]),{"job_id":job["id"],"attempt_id":attempt,"status":status,"stages":stages,
                    "new_plip_status":plip_status["status"],"alignment":"AWAITING_ANCHOR_SELECTION"})
 
 
@@ -223,25 +246,38 @@ def router(db,mutate):
 
     @api.post("/analysis-jobs/{jid}/resume")
     async def resume(rid:UUID,jid:UUID,request:Request,background:BackgroundTasks):
-        job=await mutate(request,lambda c:owned(c,rid,jid,JOB))
+        event=await mutate(request,lambda c:control(c,rid,jid,RESUME))
         background.add_task(run,db,rid,jid)
-        return job
+        return event
 
     @api.post("/analysis-jobs/{jid}/cancel")
     async def cancel(rid:UUID,jid:UUID,request:Request):
-        def stop(c):
-            job=owned(c,rid,jid,JOB)
-            if cached(c,rid,END,digest([job["id"],END])):
-                raise HTTPException(409,"ANALYSIS_ALREADY_FINISHED")
-            return ticket(c,rid,STOP,digest([job["id"],STOP]),{"job_id":job["id"],"status":"CANCELLED"})[0]
-        return await mutate(request,stop)
+        return await mutate(request,lambda c:control(c,rid,jid,STOP))
 
     @api.get("/analysis-jobs")
     def list_jobs(rid:UUID):
         with db.transaction() as c:
             lookup(c,rid)
-            return {"jobs":records(c,rid,JOB),"receipts":records(c,rid,END),"cancellations":records(c,rid,STOP),
+            jobs = records(c,rid,JOB)
+            for job in jobs:
+                latest = latest_event(c,rid,job,(STOP,RESUME,END))
+                job["status"] = latest.get("metadata",{}).get("status","QUEUED")
+            return {"jobs":jobs,"receipts":records(c,rid,END),"cancellations":records(c,rid,STOP),
                 "analyses":records(c,rid,RESULT),"pairs":records(c,rid,PAIR),"groups":records(c,rid,GROUP)}
+
+    @api.get('/analysis-jobs/analyses/{result_id}/interaction-xml')
+    def xml_result(rid: UUID, result_id: UUID):
+        with db.transaction() as c:
+            lookup(c, rid)
+            row = owned(c, rid, result_id, RESULT)
+            if row['method'] not in (science.PLIP, 'NEW_PLIP'):
+                raise HTTPException(404, 'PLIP_XML_NOT_AVAILABLE')
+            result = json.loads(get_blob(row['artifact_hash']))
+            sha = result.get('xml_sha256')
+            if not sha:
+                raise HTTPException(404, 'PLIP_XML_NOT_AVAILABLE')
+            return Response(get_blob(sha), media_type='application/xml', headers={
+                'X-Content-SHA256': sha, 'Content-Disposition': 'attachment; filename="plip-interactions.xml"'})
 
     @api.get("/analysis-jobs/results/{kind}/{result_id}")
     def detail(rid:UUID,kind:Literal["analysis","pair","group"],result_id:UUID):

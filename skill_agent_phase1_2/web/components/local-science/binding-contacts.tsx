@@ -3,10 +3,10 @@ import {useEffect,useState} from 'react';
 import {get,post,explain,ApiError} from './api-client';
 import type {Translate} from './science-types';
 
-type Row={id:string;method:string;pose_id:string;left_pose:string;right_pose:string;threshold:number|null;job_id:string;status:string;stages?:{reason?:string;input_reviews?:{pose:string;reason:string}[]}[]};
+type Row={source_selected_pose_id?:string;layer?:string;id:string;method:string;pose_id:string;left_pose:string;right_pose:string;threshold:number|null;job_id:string;status:string;stages?:{reason?:string;input_reviews?:{pose:string;reason:string}[]}[]};
 type Catalog={jobs:Row[];receipts:Row[];analyses:Row[];pairs:Row[];groups:Row[];cancellations:Row[]};
 type Cell={left_id:string;right_id:string;jaccard:number|null;intersection_size:number;union_size:number};
-type Result={scope_kind:string;method:string;jaccard?:number|null;shared?:number[];common_coverage?:number[];intersection_size?:number;union_size?:number;left?:{label:string;only:number[];retention_ratio:number|null};right?:{label:string;only:number[];retention_ratio:number|null};parent_change?:{ratio:number|null;lost:number[];gained:number[]};layers?:{threshold:number|null;common:number[];pairs:Cell[]}[]};
+type Result={contacts?:{canonical_position:number;interaction_type:string}[];layer?:string;xml_sha256?:string;scope_kind:string;method:string;jaccard?:number|null;shared?:number[];common_coverage?:number[];intersection_size?:number;union_size?:number;left?:{label:string;only:number[];retention_ratio:number|null};right?:{label:string;only:number[];retention_ratio:number|null};parent_change?:{ratio:number|null;lost:number[];gained:number[]};layers?:{threshold:number|null;common:number[];pairs:Cell[]}[]};
 const number=(x:number|null|undefined)=>typeof x==='number'?Number(x.toPrecision(5)).toString():'—';
 
 export function BindingContacts({base,names,t,en,revision}:{base:string;names:Record<string,string>;t:Translate;en:boolean;revision:number}){
@@ -20,7 +20,7 @@ export function BindingContacts({base,names,t,en,revision}:{base:string;names:Re
         const c=await get<Catalog>(endpoint,controller.signal);
         if(controller.signal.aborted)return;
         setCatalog(c);
-        if(c.jobs.some(j=>!c.receipts.concat(c.cancellations).some(x=>x.job_id===j.id)))timer=setTimeout(update,2500);
+        if(c.jobs.some(j=>j.status==='QUEUED'||j.status==='RUNNING'))timer=setTimeout(update,2500);
       }catch(e){if(!controller.signal.aborted)setFault(explain(e,en));}
     }
     void update();return ()=>{controller.abort();clearTimeout(timer);};
@@ -42,9 +42,10 @@ export function BindingContacts({base,names,t,en,revision}:{base:string;names:Re
   const pairs=catalog?.pairs.filter(x=>x.method===method&&(method!=='HEAVY_ATOM_DISTANCE'||x.threshold===threshold))||[];
   return <section className="panel"><h2>{t('残基比较与改构','Residue comparisons and parent edits')}</h2>
     {catalog?.jobs.map(job=>{
-      const end=catalog.receipts.find(r=>r.job_id===job.id),stopped=catalog.cancellations.some(r=>r.job_id===job.id);
-      return <div key={job.id}><span>{end?.status||(stopped?t('已取消','Cancelled'):t('已排队或正在分析','Queued or running'))}</span>
-        {!end&&!stopped&&<><button onClick={()=>void action(job.id,'resume')}>{t('恢复分析','Resume analysis')}</button><button onClick={()=>void action(job.id,'cancel')}>{t('取消分析','Cancel analysis')}</button></>}
+      const end=catalog.receipts.find(r=>r.job_id===job.id),active=job.status==='QUEUED'||job.status==='RUNNING';
+      return <div key={job.id}><span>{active?t('已排队或正在分析','Queued or running'):job.status==='PARTIAL'?t('部分完成','Partially completed'):job.status==='CANCELLED'?t('已取消','Cancelled'):t('已完成','Completed')}</span>
+        {job.status!=='COMPLETED'&&<button onClick={()=>void action(job.id,'resume')}>{t('恢复分析','Resume analysis')}</button>}
+        {active&&<button onClick={()=>void action(job.id,'cancel')}>{t('取消分析','Cancel analysis')}</button>}
         {end?.stages?.some(s=>s.reason)&&<details><summary>{t('阶段限制','Stage limitations')}</summary>{Array.from(new Set(end.stages.map(s=>s.reason).filter(Boolean))).join(' · ')}{end.stages.flatMap(s=>s.input_reviews||[]).map((v,i)=><p key={i}>{name(v.pose)} · {v.reason}</p>)}</details>}</div>;
     })}
     <label>{t('方法','Method')}<select value={method} onChange={e=>{reset();setMethod(e.target.value);}}><option value="HEAVY_ATOM_DISTANCE">{t('重原子最短距离','Heavy-atom distance')}</option><option value="PLIP_CHEMICAL">{t('历史 PLIP','Historical PLIP')}</option></select></label>
@@ -59,6 +60,8 @@ export function BindingContacts({base,names,t,en,revision}:{base:string;names:Re
       return <tr key={c.left_id+c.right_id}><td>{label(c.left_id)} ↔ {label(c.right_id)}</td><td>{number(c.jaccard)}</td><td>{c.intersection_size} / {c.union_size}</td></tr>;
     })}</tbody></table>}
     {result&&<details><summary>{t('残基矩阵、范围及科研来源','Residue matrix, scope and provenance')}</summary><a href={'/api/v1'+endpoint+'/results/'+choice} download="contact-comparison.json">{t('下载 JSON','Download JSON')}</a><pre>{JSON.stringify(result,null,2)}</pre></details>}
+    {catalog?.analyses.filter(a=>a.method==='NEW_PLIP').map(row=><div key={row.id}><button onClick={()=>{reset();choose('analysis/'+row.id);}}>{t('本次 PLIP 分析','New PLIP analysis')} · {name(row.source_selected_pose_id||row.pose_id)} · {row.layer==='STRUCTURE_STAGE_MODEL_0'?t('结构阶段','Structure stage'):t('亲和力选中构象','Selected affinity pose')}</button> <a href={'/api/v1'+endpoint+'/analyses/'+row.id+'/interaction-xml'} download>{t('下载原始 PLIP XML','Download original PLIP XML')}</a></div>)}
+    {result?.contacts&&<table><caption>PLIP · {result.contacts.length}</caption><thead><tr><th>{t('标准残基','Canonical residue')}</th><th>{t('相互作用','Interaction')}</th></tr></thead><tbody>{result.contacts.map((v,i)=><tr key={i}><td>{v.canonical_position}</td><td>{v.interaction_type}</td></tr>)}</tbody></table>}
     {fault&&<p role="alert">{fault}</p>}
   </section>;
 }
