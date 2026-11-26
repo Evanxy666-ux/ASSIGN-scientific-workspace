@@ -176,6 +176,33 @@ export async function startViewer(canvas:HTMLCanvasElement, host:HTMLDivElement,
     };
   }catch(e){close();throw e;}
 }
+/** Show all deposited atomic coordinates. This view makes no reviewed-instance or affinity-pose assertion. */
+export async function startOriginalViewer(canvas:HTMLCanvasElement,host:HTMLDivElement,source:string,label:string,signal:AbortSignal,cameraKey:string){
+  const plugin=new PluginContext({...DefaultPluginSpec(),actions:[],config:[[PluginConfig.VolumeStreaming.Enabled,false]]});
+  let disposed=false,release:(()=>void)|undefined;
+  const close=()=>{if(disposed)return;disposed=true;release?.();plugin.dispose();};
+  const check=()=>{if(signal.aborted)throw Error('Viewer closed');};
+  try{
+    await plugin.init();check();
+    if(!await plugin.initViewerAsync(canvas,host))throw Error('WebGL unavailable');
+    check();plugin.canvas3d!.setProps({renderer:{backgroundColor:Color(0xffffff)},transparentBackground:false,cameraResetDurationMs:0});
+    const build=plugin.builders.structure;
+    const raw=await plugin.builders.data.rawData({data:source,label});
+    const tr=await build.parseTrajectory(raw,'mmcif');check();
+    if(tr.obj?.data.frameCount!==1)throw Error('A single registered model is required');
+    const model=await build.createModel(tr),root=await build.createStructure(model,{name:'model',params:{}});
+    const structure=root.obj?.data;
+    if(!structure||!structure.elementCount)throw Error('Empty registered coordinates');
+    // Retain the entire original model. An unqualified ligand receives no inferred pocket or contact role.
+    const all=await build.tryCreateComponentStatic(root,'all');
+    if(!all)throw Error('No displayable original atoms');
+    await build.representation.addRepresentation(all,{type:'ball-and-stick',color:'element-symbol',typeParams:{sizeFactor:0.12}});
+    const polymer=await build.tryCreateComponentStatic(root,'polymer');
+    if(polymer)await build.representation.addRepresentation(polymer,{type:'cartoon',color:'chain-id'});
+    check();plugin.managers.camera.focusLoci(Structure.Loci(structure),{durationMs:0});
+    release=retainCamera(plugin,host,cameraKey);return close;
+  }catch(error){close();throw error;}
+}
 export type MolRuntime=Awaited<ReturnType<typeof startViewer>>;
 
 export type OverlayVisibility={protein:boolean;ligand:boolean;surface:boolean};

@@ -96,9 +96,9 @@ export function BindingOverview({base,study,t,en}:ViewProps){
   return <section className={css.study} aria-label={t('预测总览','Prediction overview')}>
     <div className={css.counts}><span>{t('已登记分子','Registered molecules')} <b>{c.molecules}</b></span><span>{t('预测任务','Prediction runs')} <b>{c.runs}</b></span>
       <span>{t('有效 Seed','Valid seeds')} <b>{data.seeds.join(' · ')||'—'}</b></span><span>{t('构建体','Constructs')} <b>{c.constructs}</b></span></div>
-    <div className={css.filters}><label>{t('分子','Molecule')} <select value={molecule?.id||''} onChange={e=>chooseMol(e.target.value)}><option value="">{t('全部分子','All molecules')}</option>
+    <div className={css.filters}><label>{t('分子','Molecule')} <select aria-label={t('分子','Molecule')} value={molecule?.id||''} onChange={e=>chooseMol(e.target.value)}><option value="">{t('全部分子','All molecules')}</option>
       {data.molecules.map(m=><option key={m.id} value={m.id}>{identityName(m,t)}</option>)}</select></label>
-      <label>Seed <select value={activeSeed??''} onChange={e=>chooseSeed(e.target.value)} disabled={!seeds.length}>{!seeds.length&&<option value="">{t('未知','Unknown')}</option>}
+      <label>Seed <select aria-label="Seed" value={activeSeed??''} onChange={e=>chooseSeed(e.target.value)} disabled={!seeds.length}>{!seeds.length&&<option value="">{t('未知','Unknown')}</option>}
         {seeds.map(s=><option key={s}>{s}</option>)}</select></label></div>
     {!active.length?<p>{t('所选范围没有已登记的预测任务。','No registered predictions for this selection.')}</p>:
     <div className={css.tableScroll}><table className={css.summaryTable}><thead><tr>

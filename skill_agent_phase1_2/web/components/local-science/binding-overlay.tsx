@@ -16,7 +16,9 @@ type Pair={left:string;right:string;centroid_distance_angstrom:number;mapped_rms
 type Frame={domain_equivalence?:{frame_id:string;new_fits:number};id:string;mode:'GLOBAL'|'POCKET';anchor_id:string;inputs:Record<string,Pose>;common_ca_count:number;fit_sets_differ:boolean;
   common_framespace_status:string;fit_summary:Record<string,Fit>;coordinates:Record<string,string>;metrics_sha256:string;spatial_metrics:Pair[]};
 type Details={members:Record<string,{display_sites:[string,number,string,number][]}>;common_ca_positions:number[]};
-type Props={base:string;study:string;t:Translate;en:boolean;registryRevision:number};
+export type BindingRunSource={pose_id?:string|null;seed?:number|null;adapter?:string;ligand_name?:string;label?:string;molecule_id?:string|null;poses?:{pose_id:string;sample_index:number;coordinates_sha256:string;layer:string}[]};
+type NativePose={id:string;label:string;seed:number|null;sample:number;source_sha256:string;layer:string};
+type Props={base:string;study:string;t:Translate;en:boolean;registryRevision:number;runs:BindingRunSource[]};
 const errorText=(e:unknown)=>e instanceof Error?e.message:'Operation failed';
 async function verified(path:string,hash:string){
   const response=await getFile(path),data=await response.arrayBuffer();
@@ -107,8 +109,28 @@ function Viewer({root,frame,t}:{root:string;frame:Frame;t:Translate}){
     </fieldset></section>;
 }
 
+function NativeViewer({base,pose,t}:{base:string;pose:NativePose;t:Translate}){
+  const host=useRef<HTMLDivElement>(null),canvas=useRef<HTMLCanvasElement>(null);
+  const [status,setStatus]=useState<'loading'|'ready'|'error'>('loading'),[fault,setFault]=useState('');
+  const path=base+'/poses/'+pose.id+'/coordinates';
+  useEffect(()=>{
+    const ctl=new AbortController();let release:(()=>void)|undefined;
+    void(async()=>{
+      const [runtime,source]=await Promise.all([import('./mol-runtime'),verified(path,pose.source_sha256)]);
+      if(ctl.signal.aborted||!host.current||!canvas.current)return;
+      release=await runtime.startOriginalViewer(canvas.current,host.current,source,pose.label,ctl.signal,path+'/'+pose.source_sha256);
+      if(ctl.signal.aborted){release();return;}setStatus('ready');
+    })().catch(e=>{if(!ctl.signal.aborted){setStatus('error');setFault(errorText(e));}});
+    return ()=>{ctl.abort();release?.();};
+  },[path,pose.source_sha256,pose.label]);
+  return <section className="mol-pane">
+    <div className="mol-viewport" ref={host}><canvas ref={canvas} aria-label={t('原生结构阶段坐标','Original structure-stage coordinates')} data-state={status}/>
+      {status!=='ready'&&<p role={fault?'alert':'status'}>{fault||t('正在读取原始坐标','Loading original coordinates')}</p>}</div>
+    <p>{pose.label} · {t('结构阶段','Structure stage')} · {t('样本','Sample')} {pose.sample} · {pose.seed==null?t('Seed 未记录','Seed unrecorded'):'Seed '+pose.seed} · <a download href={'/api/v1'+path}>{t('下载原始结构','Download original structure')}</a></p>
+  </section>;
+}
 export function BindingOverlay(props:Props){return <Workspace key={props.study} {...props}/>;}
-function Workspace({base,study,t,registryRevision}:Props){
+function Workspace({base,study,t,registryRevision,runs}:Props){
   const root=base+'/binding-predictions';
   const [data,setData]=useState<{inputs:Pose[];frames:Frame[]}|null>(null);
   const [error,setError]=useState(''),[busy,setBusy]=useState(false),[epoch,reload]=useState(0);
@@ -138,15 +160,22 @@ function Workspace({base,study,t,registryRevision}:Props){
   const items=data?.inputs||[],allFrames=data?.frames||[];
   const defaultFrame=allFrames.find(f=>f.mode==='GLOBAL')||allFrames[0];
   const seedText=(p:Pose)=>p.seed==null?'':String(p.seed);
-  const seeds=Array.from(new Set(items.flatMap(p=>p.seed==null?[]:[p.seed]))).sort((a,b)=>a-b);
+  const natives:NativePose[]=runs.filter(r=>r.adapter==='BOLTZ_NATIVE_V1').flatMap(r=>(r.poses||[])
+    .filter(p=>p.layer==='STRUCTURE_STAGE'&&p.pose_id&&/^[a-f0-9]{64}$/.test(p.coordinates_sha256)&&!items.some(q=>q.id===p.pose_id))
+    .map(p=>({id:p.pose_id,label:r.ligand_name||r.label||t('已导入构象','Imported pose'),seed:r.seed??null,sample:p.sample_index,source_sha256:p.coordinates_sha256,layer:p.layer})));
+  const seeds=Array.from(new Set([...items,...natives].flatMap(p=>p.seed==null?[]:[p.seed]))).sort((a,b)=>a-b);
   const effectiveSeed=seed||String(seeds.includes(17)?17:seeds[0]??'');
   const available=items.filter(p=>p.seed==null||seedText(p)===effectiveSeed);
+  const nativeChoices=natives.filter(p=>p.seed==null?!seeds.length||effectiveSeed==='unknown':String(p.seed)===effectiveSeed);
+  const native=nativeChoices.find(p=>p.id===memberPose)||nativeChoices[0];
+  const isRaw=!!native&&(memberPose===native.id||!available.length);
   const compatible=allFrames.filter(f=>Object.values(f.inputs).every(p=>p.seed==null||seedText(p)===effectiveSeed));
   const matchesMode=(f:Frame)=>mode==='DOMAIN'?f.mode==='GLOBAL'&&!!f.domain_equivalence:f.mode===mode;
   const frame=(frameId?compatible.find(f=>f.id===frameId&&matchesMode(f)):compatible.find(matchesMode));
   const frameMembers=frame?Object.values(frame.inputs):[];
   const byId=(id:string)=>available.find(p=>p.id===id);
-  const selectedPose=byId(memberPose)||available.find(p=>p.molecule_id===memberId)||frameMembers.find(p=>p.id===frame?.anchor_id)||available[0];
+  const preferredPose=byId(memberPose);
+  const selectedPose=(!memberId||preferredPose?.molecule_id===memberId?preferredPose:undefined)||available.find(p=>p.molecule_id===memberId)||frameMembers.find(p=>p.id===frame?.anchor_id)||available[0];
   const left=byId(leftId)||selectedPose,right=byId(rightId)?.id!==left?.id?byId(rightId):undefined;
   const second=right||available.find(p=>p.id!==left?.id);
   const selectedIds=editIds||((frame||defaultFrame)?Object.keys((frame||defaultFrame)!.inputs).filter(id=>byId(id)):available.slice(0,4).map(p=>p.id));
@@ -189,8 +218,8 @@ function Workspace({base,study,t,registryRevision}:Props){
   </section>;
   return <section className="bp-structure" ref={work} aria-label={t('三维结构工作区','3D structure workspace')} data-testid="binding-structure">
     <div className="bp-stage-tools">
-      <label>{t('显示','Display')} <select value={show} onChange={e=>{setShow(e.target.value);expandSide('');}}><option value="overlay">{t('共同坐标系','Shared coordinate frame')}</option><option value="separate">{t('独立并排','Independent views')}</option></select></label>
-      <label>{t('已保存的坐标系','Saved frames')} <select value={frame?frame.id+'|'+mode:''} onChange={e=>{const [id,fit]=e.target.value.split('|');chooseFrame(id,fit);}}>
+      <label>{t('显示','Display')} <select aria-label={t('显示','Display')} value={show} onChange={e=>{setShow(e.target.value);expandSide('');}}><option value="overlay">{t('共同坐标系','Shared coordinate frame')}</option><option value="separate">{t('独立并排','Independent views')}</option></select></label>
+      <label>{t('已保存的坐标系','Saved frames')} <select aria-label={t('已保存的坐标系','Saved frames')} value={frame?frame.id+'|'+mode:''} onChange={e=>{const [id,fit]=e.target.value.split('|');chooseFrame(id,fit);}}>
         {!frame&&<option value="">{t('尚无匹配框架','No matching saved frame')}</option>}
         {compatible.flatMap(f=>[<option value={f.id+'|'+f.mode} key={f.id}>{f.inputs[f.anchor_id]?.label} · {f.mode}</option>,
           ...(f.domain_equivalence?[<option key={f.id+'/domain'} value={f.id+'|DOMAIN'}>{f.inputs[f.anchor_id]?.label} · DOMAIN</option>]:[])])}</select></label>
@@ -202,19 +231,20 @@ function Workspace({base,study,t,registryRevision}:Props){
       <aside className="bp-structure-sidebar">
         <details className="bp-control-drawer" open={undefined}><summary>{t('显示与结构','Display and structures')}</summary>
           <div className="bp-control-fields">
-            <label>Seed <select value={effectiveSeed} onChange={e=>switchSeed(e.target.value)}>
-              {!seeds.map(String).includes(effectiveSeed)&&<option value={effectiveSeed}>{effectiveSeed||'—'}</option>}
+            <label>Seed <select aria-label="Seed" value={effectiveSeed} onChange={e=>switchSeed(e.target.value)}>
+              {!seeds.map(String).includes(effectiveSeed)&&<option value={effectiveSeed}>{effectiveSeed&&effectiveSeed!=='unknown'?effectiveSeed:t('未记录','Unrecorded')}</option>}
+              {!!seeds.length&&natives.some(p=>p.seed==null)&&effectiveSeed!=='unknown'&&<option value="unknown">{t('未记录','Unrecorded')}</option>}
               {seeds.map(n=><option key={n}>{n}</option>)}</select></label>
-            <label>{t('分子与构象','Molecule and pose')} <select value={selectedPose?.id||''} onChange={e=>switchPose(byId(e.target.value))}>
-              {!selectedPose&&<option>—</option>}{available.map(option)}</select></label>
-            {selectedPose&&<p>{selectedPose.construct_id&&selectedPose.seed!=null?t('选中亲和力样本 · 重建复合物','Selected affinity sample · reconstructed complex'):t('登记的原始复合物','Registered original complex')}</p>}
+            <label>{t('分子与构象','Molecule and pose')} <select aria-label={t('分子与构象','Molecule and pose')} value={isRaw?native.id:selectedPose?.id||''} onChange={e=>{const id=e.target.value;if(nativeChoices.some(p=>p.id===id)){pickPose(id);setShow('separate');}else switchPose(byId(id));}}>
+              {!selectedPose&&!native&&<option>—</option>}{available.map(option)}{nativeChoices.map(p=><option key={p.id} value={p.id}>{p.label} · {t('结构阶段','Structure stage')} {p.sample}</option>)}</select></label>
+            {!isRaw&&selectedPose&&<p>{selectedPose.construct_id&&selectedPose.seed!=null?t('选中亲和力样本 · 重建复合物','Selected affinity sample · reconstructed complex'):t('登记的原始复合物','Registered original complex')}</p>}
             {frame&&<p>{t('锚点','Anchor')} · {frame.inputs[frame.anchor_id].label}<br/>{t('群组共同 Cα','Group-common Cα')} {frame.common_ca_count}</p>}
             {mode==='DOMAIN'&&frame?.domain_equivalence&&<p>{t('已登记功能域复用全局拟合。','Registered domain uses the saved global fit.')}</p>}
           </div>
         </details>
       </aside>
       <div className="bp-structure-display">
-        {show==='overlay'?(frame?<Viewer key={frame.id} root={root} frame={frame} t={t}/>:<div className="bp-empty"><p>{t('此选择尚无合格的已保存对齐坐标。','No qualified saved coordinate frame for this selection.')}</p>{available.length>0&&<button onClick={()=>setShow('separate')}>{t('查看原始构象','View original poses')}</button>}</div>):
+        {show==='separate'&&native&&isRaw?<NativeViewer key={native.id} base={base} pose={native} t={t}/>:show==='overlay'?(frame?<Viewer key={frame.id} root={root} frame={frame} t={t}/>:<div className="bp-empty"><p>{t('此选择尚无合格的已保存对齐坐标。','No qualified saved coordinate frame for this selection.')}</p>{(available.length>0||native)&&<button onClick={()=>setShow('separate')}>{t('查看原始构象','View original poses')}</button>}{native&&<p>{t('结构阶段','Structure stage')} · {t('样本','Sample')} {native.sample} · <a download href={'/api/v1'+base+'/poses/'+native.id+'/coordinates'}>{t('下载原始结构','Download original structure')}</a></p>}</div>):
           <div className={'bp-independent-grid'+(!second||expandedSide?' bp-single':'')}>{expandedSide!=='right'&&independent(left,'left')}{expandedSide!=='left'&&independent(second,'right')}
             {!available.length&&<p>{t('当前选择缺少合格原始结构。','No qualified original structure for this selection.')}</p>}</div>}
       </div>

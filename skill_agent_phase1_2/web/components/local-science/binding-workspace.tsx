@@ -4,7 +4,7 @@ import {ApiError,explain,get,post} from './api-client';
 import type {Translate} from './science-types';
 import {BindingPackages} from './binding-packages';
 import {BindingContacts} from './binding-contacts';
-import {BindingOverlay} from './binding-overlay';
+import {BindingOverlay,type BindingRunSource} from './binding-overlay';
 import {BindingOutputs} from './binding-outputs';
 
 import {BindingOverview} from './binding-overview';
@@ -23,7 +23,7 @@ type Kind='historical_research_assets'|'boltz_native'|'historical_d2';
 type Selected={name:string;size:number;sha256:string};
 type Session={id:string;kind:Kind;files:Selected[];part_bytes:number};
 type Receipt={id:string;preview_sha256:string;preview:Record<string,unknown>};
-type Item={id?:string;label?:string;name?:string;ligand_name?:string;role?:string;full_inchikey?:string;seed?:number;job_id?:string;historical_run?:string;pose_id?:string;accession?:string};
+type Item=BindingRunSource&{id?:string;label?:string;name?:string;ligand_name?:string;role?:string;full_inchikey?:string;job_id?:string;historical_run?:string;accession?:string};
 type Workspace={research_id:string;assets:{molecules:Item[];constructs:Item[];lineage:unknown[];evidence:unknown[]};predictions:{runs:Item[];summaries:unknown[]}};
 const MIB=1024*1024;
 
@@ -123,7 +123,7 @@ export function BindingWorkspace({base,study,t,en}:{base:string;study:string;t:T
       localStorage.removeItem(storage);setStatus(t('已取消导入。','Import cancelled.'));
     }catch(e){if(alive.current)setError(e);}
   }
-  const names=Object.fromEntries((data?.predictions.runs||[]).map(r=>[r.pose_id||'',r.ligand_name||r.label||'']));
+  const names=Object.fromEntries((data?.predictions.runs||[]).flatMap(r=>[r.pose_id,...(r.poses||[]).map(p=>p.pose_id)].filter(Boolean).map(id=>[id,r.ligand_name||r.label||''])));
   if(!data)return error?<div role="alert">{displayError(error)} <button onClick={()=>{setError(null);void reload().catch(setError);}}>{t('重试','Retry')}</button></div>:<p role="status">{t('正在读取预测工作台','Loading binding workspace')}</p>;
   const switchTab=(id:string)=>{setTab(id);window.scrollTo({top:0,behavior:'instant'});};
   return <div className="binding-ui" data-bp-tab={active}>
@@ -169,8 +169,8 @@ export function BindingWorkspace({base,study,t,en}:{base:string;study:string;t:T
     <details className="bp-operation"><summary>{t('历史登记与来源','Historical registration and sources')}</summary>
       <ResultRows values={data.assets} t={t}/>
     </details></div>}
-    {active==='structure'&&<BindingOverlay base={base} study={study} registryRevision={data.predictions.runs.length} t={t} en={en}/>}
-    {active==='residues'&&<BindingContacts base={base} names={names} t={t} en={en} revision={data.predictions.runs.length}/>}
+    {active==='structure'&&<BindingOverlay base={base} study={study} runs={data.predictions.runs} registryRevision={data.predictions.runs.length} t={t} en={en}/>}
+    {active==='residues'&&<BindingContacts base={base} study={study} runs={data.predictions.runs} names={names} t={t} en={en} revision={data.predictions.runs.length}/>}
     {active==='optimization'&&<BindingOptimization {...{base,study,t,en}}/>}
     {active==='outputs'&&<BindingOutputs {...{base,study,t,en}}/>}
     </div>

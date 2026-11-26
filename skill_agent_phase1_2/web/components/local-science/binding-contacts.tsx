@@ -3,6 +3,7 @@ import {useEffect,useState} from 'react';
 import {get,explain} from './api-client';
 import {useBindingPreference} from './binding-preferences';
 import type {Translate} from './science-types';
+import type {BindingRunSource} from './binding-overlay';
 import './binding-viewers.css';
 
 type Entry={id:string;job_id:string;method:string;pose_id:string;left_pose:string;right_pose:string;pose_ids:string[];
@@ -16,7 +17,7 @@ type PairResult={left:Side;right:Side;method:string;threshold:number|null;jaccar
 type GroupCell={left_id:string;right_id:string;jaccard:number|null;intersection_size:number;union_size:number;reason?:string;shared:number[];union:number[];parent_change?:Change};
 type Layer={threshold:number|null;common:number[];excluded:Record<string,Record<string,string>>;pairs:GroupCell[];fingerprint:Record<string,string[]>};
 type GroupResult={members:string[];analyses:string[];layers:Layer[];scope_kind:string};
-type Props={base:string;names:Record<string,string>;t:Translate;en:boolean;revision:number;study?:string};
+type Props={base:string;names:Record<string,string>;runs:BindingRunSource[];t:Translate;en:boolean;revision:number;study?:string};
 const DIST='HEAVY_ATOM_DISTANCE',PLIP='PLIP_CHEMICAL';
 const fmt=(v:number|null|undefined)=>typeof v==='number'?Number(v.toPrecision(5)).toString():'—';
 const lists=(v:number[])=>v?.length?v.join(', '):'—';
@@ -30,11 +31,12 @@ export function BindingContacts(props:Props){
   const study=props.study||props.base.split('/')[2]||'';
   return <ContactPanel key={study} {...props} study={study}/>;
 }
-function ContactPanel({base,names,t,en,revision,study}:{study:string}&Props){
+function ContactPanel({base,names,runs,t,en,revision,study}:{study:string}&Props){
   const root=base+'/binding-predictions/analysis-jobs';
   const [catalog,setCatalog]=useState<Catalog|null>(null),[error,setError]=useState('');
   const [method,setMethod]=useBindingPreference(study,'bpMethod',DIST);
   const [rawThreshold,setThreshold]=useBindingPreference(study,'bpThreshold','4');
+  const [seed,chooseSeed]=useBindingPreference(study,'bpSeed','17');
   const [scope,setScope]=useBindingPreference(study,'bpScope','pair');
   const [choice,setChoice]=useBindingPreference(study,'bpPair','');
   const [selection,setSelection]=useBindingPreference(study,'bpMembers','');
@@ -51,14 +53,34 @@ function ContactPanel({base,names,t,en,revision,study}:{study:string}&Props){
   const jobs=Array.from(new Set((catalog?.pairs||[]).map(r=>r.job_id))).filter(Boolean);
   const job=jobs.includes(jobId)?jobId:jobs[0];
   const threshold=method===DIST?Number(rawThreshold):null;
-  const rows=(catalog?.pairs||[]).filter(r=>r.job_id===job&&r.method===method&&r.threshold===threshold);
+  // Use the registered run–pose link, including all imported samples. Ambiguous or unknown Seed has no numeric match.
+  const poseSeeds=new Map<string,Set<number|null>>();
+  for(const run of runs){
+    for(const id of [run.pose_id,...(run.poses||[]).map(p=>p.pose_id)]){
+      if(!id)continue;
+      const known=poseSeeds.get(id)??new Set<number|null>();
+      known.add(Number.isInteger(run.seed)?run.seed!:null);
+      poseSeeds.set(id,known);
+    }
+  }
+  const seedOf=(id:string)=>{
+    const known=poseSeeds.get(id);
+    if(known?.size!==1)return null;
+    return known.values().next().value??null;
+  };
+  const seeds=Array.from(new Set(runs.flatMap(r=>typeof r.seed==='number'&&Number.isInteger(r.seed)?[r.seed]:[]))).sort((a,b)=>a-b);
+  const matching=(catalog?.pairs||[]).filter(r=>r.job_id===job&&r.method===method&&r.threshold===threshold);
+  const seedMatch=(r:Entry,n:string)=>seedOf(r.left_pose)!==null&&String(seedOf(r.left_pose))===n&&String(seedOf(r.right_pose))===n;
+  const rows=matching.filter(r=>seedMatch(r,seed));
+  const savedSeeds=seeds.filter(n=>matching.some(r=>seedMatch(r,String(n))));
   const all=Array.from(new Set(rows.flatMap(r=>[r.left_pose,r.right_pose])));
   const requested=new Set(selection.split(',').filter(Boolean));
-  const members=selection?all.filter(id=>requested.has(id)):all;
+  const selectedMembers=all.filter(id=>requested.has(id));
+  const members=selectedMembers.length>=2?selectedMembers:all;
   const available=rows.filter(r=>members.includes(r.left_pose)&&members.includes(r.right_pose));
   const groupRow=catalog?.groups.find(g=>g.job_id===job&&g.method===method&&g.pose_ids.length===members.length&&g.pose_ids.every(id=>members.includes(id)));
   const grouped=scope==='group'&&!!groupRow;
-  const key=[root,job,method,threshold,grouped?groupRow?.id:'pair',...available.map(r=>r.id)].join(':');
+  const key=[root,job,seed,method,threshold,grouped?groupRow?.id:'pair',...available.map(r=>r.id)].join(':');
   useEffect(()=>{
     const ctrl=new AbortController();
     setError('');setPage(0);
@@ -101,14 +123,17 @@ function ContactPanel({base,names,t,en,revision,study}:{study:string}&Props){
   }
   const visible=positions.filter(r=>(!search||String(r.n).includes(search))&&(filter==='all'||(filter==='unknown'?r.states.includes('UNKNOWN'):r.states.includes(pos))));
   const perPage=24,pages=Math.max(1,Math.ceil(visible.length/perPage)),index=Math.min(page,pages-1);
-  const left=pair?.left.pose_id===a?pair.left:pair?.right,right=pair?.right.pose_id===b?pair.right:pair?.left;
-  const newPlip=(catalog?.analyses||[]).filter(x=>x.method==='NEW_PLIP');
+  const left=pair&&(pair.left.pose_id===a?pair.left:pair.right);
+  const right=pair&&(pair.right.pose_id===b?pair.right:pair.left);
+  const newPlip=(catalog?.analyses||[]).filter(x=>x.method==='NEW_PLIP'&&x.job_id===job&&String(seedOf(x.source_selected_pose_id||x.pose_id))===seed);
+  const currentXml=newPlip.some(r=>r.id===xmlChoice)?xml:null;
   return <section className="bp-contacts" aria-label={t('残基比较','Residue comparison')}>
     <div className="bp-contact-tools">
+      {!!seeds.length&&<label>Seed <select aria-label="Seed" value={seed} onChange={e=>chooseSeed(e.target.value)}>{!seeds.includes(Number(seed))&&<option value={seed}>{seed}</option>}{seeds.map(n=><option key={n} value={n}>{n}</option>)}</select></label>}
       {jobs.length>1&&<label>{t('分析任务','Analysis job')} <select value={job} onChange={e=>{setJobId(e.target.value);setSelection('');setChoice('');}}>{jobs.map(id=><option key={id} value={id}>{t('分析','Analysis')} · {id.slice(0,8)}</option>)}</select></label>}
-      <label>{t('方法','Method')} <select value={method} onChange={e=>{setMethod(e.target.value);setChoice('');setXmlChoice('');}}><option value={DIST}>{t('重原子最短距离','Heavy-atom distance')}</option><option value={PLIP}>{t('历史 PLIP','Historical PLIP')}</option></select></label>
-      {method===DIST&&<label>{t('距离阈值','Distance threshold')} <select value={rawThreshold} onChange={e=>setThreshold(e.target.value)}>{[3.5,4,4.5,5].map(n=><option key={n} value={String(n)}>{n.toFixed(1)} Å</option>)}</select></label>}
-      <label>{t('比较范围','Comparison scope')} <select value={grouped?'group':'pair'} onChange={e=>setScope(e.target.value)}><option value="pair">{t('两两共同范围','Pairwise scope')}</option>{groupRow&&<option value="group">{t('四方共同范围','Four-member common scope')}</option>}</select></label>
+      <label>{t('方法','Method')} <select aria-label={t('方法','Method')} value={method} onChange={e=>{setMethod(e.target.value);setChoice('');setXmlChoice('');}}><option value={DIST}>{t('重原子最短距离','Heavy-atom distance')}</option><option value={PLIP}>{t('历史 PLIP','Historical PLIP')}</option></select></label>
+      {method===DIST&&<label>{t('距离阈值','Distance threshold')} <select aria-label={t('距离阈值','Distance threshold')} value={rawThreshold} onChange={e=>setThreshold(e.target.value)}>{[3.5,4,4.5,5].map(n=><option key={n} value={String(n)}>{n.toFixed(1)} Å</option>)}</select></label>}
+      <label>{t('比较范围','Comparison scope')} <select aria-label={t('比较范围','Comparison scope')} value={grouped?'group':'pair'} onChange={e=>setScope(e.target.value)}><option value="pair">{t('两两共同范围','Pairwise scope')}</option>{groupRow&&<option value="group">{t('四方共同范围','Four-member common scope')}</option>}</select></label>
       {!!all.length&&<details className="bp-members"><summary>{t('比较对象','Structures')} · {members.length}/{all.length}</summary><div>
         {all.map(id=><label key={id}><input type="checkbox" checked={members.includes(id)} disabled={members.length<=2&&members.includes(id)} onChange={()=>{
           const next=members.includes(id)?members.filter(v=>v!==id):[...members,id];setSelection(next.length===all.length?'':next.join(','));setScope('pair');
@@ -116,9 +141,10 @@ function ContactPanel({base,names,t,en,revision,study}:{study:string}&Props){
     </div>
     {error&&<p role="alert">{error}</p>}
     {!saved&&!!available.length&&!error&&<p role="status">{t('读取已保存的比较','Loading saved comparisons')}</p>}
-    {!available.length&&catalog&&<p>{t('当前选择没有已登记的可比结果。','No registered comparison for this selection.')}</p>}
+    {!available.length&&catalog&&<div role="status"><p>{seeds.length?t('当前 Seed 没有已保存的对应比较。','No saved comparison for the selected seed.')+' · Seed '+seed:t('当前选择没有已登记的可比结果。','No registered comparison for this selection.')}</p>
+      {savedSeeds.filter(n=>String(n)!==seed).map(n=><button type="button" key={n} onClick={()=>chooseSeed(String(n))}>{t('查看已有结果','View saved results')} · Seed {n}</button>)}</div>}
     {!!available.length&&<div className="bp-residue-layout">
-      <div className="bp-heatmap" data-testid="residue-heatmap"><table aria-label={t('Jaccard 热力图','Jaccard heatmap')}><caption>Jaccard · {grouped?t('四方共同范围','Four-member common scope'):t('两两共同范围','Pairwise scope')}</caption>
+      <div className="bp-heatmap" data-testid="residue-heatmap"><table aria-label={t('Jaccard 热力图','Jaccard heatmap')}><caption>Jaccard · Seed {seed} · {grouped?t('四方共同范围','Four-member common scope'):t('两两共同范围','Pairwise scope')}</caption>
         <thead><tr><th scope="col">{t('构象','Pose')}</th>{members.map(id=><th key={id} scope="col">{name(id)}</th>)}</tr></thead><tbody>
           {members.map(x=><tr key={x}><th scope="row">{name(x)}</th>{members.map(y=>{
             const r=record(x,y),v=grouped?cell(x,y):r?saved?.pairs[r.id]:undefined;
@@ -145,6 +171,6 @@ function ContactPanel({base,names,t,en,revision,study}:{study:string}&Props){
       <div className="bp-fingerprint-scroll" tabIndex={0}><table><thead><tr><th>{t('标准编号','Canonical position')}</th>{labels.map(id=><th key={id}>{name(id)}</th>)}<th>{t('限制','Limitation')}</th></tr></thead><tbody>{visible.slice(index*perPage,index*perPage+perPage).map(r=><tr key={r.n}><th scope="row">{r.n}</th>{r.states.map((v,i)=><td key={labels[i]}><Mark value={v} t={t}/></td>)}<td>{r.why||'—'}</td></tr>)}</tbody></table></div>
       <div className="bp-pagination"><button disabled={!index} onClick={()=>setPage(index-1)}>{t('上一页','Previous')}</button><span>{index+1} / {pages} · {visible.length} {t('个位点','positions')}</span><button disabled={index+1>=pages} onClick={()=>setPage(index+1)}>{t('下一页','Next')}</button></div>
     </section>}
-    {!!newPlip.length&&<details><summary>{t('已执行的 PLIP 相互作用','Executed PLIP interactions')}</summary>{newPlip.map(r=><div key={r.id}><button onClick={()=>setXmlChoice(r.id)}>{name(r.source_selected_pose_id||r.pose_id)} · {r.layer==='STRUCTURE_STAGE_MODEL_0'?t('结构阶段','Structure stage'):t('登记构象','Registered pose')}</button> <a download href={'/api/v1'+root+'/analyses/'+r.id+'/interaction-xml'}>{t('原始 XML','Original XML')}</a></div>)}{xml?.id===xmlChoice&&xml&&<div className="bp-fingerprint-scroll"><table><tbody>{xml.contacts.map((c,i)=><tr key={i}><td>{c.canonical_position}</td><td>{c.interaction_type}</td></tr>)}</tbody></table></div>}</details>}
+    {!!newPlip.length&&<details><summary>{t('已执行的 PLIP 相互作用','Executed PLIP interactions')}</summary>{newPlip.map(r=><div key={r.id}><button onClick={()=>setXmlChoice(r.id)}>{name(r.source_selected_pose_id||r.pose_id)} · {r.layer==='STRUCTURE_STAGE_MODEL_0'?t('结构阶段','Structure stage'):t('登记构象','Registered pose')}</button> <a download href={'/api/v1'+root+'/analyses/'+r.id+'/interaction-xml'}>{t('原始 XML','Original XML')}</a></div>)}{currentXml&&currentXml.id===xmlChoice&&<div className="bp-fingerprint-scroll"><table><tbody>{currentXml.contacts.map((c,i)=><tr key={i}><td>{c.canonical_position}</td><td>{c.interaction_type}</td></tr>)}</tbody></table></div>}</details>}
   </section>;
 }
