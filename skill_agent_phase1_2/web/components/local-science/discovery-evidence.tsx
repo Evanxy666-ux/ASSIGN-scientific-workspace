@@ -15,7 +15,7 @@ export type Assay = {
   primary_publication?:{pmid?:string;doi?:string;title?:string};
 };
 export type Reference = {
-  id:string; name?:string; identity_key?:string;catalog_id?:string;source_job_id?:string;source_snapshot?:string;
+  id:string; name?:string; identity_key?:string;evidence_row_id?:string;catalog_id?:string;source_job_id?:string;source_snapshot?:string;
   coverage_status?:string;objective_relevance?:string;context_relevance?:string;context_mechanism_status?:string;
   assertions?:{job_id:string;objective?:string;objective_version?:string;original_mechanism?:string;mechanism?:string;mechanism_status?:string;artifact_hash:string}[];mechanism?:string; mechanism_status?:string; roles?:string[];
   target_mechanism_match?:boolean; target?:{species?:string}; identity_status?:string;
@@ -95,10 +95,14 @@ function representative(ref:Reference){
 function Diagram({r,large=false}:{r:Reference;large?:boolean}){
   return r.svg ? <img className={large?styles.structure:styles.thumbnail} alt={r.name||r.id} src={'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(r.svg)}/>:<span>—</span>;
 }
+export function referenceRowKey(record:Reference){
+  return record.evidence_row_id||record.identity_key||record.id;
+}
+
 export function ReferenceTable({refs,selected,pick,t}:{refs:Reference[];selected?:string;pick:(id:string)=>void;t:Translate}){
   return <div className={styles.scroll}><table className={styles.table}><thead><tr>{[t('结构','Structure'),t('参考化合物','Reference compound'),t('机制','Mechanism'),t('代表性测定','Representative assay')].map(h=><th key={h}>{h}</th>)}</tr></thead>
-    <tbody>{refs.map(r=><tr key={r.identity_key||r.id} aria-selected={(r.identity_key||r.id)===selected}><td><Diagram r={r}/></td>
-      <td><button type="button" aria-pressed={(r.identity_key||r.id)===selected} onClick={()=>pick(r.identity_key||r.id)}>{r.name||r.id}</button>{r.name&&r.name!==r.id&&<small>{r.id}</small>}</td>
+    <tbody>{refs.map(r=><tr key={referenceRowKey(r)} aria-selected={(referenceRowKey(r))===selected}><td><Diagram r={r}/></td>
+      <td><button type="button" aria-pressed={(referenceRowKey(r))===selected} onClick={()=>pick(referenceRowKey(r))}>{r.name||r.id}</button>{r.name&&r.name!==r.id&&<small>{r.id}</small>}</td>
       <td>{term(r.mechanism,t)}{(r.context_relevance||r.objective_relevance)==='OTHER_OBJECTIVE'&&<small>{term('OTHER_OBJECTIVE',t)}</small>}</td><td>{activity(representative(r))}</td></tr>)}</tbody></table></div>;
 }
 type SavedForecast={source_sha256:string;model?:string;model_version?:string;endpoints:{endpoint_id:string;value:number|null;units:string;status?:string}[]};

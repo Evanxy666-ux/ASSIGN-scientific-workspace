@@ -6,7 +6,7 @@ import type {Translate} from './science-types';
 import {PublicStructures} from './public-structures';
 import {MoleculeLibrary} from './molecule-library';
 
-import {Funnel, Publications, ReferenceDetails, ReferenceTable, term} from './discovery-evidence';
+import {Funnel, Publications, ReferenceDetails, ReferenceTable, referenceRowKey, term} from './discovery-evidence';
 import type {Evidence, Reference} from './discovery-evidence';
 
 type Job={id:string;objective_version?:string;operation?:string;objective:string;execution:{status:string;stage:string;detail?:unknown}};
@@ -60,8 +60,8 @@ export function DiscoveryWorkspace({base,study,t,initialSubject,initialRef,initi
   };
   const query=filter.trim().toLowerCase();
   const refs=(groups[group]||[]).filter(r=>[r.name,r.id,r.mechanism].join(' ').toLowerCase().includes(query));
-  const ref=refs.find(r=>(r.identity_key||r.id)===selected||r.id===selected)||refs[0];
-  const qualified=!!ref?.identity_key;
+  const ref=refs.find(r=>referenceRowKey(r)===selected||r.id===selected)||refs[0];
+  const qualified=!!ref?.identity_key&&!ref.evidence_row_id;
   const current=!archived&&qualified&&view?.objective_version===view?.default_objective_version&&ref?.objective_relevance==='CURRENT_OBJECTIVE';
   return <section className="panel"><h2>{t('研究级公开证据','Public evidence discovery')}</h2>
     <div className="fields"><label>{t('研究目标','Research objective')}<select value={objective} onChange={e=>{choose(e.target.value);chooseSnapshot('');setRange('current');pick('');}}><option value="" disabled>{t('选择研究目标','Choose research objective')}</option>{intents.map(([v,z,en])=><option key={v} value={v}>{t(z,en)}</option>)}</select></label>
@@ -90,13 +90,13 @@ export function DiscoveryWorkspace({base,study,t,initialSubject,initialRef,initi
       <div className="fields"><label>{t('证据范围','Evidence group')}<select value={group} onChange={e=>{setGroup(e.target.value);pick('');setReason('');}}>
         {([['qualified',t('完整参考身份','Qualified identities')],['pending',t('身份待核验的药理','Pharmacology pending identity')],['unresolved',t('机制未决','Mechanism unresolved')],['outside',t('本次未覆盖','Outside latest coverage')],['conflict',t('冲突或排除','Conflicting or rejected')]]).map(([key,label])=><option key={key} value={key}>{label} ({groups[key].length})</option>)}</select></label>
       <label>{t('筛选参考物','Filter references')}<input value={filter} onChange={e=>setFilter(e.target.value)}/></label></div>
-      {refs.length>0&&<ReferenceTable refs={refs} selected={ref?.identity_key||ref?.id} pick={id=>{pick(id);setReason('');}} t={t}/>}
-      {ref?<article><ReferenceDetails key={view?.view_hash+(ref.identity_key||ref.id)} r={ref} t={t} base={base} job={qualified&&view?.snapshots.some(s=>s.job_id===ref.source_job_id&&!s.legacy)?ref.source_job_id:undefined} compare={qualified?()=>{pick(ref.identity_key||ref.id);selectTab('comparison');}:undefined}/>
+      {refs.length>0&&<ReferenceTable refs={refs} selected={ref&&referenceRowKey(ref)} pick={id=>{pick(id);setReason('');}} t={t}/>}
+      {ref?<article><ReferenceDetails key={view?.view_hash+referenceRowKey(ref)} r={ref} t={t} base={base} job={qualified&&view?.snapshots.some(s=>s.job_id===ref.source_job_id&&!s.legacy)?ref.source_job_id:undefined} compare={qualified?()=>{pick(referenceRowKey(ref));selectTab('comparison');}:undefined}/>
         {!qualified&&<p>{term(ref.qualification_reason||ref.reason||ref.identity_status,t)}</p>}
         {current&&<details><summary>{t('用户提名','User nomination')}</summary><input aria-label={t('提名理由','Nomination rationale')} value={reason} onChange={e=>setReason(e.target.value)}/><button disabled={!reason.trim()||sending} onClick={()=>void act('/references/'+encodeURIComponent(ref.id)+'/roles',{role:'USER_NOMINATED_LEAD',reason,objective_version:view?.objective_version,identity_key:ref.identity_key})}>{t('提名先导物','Nominate lead')}</button>{data?.nominations?.filter(n=>n.reference_id===ref.id&&n.objective_version===view?.objective_version&&n.identity_key===ref.identity_key).map((n,i)=><p key={n.role+i}>{term(n.role,t)}</p>)}</details>}
         {current&&all.filter(r=>r.id===ref.id).length===1&&<PublicStructures key={ref.id} base={base} study={study} referenceId={ref.id} t={t}/>}</article>:<p>{t('此范围暂无已登记的科研证据。','No registered evidence in this scope.')}</p>}
     </>}
-    {tab==='comparison'&&<MoleculeLibrary base={base} t={t} initialSubject={initialSubject} initialReference={all.find(r=>(r.identity_key||r.id)===selected||r.id===selected)?.catalog_id||initialRef} referenceObjective={view?.objective_version} referenceSnapshot={archived||undefined}/>}
+    {tab==='comparison'&&<MoleculeLibrary base={base} t={t} initialSubject={initialSubject} initialReference={all.find(r=>referenceRowKey(r)===selected||r.id===selected)?.catalog_id||initialRef} referenceObjective={view?.objective_version} referenceSnapshot={archived||undefined}/>}
     {tab==='papers'&&doc?.funnel&&<Funnel doc={doc} t={t}/>}
   </section>;
 }

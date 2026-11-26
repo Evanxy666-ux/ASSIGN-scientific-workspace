@@ -147,7 +147,7 @@ def create_app(settings=None):
     def database_unavailable(request, exc):
         return JSONResponse({"detail": "LOCAL_DATABASE_UNAVAILABLE"}, status_code=503)
 
-    async def mutate(request, operation):
+    async def mutate(request, operation, *, replay=None):
         key = request.headers.get("idempotency-key", "")
         if not re.fullmatch(r"[A-Za-z0-9_-]{8,120}", key):
             raise HTTPException(422, "IDEMPOTENCY_KEY_REQUIRED")
@@ -165,6 +165,8 @@ def create_app(settings=None):
                 if old:
                     if old["body_sha256"] != body_hash:
                         raise HTTPException(409, "IDEMPOTENCY_BODY_CONFLICT")
+                    if replay is not None:
+                        return serializable(replay(conn, old["response"]))
                     return old["response"]
                 result = serializable(operation(conn))
                 conn.execute("INSERT INTO idempotency_keys(endpoint,key,body_sha256,response,status_code) VALUES(%s,%s,%s,%s,200)",

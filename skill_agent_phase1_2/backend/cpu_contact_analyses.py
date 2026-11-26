@@ -304,6 +304,13 @@ def compare_registered(conn, rid, body):
     return {**verified_view(stored, inputs, body.threshold, body.left_id), "cache_hit": not created}
 
 
+def replay_comparison(conn, rid, body, receipt):
+    inputs = comparison_inputs(conn, rid, body)
+    record = owned(conn, rid, receipt["id"], PAIR)
+    view = verified_view(record, inputs, body.threshold, body.left_id)
+    return {**view, "cache_hit": True}
+
+
 def find_comparisons(conn, rid, body):
     inputs = comparison_inputs(conn, rid, body)
     method = inputs[0]["method"]
@@ -344,7 +351,8 @@ def router(db, mutate):
 
     @api.post("/contact-comparisons")
     async def comparison(rid:UUID,body:Compare,request:Request):
-        return await mutate(request,lambda conn:compare_registered(conn,rid,body))
+        return await mutate(request, lambda conn: compare_registered(conn, rid, body),
+                            replay=lambda conn, receipt: replay_comparison(conn, rid, body, receipt))
 
     @api.get("/contact-comparisons")
     def matching_comparisons(rid:UUID,left_id:UUID,right_id:UUID,threshold:float|None=None):

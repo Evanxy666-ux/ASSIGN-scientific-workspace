@@ -107,7 +107,9 @@ def project(documents, version, scope="current", snapshot_id=None):
     for d in selected:
         provenance = {k:d.get(k) for k in ("job_id", "artifact_hash", "objective", "objective_version", "method", "legacy")}
         for field, bucket in (("pending_references", pending), ("conflicting_evidence", conflicts)):
-            bucket.extend({**r, "evidence_source":provenance} for r in d.get(field, []))
+            for index, record in enumerate(d.get(field, [])):
+                bucket.append({**record, "evidence_source":provenance,
+                               "evidence_row_id":digest([d["job_id"], d["artifact_hash"], field, index])})
         # An explicit amendment acts only on its cited source occurrence, in the same objective.
         for amendment in d.get("reference_amendments", []):
             if (amendment.get("kind") in {"WITHDRAWN", "CORRECTED", "DISQUALIFIED"}
@@ -116,13 +118,14 @@ def project(documents, version, scope="current", snapshot_id=None):
                     and amendment.get("affected_field") in {"identity","assay","mechanism"}
                     and (amendment["affected_field"]!="assay" or amendment.get("assay_sha256"))):
                 updates.append({**amendment, "evidence_source":provenance})
-        for ref in d.get("references", []):
+        for index, ref in enumerate(d.get("references", [])):
             key = identity_key(ref)
             qualified = ref.get("identity_status") == "QUALIFIED" or (d["legacy"] and
                         ref.get("identity_status") in (None,"QUALIFIED","PENDING_LOCAL_STEREO_QC")
                         and ref.get("identity",{}).get("identity_hash") and ref.get("properties"))
             if not key or not qualified:
-                pending.append({**ref, "evidence_source":provenance})
+                pending.append({**ref, "evidence_source":provenance,
+                                "evidence_row_id":digest([d["job_id"], d["artifact_hash"], "references", index])})
                 continue
             if d is latest:
                 latest_keys.add(key)

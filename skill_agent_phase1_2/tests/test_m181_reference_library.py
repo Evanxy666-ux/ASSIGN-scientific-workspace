@@ -106,6 +106,17 @@ class ScientificReferenceView(unittest.TestCase):
                 with patch.object(library,"get_blob",return_value=json.dumps({**self.first,key:value}).encode()), self.assertRaises(HTTPException):
                     library.source_documents(None,"study")
 
+    def test_pending_occurrences_with_repeated_source_ids_remain_individually_selectable(self):
+        repeated = {"id":"source-id", "identity_status":"UNDEFINED_STEREO"}
+        first = {"job_id":"job-1", "artifact_hash":"snapshot-1", "objective_version":"goal",
+                 "legacy":False, "pending_references":[repeated, repeated], "references":[repeated]}
+        second = {**first, "job_id":"job-2", "artifact_hash":"snapshot-2"}
+        view = library.project([second,first], "goal")
+        keys = [r["evidence_row_id"] for r in view["pending_references"]]
+        self.assertEqual(len(set(keys)), 6)
+        self.assertEqual(view["references"], [])
+        self.assertEqual(keys, [r["evidence_row_id"] for r in library.project([second,first], "goal")["pending_references"]])
+
     def test_scoped_report_keeps_cumulative_and_historical_views_independent(self):
         study={"id":"study","objective":"Antagonist","target_accession":"TEST","species":"Human"}
         version=library.objective_version(study,"ANTAGONIST")

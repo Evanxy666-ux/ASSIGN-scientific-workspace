@@ -217,6 +217,14 @@ def test_registered_comparison_resolves_immutable_cache_before_quota(monkeypatch
     assert repeated["excluded"][0]["right"]==UNKNOWN
     assert created["excluded"][0]["left"]==UNKNOWN
     assert repeated["result_sha256"] == created["result_sha256"]
+    def own_result(conn, rid, ident, kind):
+        assert (rid, ident, kind) == ("study",created["id"],service.PAIR)
+        return saved[0]
+    monkeypatch.setattr(service, "owned", own_result)
+    replayed = service.replay_comparison(None,"study",body,{**created,"jaccard":0.0})
+    assert replayed == {**created,"cache_hit":True}
     saved[0]["jaccard"]=0.0
+    with pytest.raises(HTTPException, match="METHOD_RESULT_ARTIFACT_DRIFT"):
+        service.replay_comparison(None,"study",body,created)
     with pytest.raises(HTTPException, match="METHOD_RESULT_ARTIFACT_DRIFT"):
         service.compare_registered(None,"study",body)
