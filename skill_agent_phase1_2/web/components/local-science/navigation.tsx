@@ -55,7 +55,8 @@ export function destination(view:View,study:string,changes:Record<string,string|
   if(typeof window!=='undefined'){
     const here=new URLSearchParams(window.location.search);
     if(!currentContext().invalid&&(here.get('study')||here.get('research'))===study){
-      for(const key of [...scopeKeys,'generation','proposal']){const value=here.get(key);if(value)query.set(key,value);}
+      const structureKeys=view==='constructs'||view==='interactions'?['comparePose','contactMethod','threshold','publicPose','publicEntry','publicLigand','publicChain']:[];
+      for(const key of [...scopeKeys,'generation','proposal',...structureKeys]){const value=here.get(key);if(value)query.set(key,value);}
     }
   }
   for(const [key,val] of Object.entries(changes))if(val)query.set(key,val);else query.delete(key);

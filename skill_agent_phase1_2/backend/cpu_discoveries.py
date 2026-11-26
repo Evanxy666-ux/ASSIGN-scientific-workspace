@@ -11,7 +11,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import Field
 
-from . import research_management
+from . import cpu_reference_library, research_management
 from .config import PLATFORM_ROOT, PROJECT, rdkit_command
 from .cpu_references import _POOL, records
 from .cpu_research import owned, ticket
@@ -37,6 +37,8 @@ class Discovery(StrictModel):
 
 
 class Role(StrictModel):
+    objective_version: str | None = Field(default=None,pattern=r"^[0-9a-f]{64}$")
+    identity_key: str | None = Field(default=None,pattern=r"^[0-9a-f]{64}$")
     role: Literal["USER_NOMINATED_LEAD", "USER_NOMINATED_REFERENCE"]
     reason: str = Field(min_length=1, max_length=500)
 
@@ -232,12 +234,23 @@ def resume(db):
         submit(db,rid,jid)
 
 
+def nomination_reference(view,source_id,identity):
+    hits=[r for r in view["references"] if (r["id"]==source_id or
+          any(a["source_id"]==source_id for a in r["assertions"]))
+          and (identity is None or r["identity_key"]==identity)]
+    if not hits:
+        raise HTTPException(404,"REFERENCE_NOT_IN_OBJECTIVE")
+    if len(hits)!=1:
+        raise HTTPException(409,"REFERENCE_IDENTITY_AMBIGUOUS")
+    return hits[0]
+
+
 def router(db, mutate):
     api = APIRouter(prefix="/api/v1/researches/{rid}/cpu")
 
     def start(c, rid, objective, stages, previous=None, operation="DISCOVER"):
         study = research_management.lookup(c,rid)
-        objective_version = digest([study["target_accession"],study.get("species"),study.get("objective"),objective])
+        objective_version = cpu_reference_library.objective_version(study,objective)
         item = {"research_id":str(rid),"target_accession":study["target_accession"],"species":study.get("species"),
                 "objective":objective,"objective_version":objective_version,"stages":sorted(set(stages)),
                 "previous":previous,"method":METHOD,"strategy_pin":strategy_pin(objective, stages),
@@ -259,6 +272,13 @@ def router(db, mutate):
             jobs=[{**j, "execution":state(c,rid,j["id"])} for j in records(c,rid,JOB)]
             return {"items":jobs,"latest":latest_evidence(c,rid),"study_objective":study.get("objective"),
                     "nominations":records(c,rid,ROLE)}
+
+    @api.get("/evidence/reference-library")
+    def reference_library(rid:UUID,scope:Literal["current","all","latest","snapshot"]="current",
+                          objective_version:str|None=None,intent:str|None=None,snapshot_id:UUID|None=None):
+        with db.transaction() as c:
+            return cpu_reference_library.library_view(c,rid,scope=scope,objective=objective_version,
+                                                       intent=intent,snapshot_id=snapshot_id)
 
     @api.get("/evidence/discoveries/{jid}")
     def detail(rid:UUID,jid:UUID):
@@ -318,10 +338,11 @@ def router(db, mutate):
     async def nominate(rid:UUID,ref_id:str,body:Role,request:Request):
         def apply(c):
             research_management.lookup(c,rid)
-            doc=latest_evidence(c,rid)
-            if not any(r["id"]==ref_id for r in doc.get("references",[])):
-                raise HTTPException(404,"REFERENCE_NOT_IN_STUDY")
-            item={"reference_id":ref_id,"role":body.role,"reason":body.reason,"source_snapshot":doc["artifact_hash"]}
+            view=cpu_reference_library.library_view(c,rid,objective=body.objective_version)
+            ref=nomination_reference(view,ref_id,body.identity_key)
+            item={"reference_id":ref_id,"role":body.role,"reason":body.reason,"source_snapshot":ref["source_snapshot"],
+                  "identity_key":ref["identity_key"],"objective_version":view["objective_version"],
+                  "reference_view_hash":view["view_hash"]}
             return ticket(c,rid,ROLE,digest(item),item)[0]
         return await mutate(request,apply)
 

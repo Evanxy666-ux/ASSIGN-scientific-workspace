@@ -30,7 +30,7 @@ def side(analysis, states, observed, common):
             "retention_ratio":len(retained)/len(positive) if positive else None}
 
 
-def compare(left, right, threshold):
+def qualify_pair(left, right, threshold):
     for field in ("method","protocol","scope_contract","accession","sequence_sha256","region",
                   "research_id","version_id"):
         if not left.get(field) or left[field] != right.get(field):
@@ -57,6 +57,11 @@ def compare(left, right, threshold):
             raise ValueError("FROZEN_DISTANCE_THRESHOLD_REQUIRED")
     elif left["method"]!="PLIP_CHEMICAL" or threshold is not None:
         raise ValueError("CONTACT_METHOD_OR_THRESHOLD_MISMATCH")
+    return role
+
+
+def compare(left, right, threshold):
+    role = qualify_pair(left, right, threshold)
     li,lo = index(left,threshold)
     ri,ro = index(right,threshold)
     common = {p for p in li.keys() & ri.keys() if li[p][0]!=UNKNOWN and ri[p][0]!=UNKNOWN}

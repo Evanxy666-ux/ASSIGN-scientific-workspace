@@ -173,5 +173,50 @@ def test_report_freeze_rejects_an_unrelated_research_blob(monkeypatch):
 
 def test_routes_are_scoped_and_have_no_file_path_or_review_upload():
     paths=[r.path for r in router(None,None).routes]
-    assert len(paths)==4 and all(p.startswith("/api/v1/researches/{rid}/cpu/") for p in paths)
+    assert len(paths)==5 and all(p.startswith("/api/v1/researches/{rid}/cpu/") for p in paths)
     assert not any("import" in p for p in paths)
+
+
+def test_registered_comparison_resolves_immutable_cache_before_quota(monkeypatch):
+    from hashlib import sha256
+    from types import SimpleNamespace
+    from skill_agent_phase1_2.backend import cpu_contact_analyses as service
+
+    left = analysis("a", "CANDIDATE", {1:POS, 2:POS, 3:UNKNOWN})
+    right = analysis("b", "REFERENCE", {1:POS, 2:NEG, 3:POS})
+    left["result_sha256"], right["result_sha256"] = "a"*64, "b"*64
+    body = SimpleNamespace(left_id="a", right_id="b", threshold=4.0)
+    swapped = SimpleNamespace(left_id="b", right_id="a", threshold=4.0)
+    blobs, saved = {}, []
+
+    def write(raw):
+        checksum=sha256(raw).hexdigest()
+        blobs[checksum]=raw
+        return checksum
+
+    def register(conn, rid, kind, key, doc):
+        record = {**doc, "id":"immutable-record"}
+        saved.append(record)
+        return record, True
+
+    monkeypatch.setattr(service, "comparison_inputs", lambda *args:[left,right])
+    monkeypatch.setattr(service, "records", lambda *args:saved)
+    monkeypatch.setattr(service, "ticket", register)
+    monkeypatch.setattr(service, "put_blob", write)
+    monkeypatch.setattr(service, "get_blob", blobs.__getitem__)
+    assert service.find_comparisons(None,"study",body) == {"comparison":None,"sensitivity":[]}
+    created = service.compare_registered(None,"study",body)
+    assert created["cache_hit"] is False
+    monkeypatch.setattr(service, "check_comparison_budget", lambda *args:pytest.fail("cache charged"))
+    repeated = service.compare_registered(None,"study",swapped)
+    read = service.find_comparisons(None,"study",swapped)
+    assert len(saved)==1 and repeated["cache_hit"] is True
+    assert read["comparison"] == repeated
+    assert read["sensitivity"][0]["left"]==[1,2]
+    assert repeated["right"]["analysis_id"]=="a"
+    assert repeated["excluded"][0]["right"]==UNKNOWN
+    assert created["excluded"][0]["left"]==UNKNOWN
+    assert repeated["result_sha256"] == created["result_sha256"]
+    saved[0]["jaccard"]=0.0
+    with pytest.raises(HTTPException, match="METHOD_RESULT_ARTIFACT_DRIFT"):
+        service.compare_registered(None,"study",body)

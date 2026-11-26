@@ -4,7 +4,7 @@ import type {Translate} from './science-types';
 import styles from './comparison.module.css';
 
 export type Entry={id:string;name:string;role:string;grade:string;source:string;reference_id?:string;identity_hash?:string;
-  full_inchikey?:string;recovery_source?:{namespace:string;public_id:string}|null};
+  full_inchikey?:string;comparison_methods?:string[];historical_alias?:boolean;selection_key?:string;recovery_source?:{namespace:string;public_id:string}|null};
 
 const roleLabels:Record<string,[string,string]>={
   REFERENCE:['参考物','Reference'],PARENT:['母体','Parent'],CANDIDATE:['候选','Candidate'],
@@ -14,12 +14,15 @@ const roleLabels:Record<string,[string,string]>={
 };
 export function roleLabel(role:string,t:Translate){return roleLabels[role]?t(...roleLabels[role]):role;}
 
-export function MoleculePicker({items,values,onChange,multiple,title,t}:{items:Entry[];values:string[];
+export function MoleculePicker({items,values,onChange,multiple,title,t,method}:{items:Entry[];values:string[];method:string;
   onChange:(values:string[])=>void;multiple:boolean;title:string;t:Translate}){
   const [q,query]=useState(''),[role,setRole]=useState(''),[open,setOpen]=useState(false);
   const panel=useId();
   const roles=Array.from(new Set(items.map(i=>i.role)));
-  const matches=items.filter(i=>(!role||i.role===role)&&[i.name,i.reference_id,i.full_inchikey].some(s=>s?.toLowerCase().includes(q.trim().toLowerCase())));
+  const eligible=(i:Entry)=>!!i.comparison_methods?.includes(method);
+  const usedKeys=new Set(items.filter(i=>values.includes(i.id)).map(i=>i.selection_key));
+  const matches=items.filter(i=>!i.historical_alias||values.includes(i.id)).filter(i=>(!role||i.role===role)&&[i.name,i.reference_id,i.full_inchikey].some(s=>s?.toLowerCase().includes(q.trim().toLowerCase())));
+  matches.sort((a,b)=>Number(eligible(b))-Number(eligible(a)));
   function choose(id:string){
     if(!multiple){onChange([id]);setOpen(false);return;}
     if(values.includes(id))onChange(values.filter(v=>v!==id));
@@ -35,8 +38,8 @@ export function MoleculePicker({items,values,onChange,multiple,title,t}:{items:E
     {open&&<div className={styles.search} id={panel}>
       <input type="search" aria-label={title+' · '+t('搜索','Search')} placeholder={t('名称、编号或 InChIKey','Name, ID or InChIKey')} value={q} onChange={e=>query(e.target.value)}/>
       <select aria-label={title+' · '+t('角色','Role')} value={role} onChange={e=>setRole(e.target.value)}><option value="">{t('全部角色','All roles')}</option>{roles.map(r=><option key={r} value={r}>{roleLabel(r,t)}</option>)}</select>
-      <div className={styles.options}>{matches.map(i=><button type="button" key={i.id} onClick={()=>choose(i.id)} aria-pressed={values.includes(i.id)} disabled={multiple&&values.length>=8&&!values.includes(i.id)}>
-        <span>{i.name}</span><small>{roleLabel(i.role,t)} · {i.grade}</small></button>)}
+      <div className={styles.options}>{matches.map(i=><button type="button" key={i.id} onClick={()=>choose(i.id)} aria-pressed={values.includes(i.id)} disabled={!values.includes(i.id)&&(!eligible(i)||(multiple&&(values.length>=8||usedKeys.has(i.selection_key))))}>
+        <span>{i.name}</span><small>{roleLabel(i.role,t)} · {i.grade}{!eligible(i)&&" · "+t("方法受限","Restricted")}</small></button>)}
         {!matches.length&&<p>{t('无匹配分子','No matching molecules')}</p>}</div></div>}
   </div>;
 }

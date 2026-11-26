@@ -36,6 +36,9 @@ function BoundViewer({path,expected,t,links=noLinks,active=null,auto=false,selec
   const host=useRef<HTMLDivElement>(null),canvas=useRef<HTMLCanvasElement>(null),current=useRef<MolRuntime|null>(null);
   const queue=useRef<Promise<void>>(Promise.resolve());
   const selection=selected?JSON.stringify(selected):'',lines=JSON.stringify(links);
+  const captureScope=JSON.stringify([path,expected,coordinates?.sha,evidence,selection,active,lines,show,mode,surface,view]);
+  const captureScopeRef=useRef(captureScope);
+  useEffect(()=>{captureScopeRef.current=captureScope;setReceipt(null);},[captureScope]);
   const cifPath=coordinates?.path,cifSha=coordinates?.sha;
   useEffect(()=>{
     const ctl=new AbortController();let instance:MolRuntime|undefined;
@@ -61,7 +64,7 @@ function BoundViewer({path,expected,t,links=noLinks,active=null,auto=false,selec
     try{
       await queue.current;
       const {uri,width,height,camera}=await run.png(),raw=atob(uri.split(',')[1]),bytes=Uint8Array.from(raw,c=>c.charCodeAt(0)),sha=await digestHex(bytes.buffer);
-      if(current.current!==run)return;
+      if(current.current!==run||captureScopeRef.current!==captureScope)return;
       const meta={...evidence,resource:path,structure_sha256:cifSha||expected,scope_sha256:expected,ligand_instance:run.ligandIdentity,model:1,renderer:'Mol* '+viewerPackage.version,secondary_structure_source:run.secondarySource,view,representation:mode,surface,contact_lines:show?links:[],selected_residue:selected||null,canonical_position:active??selected?.canonical_position??null,camera,width,height,png_sha256:sha,utc:new Date().toISOString(),alignment:'none'};
       setReceipt(meta);downloadFile(new Blob([bytes],{type:'image/png'}),'ASSIGN-'+(evidence?.molecule||'complex')+'-'+view+'-'+sha.slice(0,10)+'.png');
     }catch(e){if(current.current===run)setProblem(e instanceof Error?e.message:'Export failed');}

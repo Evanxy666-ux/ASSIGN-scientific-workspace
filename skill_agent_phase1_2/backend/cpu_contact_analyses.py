@@ -14,6 +14,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from .config import PLATFORM_ROOT
 from .cpu_research import owned, ticket
+from .research_management import lookup
 from .cpu_storage import get_blob, put_blob
 from .models import StrictModel
 from ..scientific import contact_comparison, geometry_contacts, m1_plip
@@ -228,17 +229,69 @@ def check_comparison_budget(existing, method, pair, threshold):
         raise HTTPException(409,"CONTACT_COMPARISON_PAIR_LIMIT")
 
 
+def verify_result(record):
+    payload = json.loads(get_blob(record["result_sha256"]))
+    if payload != {k: v for k, v in record.items() if k not in {"id", "result_sha256"}}:
+        raise HTTPException(409, "METHOD_RESULT_ARTIFACT_DRIFT")
+
+
+def comparison_inputs(conn, rid, body):
+    study = lookup(conn, rid)
+    inputs = [owned(conn, rid, ident, ANALYSIS) for ident in sorted((body.left_id, body.right_id))]
+    for analysis in inputs:
+        verify_result(analysis)
+        review = owned(conn, rid, analysis["review_id"], REVIEW)
+        manifest = get_blob(review["manifest_sha256"])
+        q = json.loads(manifest)
+        if (q.get("research_id") != str(rid) or q.get("pose_id") != analysis["pose_id"]
+                or q.get("accession") != study["target_accession"]
+                or (q.get("species") and q["species"].casefold() != (study.get("species") or "").casefold())):
+            raise HTTPException(409, "METHOD_REVIEW_SCOPE_MISMATCH")
+        # Recheck the original signed mapping, pose, coordinate and ligand artifacts.
+        try:
+            checked = qualify(conn, manifest, review["manifest_sha256"], check_only=True)
+        except (ValueError, KeyError) as exc:
+            raise HTTPException(409, "METHOD_REVIEW_SOURCE_DRIFT") from exc
+        if (review.get("status") != "QUALIFIED" or analysis["scope_contract"] != SCOPE
+                or any(review.get(k) != v for k, v in checked.items())
+                or review["manifest_sha256"] != analysis["manifest_sha256"]
+                or any(q.get(k) != analysis.get(k) for k in
+                       ("research_id", "version_id", "pose_id", "method", "protocol", "source_sha256",
+                        "ligand_sha256", "freeze_sha256", "accession", "sequence_sha256", "region", "role", "source_type"))):
+            raise HTTPException(409, "METHOD_REVIEW_SOURCE_DRIFT")
+    try:
+        contact_comparison.qualify_pair(*inputs, body.threshold)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return inputs
+
+
+def comparison_key(inputs, threshold):
+    return digest([contact_comparison.CONTRACT, [(a["id"], a["result_sha256"]) for a in inputs], threshold])
+
+
+def verified_view(result, inputs, threshold, first_id):
+    verify_result(result)
+    sides = [result["left"], result["right"]]
+    if (result["key"] != comparison_key(inputs, threshold) or result["threshold"] != threshold
+            or result["contract"] != contact_comparison.CONTRACT
+            or result["input_sha256"] != [a["result_sha256"] for a in inputs]
+            or result["method"] != inputs[0]["method"]
+            or result["version_id"] != inputs[0]["version_id"] or result["research_id"] != inputs[0]["research_id"]
+            or any(s["analysis_id"] != a["id"] or s["pose_id"] != a["pose_id"] for s, a in zip(sides, inputs))):
+        raise HTTPException(409, "METHOD_COMPARISON_SCOPE_DRIFT")
+    if str(first_id) not in {side["analysis_id"] for side in sides}:
+        raise HTTPException(422, "INVALID_COMPARISON_DIRECTION")
+    return contact_comparison.orient(result, first_id)
+
+
 def compare_registered(conn, rid, body):
-    inputs=[owned(conn,rid,k,ANALYSIS) for k in sorted((body.left_id,body.right_id))]
-    for a in inputs:
-        raw=get_blob(a["result_sha256"])
-        if json.loads(raw)!={k:v for k,v in a.items() if k not in {"result_sha256","id"}}:
-            raise HTTPException(409,"METHOD_RESULT_ARTIFACT_DRIFT")
-    key=digest([contact_comparison.CONTRACT,[(a["id"],a["result_sha256"]) for a in inputs],body.threshold])
+    inputs = comparison_inputs(conn, rid, body)
+    key = comparison_key(inputs, body.threshold)
     existing=records(conn,rid,PAIR,"method",inputs[0]["method"])
     for result in existing:
         if result["key"]==key:
-            return contact_comparison.orient(result,body.left_id)
+            return {**verified_view(result, inputs, body.threshold, body.left_id), "cache_hit": True}
     pair=sorted(a["pose_id"] for a in inputs)
     check_comparison_budget(existing,inputs[0]["method"],pair,body.threshold)
     try:
@@ -247,7 +300,31 @@ def compare_registered(conn, rid, body):
         raise HTTPException(422,str(exc)) from None
     result.update(key=key,pose_pair=pair,input_sha256=[a["result_sha256"] for a in inputs])
     result["result_sha256"]=put_blob(json.dumps(result,sort_keys=True,allow_nan=False).encode())
-    return contact_comparison.orient(ticket(conn,rid,PAIR,key,result)[0],body.left_id)
+    stored, created = ticket(conn,rid,PAIR,key,result)
+    return {**verified_view(stored, inputs, body.threshold, body.left_id), "cache_hit": not created}
+
+
+def find_comparisons(conn, rid, body):
+    inputs = comparison_inputs(conn, rid, body)
+    method = inputs[0]["method"]
+    thresholds = geometry_contacts.THRESHOLDS if method == "HEAVY_ATOM_DISTANCE" else (None,)
+    keys = {comparison_key(inputs, t): t for t in thresholds}
+    current = None
+    sensitivity = []
+    for record in records(conn, rid, PAIR, "method", method):
+        if record["key"] not in keys:
+            continue
+        threshold = keys[record["key"]]
+        view = verified_view(record, inputs, threshold, body.left_id)
+        if threshold == body.threshold:
+            current = {**view, "cache_hit": True}
+        if threshold is not None:
+            sensitivity.append({k: view[k] for k in ("id", "result_sha256", "threshold", "jaccard",
+                                                       "intersection_size", "union_size")} |
+                               {"common_count": len(view["common_coverage"]),
+                                "left": [view["left"]["retained_count"], view["left"]["positive_count"]],
+                                "right": [view["right"]["retained_count"], view["right"]["positive_count"]]})
+    return {"comparison": current, "sensitivity": sensitivity}
 
 
 def router(db, mutate):
@@ -269,8 +346,17 @@ def router(db, mutate):
     async def comparison(rid:UUID,body:Compare,request:Request):
         return await mutate(request,lambda conn:compare_registered(conn,rid,body))
 
-    @api.get("/contact-comparisons/{comparison_id}")
-    def comparison_snapshot(rid:UUID,comparison_id:UUID):
+    @api.get("/contact-comparisons")
+    def matching_comparisons(rid:UUID,left_id:UUID,right_id:UUID,threshold:float|None=None):
         with db.transaction() as conn:
-            return owned(conn,rid,comparison_id,PAIR)
+            return find_comparisons(conn, rid, Compare(left_id=left_id, right_id=right_id, threshold=threshold))
+
+    @api.get("/contact-comparisons/{comparison_id}")
+    def comparison_snapshot(rid:UUID,comparison_id:UUID,left_id:UUID|None=None):
+        with db.transaction() as conn:
+            result = owned(conn,rid,comparison_id,PAIR)
+            body = Compare(left_id=result["left"]["analysis_id"], right_id=result["right"]["analysis_id"],
+                           threshold=result["threshold"])
+            inputs = comparison_inputs(conn, rid, body)
+            return verified_view(result, inputs, body.threshold, left_id or body.left_id)
     return api

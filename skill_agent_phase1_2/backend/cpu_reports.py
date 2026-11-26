@@ -211,6 +211,8 @@ class ResearchReport(StrictModel):
     figure_pair_id: UUID | None = None
     figure_batch_id: UUID | None = None
     figure_reversed: bool = False
+    reference_objective_version: str | None = None
+    reference_snapshot_id: UUID | None = None
 
 def router(db,mutate):
     api=APIRouter(prefix="/api/v1/researches/{rid}/cpu")
@@ -218,7 +220,8 @@ def router(db,mutate):
     async def save(rid:UUID,body:Report | ResearchReport,request:Request):
         if isinstance(body, ResearchReport):
             from .cpu_discovery_reports import freeze as freeze_study
-            return await mutate(request,lambda conn:freeze_study(conn,rid,body.figure_pair_id,body.figure_batch_id,body.figure_reversed))
+            return await mutate(request,lambda conn:freeze_study(conn,rid,body.figure_pair_id,body.figure_batch_id,body.figure_reversed,
+                                                              body.reference_objective_version,body.reference_snapshot_id))
         return await mutate(request,lambda conn:freeze(conn,rid,body))
 
     @api.get("/reports/{sid}/{lang}/{fmt}")

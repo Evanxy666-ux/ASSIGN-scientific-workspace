@@ -17,3 +17,5 @@ A successful backend execution does not constitute a successful user-facing work
 后台执行成功不等于用户端科研工作流成功。
 
 Release evidence and rollback criteria are maintained in [CPU browser QA](docs/CPU_BROWSER_QA.md) and [release issues](docs/RELEASE_ISSUES.md). Keep validation grants separate from ordinary user task budgets.
+
+Structural workflow changes must run M18-STRUCTURAL-CONTACT-RECOMPARE-REGRESSION through the visible Compare residues button in Chrome. The test case, acceptable evidence and release gates are in [CPU browser QA](docs/CPU_BROWSER_QA.md). This applies to M2 and M3.

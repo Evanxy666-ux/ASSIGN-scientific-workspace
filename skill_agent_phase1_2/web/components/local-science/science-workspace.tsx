@@ -144,11 +144,12 @@ export default function ScienceWorkspace({study,en,admetAvailable,view,children}
   return <div className="science">
     {index&&<nav className="actions" aria-label={t('研究级科研操作','Research actions')}>
       <a href={destination('literature',study)}>{t('检索文献与参考物','Discover literature and references')}</a>
-      <a href={destination('interactions',study)}>{t('搜索公开结构','Search public structures')}</a>
+      <a href={destination('constructs',study)}>{t('搜索公开结构','Search public structures')}</a>
       <a href={destination('candidates',study)}>{t('导入研究分子','Import study molecules')}</a></nav>}
     {view==='literature'&&<DiscoveryWorkspace key={base} base={base} study={study} t={t}
       initialTab={query.get('tab')||undefined} initialRef={query.get('reference')||undefined} initialSubject={query.get('derivative')||query.get('candidate')||query.get('parent')||undefined}/>}
-    {view==='interactions'&&<PublicStructures key={base} base={base} study={study} t={t}/>}
+    {(view==='constructs'||(view==='interactions'&&query.has('publicPose')))&&<PublicStructures key={base} base={base} study={study} t={t} contactsOnly={view==='interactions'}/>}
+    {view==='interactions'&&!query.has('publicPose')&&<a href={destination('constructs',study)}>{t('公开结构与构建体','Public structures and constructs')}</a>}
     {intake&&<MoleculeLibrary key={base} base={base} t={t} initialSubject={query.get('candidate')||undefined}/>}
     {reports&&<ResearchReports key={base} base={base} t={t}/>}
     {notice&&<p role="status" className="notice">{notice}</p>}
@@ -183,8 +184,8 @@ export default function ScienceWorkspace({study,en,admetAvailable,view,children}
       {intake&&<Rows version={version} t={t}/>}</section>}
     {intake&&version&&derivedCandidates.length>0&&<section className="panel"><h2>{t('衍生候选','Derived candidates')}</h2><p>{t('按母子关系单独登记，原始筛选统计保持冻结。','These lineage records are counted separately from the frozen input screening.')}</p>
       {aiEdits.filter(e=>derivedCandidates.some(d=>d.proposal_id===e.proposal_id)).map(e=><p key={e.proposal_id}><a href={openEdit(e)}>{e.child?.identity?.full_inchikey}</a></p>)}</section>}
-    {(view==='constructs'||view==='interactions')&&version&&query.get('version')===version.id&&<PoseWorkspace versionRecord={version} selections={selections} edits={aiEdits} base={base} study={study} view={view} search={query} t={t}/>}
-    {(view==='constructs'||view==='interactions')&&<details className="panel"><summary>{t('本地结构文件与接触记录','Local structure files and contact records')}</summary><Contacts studyBase={base} data={data.contacts} comparisons={data.contact_comparisons} submit={submit} busy={busy} t={t}/></details>}
+    {(view==='constructs'||view==='interactions')&&!query.has('publicPose')&&version&&query.get('version')===version.id&&<PoseWorkspace versionRecord={version} selections={selections} edits={aiEdits} base={base} study={study} view={view} search={query} t={t}/>}
+    {view==='interactions'&&!query.has('publicPose')&&<details className="panel"><summary>{t('本地结构文件与接触记录','Local structure files and contact records')}</summary><Contacts studyBase={base} data={data.contacts} comparisons={data.contact_comparisons} submit={submit} busy={busy} t={t}/></details>}
     {view==='target-fishing'&&version&&<Fishing key={version.id} versionId={version.id} base={base} data={data} en={en} t={t}/>}
     {evidence&&<><section className="panel"><h2>{t('所选版本的证据','Evidence for selected version')}</h2>
       {version&&source?<><p>{source.filename} · {t('筛选版本','Screening version')} {version.id.slice(0,8)}</p><ul className="evidence-list">

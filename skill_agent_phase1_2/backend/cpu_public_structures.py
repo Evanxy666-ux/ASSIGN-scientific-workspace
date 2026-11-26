@@ -45,9 +45,14 @@ def records(c,rid,kind):
 
 
 def references(c,rid):
-    from .cpu_discoveries import latest_evidence
-    doc=latest_evidence(c,rid) or {}
-    return doc.get("references",[])
+    from .cpu_reference_library import library_view
+    refs = library_view(c, rid, scope="all")["references"]
+    identities = {}
+    for ref in refs:
+        identities.setdefault(ref["id"], set()).add(ref["identity_key"])
+    # This API addresses references by source ID; ambiguous aliases cannot identify
+    # which stereoisomer the user selected. Other reference records stay usable.
+    return [{**r, "identity_status":"CONFLICT"} if len(identities[r["id"]]) > 1 else r for r in refs]
 
 
 def instance_proof(pose):
@@ -83,7 +88,9 @@ def associations(ref, poses, *, negatives=False):
         ident = pose.get("ligand_identity") or {}
         bound = ident.get("full_inchikey") or pose.get("ccd_inchikey") or ""
         status, reason = "NO_VERIFIED_MATCH", "COMPLETE_IDENTITIES_REQUIRED"
-        if pdb.KEY.fullmatch(key) and pdb.KEY.fullmatch(bound):
+        if ref.get("identity_status") == "CONFLICT":
+            status, reason = "CONFLICT", "AMBIGUOUS_REFERENCE_IDENTITY"
+        elif pdb.KEY.fullmatch(key) and pdb.KEY.fullmatch(bound):
             if key[:14] != bound[:14]:
                 reason = "DIFFERENT_CONNECTIVITY"
             elif not verified_instance(pose) or ref.get("identity_status") != "QUALIFIED":
@@ -249,7 +256,8 @@ def execute(db,rid,task):
                 prior=[v for v in records(c,rid,EVENT) if v["task_id"]==ident]
                 if any(e["status"] in {"COMPLETED","CANCELLED"} for e in prior):return
                 attest(c,rid,ident,"RUNNING")
-                refs=references(c,rid)
+                from .cpu_discoveries import latest_evidence
+                refs=(latest_evidence(c,rid) or {}).get("references", [])
                 item=owned(c,rid,UUID(task["entry_id"]),ENTRY) if "entry_id" in task else None
             t=DiscoveryTransport(root,cancelled=cancelled,purpose="structure",journey=str(rid),run_id=ident,phase="recovery" if task.get("resuming") else "update" if task.get("update") else "initial")
             if item is None:
@@ -293,7 +301,10 @@ def router(db,mutate):
     def index(rid:UUID):
         with db.transaction() as c:
             lookup(c,rid)
-            return report_evidence(c,rid)
+            view = report_evidence(c, rid)
+            from ..scientific.structure_recommendation import ranked_view
+            view["items"], view["poses"] = ranked_view(view["items"], view["poses"], view["associations"])
+            return view
 
     @api.post("/public-structures")
     async def search(rid:UUID,body:Search,request:Request):

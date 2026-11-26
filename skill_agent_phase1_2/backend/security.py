@@ -63,7 +63,7 @@ class LocalBoundary(BaseHTTPMiddleware):
                             r'references/[A-Za-z0-9_.:-]{1,128}/roles|molecule-imports|'
                             r'molecules/[A-Za-z0-9_.:-]{1,160}/identity-recoveries|molecular-comparisons(?:/batches)?|'
                             r'public-structures(?:/[0-9a-f-]{36}/(?:imports|structural-reference)|/tasks/[0-9a-f-]{36}/(?:resume|cancel))?|'
-                            r'poses/[0-9a-f-]{36}/analyses|context|literature/searches(?:/[0-9a-f-]{36}/cancel)?|poses/compare|contacts(?:/compare)?|fishing/handoffs(?:/[0-9a-f-]{36}/returns)?)',
+                            r'poses/[0-9a-f-]{36}/analyses|contact-comparisons|context|literature/searches(?:/[0-9a-f-]{36}/cancel)?|poses/compare|contacts(?:/compare)?|fishing/handoffs(?:/[0-9a-f-]{36}/returns)?)',
                             request.url.path
                         )
                     )

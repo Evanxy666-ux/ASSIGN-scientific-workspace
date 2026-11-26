@@ -57,14 +57,15 @@ export function PoseWorkspace({base,study,view,search,t,versionRecord,selections
   if(!result||result.scope!==scope)return <p role="status">{t('正在读取结构证据…','Loading structural evidence…')}</p>;
   const {data,refs}=result,all=data.poses,candidates=versionRecord?.candidates||[],parents=selections.filter(s=>s.version_id===version),children=edits.filter(e=>e.version_id===version);
   const derivative=search.get('derivative'),candidate=search.get('candidate'),reference=search.get('reference'),parent=search.get('parent');
-  const chosen=search.get('pose'),explicit=all.find(p=>p.id===chosen),ref=refs.find(r=>r.id===reference);
+  const chosen=search.get('pose'),ref=refs.find(r=>r.id===reference);
   const mol=derivative||candidate||parent;
   const matching=all.filter(p=>reference?p.ligand_inchikey===ref?.identity.full_inchikey:mol?p.identity_hash===mol:true);
   const p=chosen?matching.find(x=>x.id===chosen):matching[0];
   const category=reference?'reference':derivative?'derivative':candidate?'candidate':parent?'parent':p?'pose':'';
   const val=category==='pose'?'pose:'+p?.id:category?category+':'+(reference||mol):'';
   const display=reference?ref?.name:derivative?children.find(x=>x.child_identity_hash===derivative)?.child?.identity?.full_inchikey:mol?candidates.find(c=>c.identity_hash===mol)?.mol_id:p?.ligand_name;
-  const tab=search.get('structureTab')||(view==='interactions'?'interactions':'structure');
+  const requestedTab=search.get('structureTab');
+  const tab=view==='constructs'?'structure':requestedTab||'interactions';
   function choose(raw:string){
     const [role,id]=raw.split(':');const pose=role==='pose'?all.find(x=>x.id===id):null;
     const changes:Record<string,string|null>={candidate:null,derivative:null,reference:null,parent:null,pose:pose?.id||null,construct:pose?.construct||null,comparePose:null,generation:null,proposal:null,version};
@@ -75,7 +76,10 @@ export function PoseWorkspace({base,study,view,search,t,versionRecord,selections
   const alternatives=p?all.filter(x=>x.id!==p.id):[],compareId=search.get('comparePose');
   const right=compareId?alternatives.find(x=>x.id===compareId):alternatives[0];
   const tabs=[['structure',t('结构','Structure')],['interactions',t('相互作用','Interactions')],['residues',t('残基','Residues')],['comparison',t('接触比较','Contact comparison')]];
-  return <section className="panel"><h2>{t('结构与接触','Structure and contacts')}</h2>
+  const crossScope={version,pose:p?.id||null,construct:p?.construct||null,comparePose:compareId,
+    contactMethod:search.get('contactMethod'),threshold:search.get('threshold'),singleMethod:search.get('singleMethod'),
+    structureTab:requestedTab&&requestedTab!=='structure'?requestedTab:'interactions'};
+  return <section className="panel"><h2>{view==='constructs'?t('构建体与结构文件','Construct and structure files'):t('结构与接触','Structure and contacts')}</h2>
     <div className="mol-identity"><strong>{p?.accession||all[0]?.accession}</strong><span>{display||'—'}</span>{p&&<span>{readable(p.source_type)}</span>}</div>
     <label>{t('分子 / 复合物','Molecule / complex')}<select value={val} onChange={e=>choose(e.target.value)}>
       {!val&&<option value="">—</option>}
@@ -86,11 +90,16 @@ export function PoseWorkspace({base,study,view,search,t,versionRecord,selections
       <optgroup label={t('候选结构','Candidate structures')}>{options(all.filter(x=>x.source_type!=='EXPERIMENTAL_COMPLEX').map(p=>({id:p.id,name:p.label})),'pose')}</optgroup>
       <optgroup label={t('公开实验结构','Public experimental structures')}>{options(all.filter(x=>x.source_type==='EXPERIMENTAL_COMPLEX').map(p=>({id:p.id,name:p.label})),'pose')}</optgroup>
     </select></label>
-    <div className="mol-toggles" aria-label={t('结构视图','Structure views')}>{tabs.map(([id,title])=><button key={id} aria-pressed={id===tab} onClick={()=>updateLocation({structureTab:id})}>{title}</button>)}</div>
+    {view==='interactions'&&<div className="mol-toggles" aria-label={t('结构视图','Structure views')}>{tabs.map(([id,title])=><button key={id} aria-pressed={id===tab} onClick={()=>updateLocation({structureTab:id})}>{title}</button>)}</div>}
+    {p&&<a href={destination(view==='constructs'?'interactions':'constructs',study,crossScope)}>{view==='constructs'?t('查看结构接触','View structural contacts'):t('查看结构与构建体','View structure and construct')}</a>}
     {!p?<><p>{t('此分子尚无合格的蛋白–配体复合物。','No qualified protein–ligand complex for this molecule.')}</p>
       <div className="inline"><a href={destination('admet',study,{candidate:candidate||parent,derivative,reference,pose:null,construct:null})}>ADMET</a>
       <a href={destination('literature',study,{tab:'comparison',candidate:candidate||parent,derivative,reference,pose:null,construct:null})}>{t('参考物比较','Compare with references')}</a></div></>
-    :tab==='comparison'?(right?<ComparePoses key={[scope,p.id,right.id].join(':')} base={base} study={study} poses={all} left={p} right={right} saved={data.method_comparisons||[]} t={t} search={search}/>:<p>{t('无其他可用复合物。','No second complex available.')}</p>)
+    :view==='constructs'?<>
+      <p>{p.construct} · {p.label} · {readable(p.scientific_status)}</p>
+      <PoseArt p={p} base={base} study={study} t={t} links={[]}/>
+      <div className="inline">{(['structure','coordinates','ligand'] as const).filter(k=>p.artifacts[k]).map(k=><a key={k} download href={'/api/v1'+base+'/poses/'+p.id+'/'+k}>{({structure:'PDB',coordinates:'mmCIF',ligand:'SDF'})[k]}</a>)}</div>
+    </>:tab==='comparison'?(right?<ComparePoses key={[scope,p.id,right.id].join(':')} base={base} study={study} version={version} poses={all} left={p} right={right} t={t} search={search}/>:<p>{t('无其他可用复合物。','No second complex available.')}</p>)
     :<ContactsView key={p.id} p={p} base={base} study={study} tab={tab} t={t} search={search} analyses={data.method_analyses||[]} qualifications={data.method_qualifications||[]}/>}
     {data.limitations.length>0&&<details><summary>{t('结构审查与来源','Structure review and provenance')}</summary>{data.limitations.map(a=><article key={a.label}><strong>{a.label}</strong>{a.limitations.map(x=><p key={x}>{x}</p>)}</article>)}</details>}
   </section>;
