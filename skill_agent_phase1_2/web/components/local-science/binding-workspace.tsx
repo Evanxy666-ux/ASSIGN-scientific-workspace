@@ -1,0 +1,157 @@
+'use client';
+import {useCallback,useEffect,useRef,useState} from 'react';
+import {ApiError,explain,get,post} from './api-client';
+import type {Translate} from './science-types';
+import {BindingPackages} from './binding-packages';
+import {BindingContacts} from './binding-contacts';
+import {BindingOverlay} from './binding-overlay';
+import {BindingOutputs} from './binding-outputs';
+
+type Kind='historical_research_assets'|'boltz_native'|'historical_d2';
+type Selected={name:string;size:number;sha256:string};
+type Session={id:string;kind:Kind;files:Selected[];part_bytes:number};
+type Receipt={id:string;preview_sha256:string;preview:Record<string,unknown>};
+type Item={id?:string;label?:string;name?:string;ligand_name?:string;role?:string;full_inchikey?:string;seed?:number;job_id?:string;historical_run?:string;pose_id?:string;accession?:string};
+type Workspace={research_id:string;assets:{molecules:Item[];constructs:Item[];lineage:unknown[];evidence:unknown[]};predictions:{runs:Item[];summaries:unknown[]}};
+const MIB=1024*1024;
+
+async function sha(data:ArrayBuffer){
+  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),v=>v.toString(16).padStart(2,'0')).join('');
+}
+function encode(data:ArrayBuffer){
+  const bytes=new Uint8Array(data);
+  let binary='';
+  for(let index=0;index<bytes.length;index+=32768)binary+=String.fromCharCode(...bytes.subarray(index,index+32768));
+  return btoa(binary);
+}
+
+export function BindingWorkspace({base,study,t,en}:{base:string;study:string;t:Translate;en:boolean}){
+  const endpoint=base+'/binding-predictions', storage='assign-m2/upload/'+study;
+  const [kind,setKind]=useState<Kind>('historical_research_assets');
+  const [files,setFiles]=useState<File[]>([]),[session,setSession]=useState<Session|null>(null);
+  const [receipt,setReceipt]=useState<Receipt|null>(null),[data,setData]=useState<Workspace|null>(null);
+  const [busy,setBusy]=useState(false),[status,setStatus]=useState(''),[error,setError]=useState<unknown>(null);
+  const [completed,setCompleted]=useState(0),[total,setTotal]=useState(0);
+  const ctrl=useRef<AbortController|null>(null),alive=useRef(true),uploadId=useRef(''),locked=useRef(false);
+  const directory=useRef<HTMLInputElement>(null);
+  const displayError=(e:unknown)=>e instanceof ApiError?explain(e,en)+' ('+e.code+')':String(e instanceof Error?e.message:e);
+  const reload=useCallback(async(signal?:AbortSignal)=>{
+    const result=await get<Workspace>(endpoint+'/workspace',signal);
+    if(alive.current&&!signal?.aborted&&result.research_id===study)setData(result);
+  },[study,endpoint]);
+  useEffect(()=>{
+    alive.current=true;
+    const abort=new AbortController();
+    void reload(abort.signal).catch(e=>{if(!abort.signal.aborted)setError(e);});
+    const saved=localStorage.getItem(storage);
+    if(saved)void get<Session & {session_id:string}>(endpoint+'/uploads/'+encodeURIComponent(saved),abort.signal)
+      .then(row=>{if(!abort.signal.aborted){setSession({...row,id:row.session_id});setKind(row.kind);uploadId.current=row.session_id;}})
+      .catch(e=>{if(!abort.signal.aborted&&e instanceof ApiError&&[404,409,410].includes(e.status))localStorage.removeItem(storage);});
+    return ()=>{alive.current=false;abort.abort();ctrl.current?.abort();};
+  },[reload,endpoint,storage]);
+  useEffect(()=>{directory.current?.setAttribute('webkitdirectory','');},[]);
+  const changeFiles=(list:FileList|null)=>{setFiles(Array.from(list||[]));setReceipt(null);setError(null);setStatus('');};
+  async function perform(action:(signal:AbortSignal)=>Promise<void>){
+    if(locked.current)return;
+    locked.current=true;setBusy(true);setError(null);
+    const abort=new AbortController();ctrl.current=abort;
+    try{await action(abort.signal);}catch(e){if(alive.current&&!abort.signal.aborted)setError(e);}
+    finally{if(ctrl.current===abort)ctrl.current=null;locked.current=false;if(alive.current)setBusy(false);}
+  }
+  async function validate(signal:AbortSignal){
+    if(!files.length)throw Error(t('请选择原始文件。','Choose source files.'));
+    if(files.length>2048||files.reduce((n,f)=>n+f.size,0)>256*MIB)throw Error(t('本次上传超过容量限制。','Upload exceeds the session limit.'));
+    setStatus(t('校验原件','Checking source files'));setReceipt(null);
+    const spec:Selected[]=[];
+    for(const file of files){
+      const buffer=await file.arrayBuffer();
+      spec.push({name:file.webkitRelativePath||file.name,size:file.size,sha256:await sha(buffer)});
+      signal.throwIfAborted();
+    }
+    let current=session;
+    if(current&&JSON.stringify(current.files.map(f=>[f.name,f.size,f.sha256]))!==JSON.stringify(spec.map(f=>[f.name,f.size,f.sha256])))
+      throw Error(t('请选择原会话的文件，或取消后开始新的导入。','Select the original session files or cancel to start a new import.'));
+    if(!current){
+      current=await post<Session>(endpoint+'/uploads',{kind,files:spec},crypto.randomUUID(),signal);
+      signal.throwIfAborted();setSession(current);uploadId.current=current.id;localStorage.setItem(storage,current.id);
+    }
+    const root=endpoint+'/uploads/'+current.id;
+    const state=await get<{received:[number,number][]}>(root,signal);
+    const received=new Set(state.received.map(([i,j])=>i+'-'+j));
+    let count=0;
+    setTotal(files.reduce((n,f)=>n+Math.ceil(f.size/current!.part_bytes),0));setCompleted(0);
+    setStatus(t('上传原件','Uploading source files'));
+    for(const [i,file] of files.entries()){
+      for(let offset=0,part=0;offset<file.size;offset+=current.part_bytes,part++){
+        if(!received.has(i+'-'+part)){
+          const buffer=await file.slice(offset,offset+current.part_bytes).arrayBuffer();
+          await post(root+'/parts',{file_index:i,part,sha256:await sha(buffer),content:encode(buffer)},crypto.randomUUID(),signal);
+        }
+        signal.throwIfAborted();setCompleted(++count);
+      }
+    }
+    setStatus(t('核验研究与科研身份','Validating study and scientific identity'));
+    const result=await post<Receipt>(endpoint+'/imports/'+current.id+'/validate',{},crypto.randomUUID(),signal);
+    signal.throwIfAborted();setReceipt(result);setStatus(t('请核对预览并确认登记。','Review the preview and confirm registration.'));
+  }
+  async function confirm(signal:AbortSignal){
+    if(!receipt||!session)return;
+    await post(endpoint+'/imports/'+session.id+'/commit',{preview_id:receipt.id,preview_sha256:receipt.preview_sha256},crypto.randomUUID(),signal);
+    signal.throwIfAborted();localStorage.removeItem(storage);uploadId.current='';setSession(null);setReceipt(null);setFiles([]);
+    setCompleted(0);setTotal(0);setStatus(t('科研资产已登记。','Scientific assets registered.'));await reload(signal);
+  }
+  async function cancel(){
+    ctrl.current?.abort();
+    const id=uploadId.current;
+    try{
+      if(id)await post(endpoint+'/uploads/'+id+'/cancel',{},crypto.randomUUID());
+      if(!alive.current)return;
+      setSession(null);setReceipt(null);setFiles([]);setCompleted(0);setTotal(0);uploadId.current='';
+      localStorage.removeItem(storage);setStatus(t('已取消导入。','Import cancelled.'));
+    }catch(e){if(alive.current)setError(e);}
+  }
+  const names=Object.fromEntries((data?.predictions.runs||[]).map(r=>[r.pose_id||'',r.ligand_name||r.label||'']));
+  return <div className="science">
+    <section className="panel"><h2>{t('导入科研资产','Import research assets')}</h2>
+      <fieldset disabled={busy||!!session}><label>{t('资料类型','Source type')}
+        <select value={kind} onChange={e=>{setKind(e.target.value as Kind);setReceipt(null);}}>
+          <option value="historical_research_assets">{t('历史科研资产','Historical research assets')}</option>
+          <option value="boltz_native">{t('标准 Boltz-2 原生结果','Standard Boltz-2 output')}</option>
+          <option value="historical_d2">{t('历史 D2 结果','Historical D2 results')}</option>
+        </select></label></fieldset>
+      <fieldset disabled={busy}><label>{t('结果包或原始文件','Package or source files')}<input type="file" multiple onChange={e=>changeFiles(e.target.files)}/></label>
+        <details><summary>{t('选择输出目录','Select output directory')}</summary><input ref={directory} type="file" multiple aria-label={t('输出目录','Output directory')} onChange={e=>changeFiles(e.target.files)}/></details></fieldset>
+      {session&&!receipt&&!files.length&&<p>{t('重新选择以下文件以恢复上传。','Reselect these files to resume the upload.')} {session.files.map(f=>f.name).join(', ')}</p>}
+      <div className="actions"><button className="primary" disabled={busy||!files.length} onClick={()=>void perform(validate)}>{t('校验并预览','Validate and preview')}</button>
+        {(session||busy)&&<button onClick={()=>void cancel()}>{t('取消导入','Cancel import')}</button>}</div>
+      {total>0&&<progress aria-label={t('文件分段上传','File upload')} value={completed} max={total}/>}
+      {status&&<p role="status">{status}</p>}
+      {receipt&&<section><h3>{t('登记预览','Registration preview')}</h3>
+        <ResultRows values={receipt.preview} t={t}/>
+        <button className="primary" disabled={busy||Array.isArray(receipt.preview.conflicts)&&receipt.preview.conflicts.length>0} onClick={()=>void perform(confirm)}>{t('确认登记','Confirm registration')}</button></section>}
+      {error!=null&&<p role="alert">{displayError(error)}</p>}
+    </section>
+    {data&&<><section className="panel"><h2>{t('研究分子与构建体','Study molecules and constructs')}</h2>
+      <p>{data.assets.molecules.length} {t('个分子','molecules')} · {data.assets.constructs.length} {t('个构建体','constructs')} · {data.assets.lineage.length} {t('条母子关系','parent–derivative links')}</p>
+      {data.assets.molecules.map((m,i)=><article className="row" key={m.id||m.full_inchikey||i}><strong>{m.label||m.name}</strong><span>{m.role}</span><small>{m.full_inchikey}</small></article>)}
+      {data.assets.evidence.length>0&&<details><summary>{t('已登记科研来源','Registered evidence')}</summary><pre>{JSON.stringify(data.assets.evidence,null,2)}</pre></details>}
+    </section><section className="panel"><h2>{t('预测结果','Prediction results')}</h2>
+      {data.predictions.runs.length===0?<p>{t('当前研究还没有已登记的预测结果。','No registered predictions in this study.')}</p>:
+      <ResultRows values={data.predictions as unknown as Record<string,unknown>} t={t}/>}
+    </section></>}
+    <BindingPackages key={'packages'+study+(data?.assets.molecules.length||0)+(data?.predictions.runs.length||0)} base={base} study={study} t={t} en={en}/>
+    <BindingOverlay key={'overlay'+study+(data?.predictions.runs.length||0)} base={base} study={study} t={t} en={en}/>
+    <BindingContacts base={base} names={names} t={t} en={en} revision={data?.predictions.runs.length||0}/>
+    <BindingOutputs base={base} study={study} t={t} en={en}/>
+  </div>;
+}
+function ResultRows({values,t}:{values:Record<string,unknown>;t:Translate}){
+  type Prediction={ligand_name?:string;molecule_label?:string;full_inchikey?:string;seed?:number;selected_index?:number;affinity?:{ic50_like_nm?:number};confidence?:{selected_iptm?:number};adapter?:string};
+  type Summary={full_inchikey:string;valid_seed_count:number;median_ic50_like_nm:number|null;minimum_ic50_like_nm:number|null;maximum_ic50_like_nm:number|null};
+  const runs=(values.runs||[]) as Prediction[],summaries=(values.summaries||[]) as Summary[];
+  const format=(n:number|null|undefined)=>typeof n==='number'?Number(n.toPrecision(6)).toString():'—';
+  return <div>{summaries.length>0&&<table><caption>{t('多 Seed 预测汇总','Multi-seed prediction summary')}</caption><thead><tr><th>{t('分子','Molecule')}</th><th>n</th><th>{t('中位数','Median')} (nM)</th><th>{t('范围','Range')} (nM)</th></tr></thead><tbody>{summaries.map((s,i)=><tr key={i}><td>{runs.find(r=>r.full_inchikey===s.full_inchikey)?.ligand_name||s.full_inchikey}</td><td>{s.valid_seed_count}</td><td>{format(s.median_ic50_like_nm)}</td><td>{format(s.minimum_ic50_like_nm)} – {format(s.maximum_ic50_like_nm)}</td></tr>)}</tbody></table>}
+    {runs.length>0&&<table><caption>{t('各次预测及选中样本','Prediction runs and selected samples')}</caption><thead><tr><th>{t('分子','Molecule')}</th><th>Seed</th><th>{t('亲和力样本','Affinity sample')}</th><th>IC50-like (nM)</th><th>iPTM</th></tr></thead><tbody>{runs.map((r,i)=><tr key={i}><td>{r.ligand_name||r.molecule_label}</td><td>{r.seed??'—'}</td><td>{r.selected_index??'—'}</td><td>{format(r.affinity?.ic50_like_nm)}</td><td>{format(r.confidence?.selected_iptm)}</td></tr>)}</tbody></table>}
+    {Object.entries(values).filter(([k,v])=>Array.isArray(v)&&!['runs','summaries'].includes(k)).map(([key,value])=><details key={key} open={key==='conflicts'&&(value as unknown[]).length>0}><summary>{key} ({(value as unknown[]).length})</summary><pre>{JSON.stringify(value,null,2)}</pre></details>)}
+    <details><summary>{t('完整来源与校验记录','Full provenance and validation')}</summary><pre>{JSON.stringify(values,null,2)}</pre></details></div>;
+}

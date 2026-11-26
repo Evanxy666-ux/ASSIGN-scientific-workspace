@@ -289,6 +289,8 @@ def workspace(conn,rid):
             metadata->>'binding_status' AS binding_status
         FROM input_batches WHERE research_id=%s AND kind='CPU_FISHING_RETURN'
         ORDER BY created_at DESC,id""", (rid,)).fetchall()
+    from .m2_historical_assets import project as historical_assets
+    result["historical_assets"] = historical_assets(conn,rid)
     from .cpu_guidance import lookup as guidance
     for failure in result["failures"]:
         failure["guidance"] = {lang:guidance(failure["reason"],lang) for lang in ("zh","en")}

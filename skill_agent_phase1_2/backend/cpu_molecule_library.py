@@ -213,6 +213,9 @@ def catalog(c,rid):
                 continue
             source=item.get("response_sha256") or doc["artifact_hash"]
             id_=cpu_reference_library.catalog_id(item,doc["artifact_hash"])
+            if doc.get("historical") and id_ in result:
+                result[id_]["historical_reference"] = True
+                continue
             add(id_,item.get("name") or item["id"],"REFERENCE","A",ident["canonical_isomeric_smiles"],ident,
                 source,reference_id=item["id"],reference_identity=cpu_reference_library.identity_key(item))
     active=cpu_reference_library.project(docs,None,"all")["references"]

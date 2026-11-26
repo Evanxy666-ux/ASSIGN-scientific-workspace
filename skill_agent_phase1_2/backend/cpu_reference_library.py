@@ -49,6 +49,8 @@ def identity_key(ref):
 
 
 def catalog_id(ref, snapshot_hash):
+    if ref.get("historical_molecule_id"):
+        return ref["historical_molecule_id"]
     source = ref.get("response_sha256") or snapshot_hash
     return f"ref:{ref['id']}:{digest([source, ref['identity']])[:32]}"
 
@@ -77,7 +79,8 @@ def source_documents(c, rid):
                 version = job.get("objective_version")
             docs.append({**doc, "artifact_hash":sha, "job_id":job["id"], "objective":job.get("objective"),
                          "objective_version":version, "legacy":legacy})
-    return docs
+    from .m2_historical_assets import reference_documents
+    return docs + reference_documents(c, rid)
 
 
 def distinct_values(items):
@@ -89,23 +92,26 @@ def project(documents, version, scope="current", snapshot_id=None):
     if scope not in {"current", "all", "latest", "snapshot"}:
         raise HTTPException(422, "INVALID_REFERENCE_VIEW")
     if scope == "snapshot":
-        selected = [d for d in documents if d["job_id"] == str(snapshot_id)]
+        selected = [d for d in documents if (d.get("registration_id") or d["job_id"]) == str(snapshot_id)]
         if len(selected) != 1:
             raise HTTPException(404, "REFERENCE_SNAPSHOT_NOT_IN_STUDY")
         version = selected[0]["objective_version"]
     elif scope == "all":
         selected = documents
     else:
-        selected = [d for d in documents if version and d["objective_version"] == version]
+        selected = [d for d in documents if (version and d["objective_version"] == version)
+                    or (scope=="current" and d.get("historical"))]
         if scope == "latest":
             selected = selected[:1]
 
     grouped = {}
     pending, conflicts, updates = [], [], []
     latest_keys = set()
-    latest = next((d for d in selected if d["objective_version"] == version), None)
+    latest = next((d for d in selected if d["objective_version"] == version and not d.get("historical")), None)
     for d in selected:
         provenance = {k:d.get(k) for k in ("job_id", "artifact_hash", "objective", "objective_version", "method", "legacy")}
+        if d.get("historical"):
+            provenance.update(registration_id=d["registration_id"],historical=True)
         for field, bucket in (("pending_references", pending), ("conflicting_evidence", conflicts)):
             for index, record in enumerate(d.get(field, [])):
                 bucket.append({**record, "evidence_source":provenance,
@@ -164,17 +170,18 @@ def project(documents, version, scope="current", snapshot_id=None):
         status = "CONFLICTING_EVIDENCE" if conflict else "MECHANISM_QUALIFIED" if mechanisms else "MECHANISM_UNRESOLVED"
         result.append({**ref, "identity_key":key, "catalog_id":catalog_id(ref,origin["artifact_hash"]),
                        "source_job_id":origin["job_id"], "source_snapshot":origin["artifact_hash"],
-                       "roles":sorted({role for r,s in current for role in r.get("roles",[])
+                       "roles":sorted({role for r,s in active if (r,s) in current or s.get("historical") for role in r.get("roles",[])
                                      if role != "MECHANISM_QUALIFIED_REFERENCE" or status == "MECHANISM_QUALIFIED"}),
                        "mechanism_status":status, "target_mechanism_match":status=="MECHANISM_QUALIFIED",
                        "mechanism":" / ".join(mechanisms) if status=="MECHANISM_QUALIFIED" else status,
                        "assays":distinct_values(a for r,s in active for a in r.get("assays",[])),
                        "coverage_status":"IN_LATEST_SNAPSHOT" if key in latest_keys else "OUTSIDE_LATEST_COVERAGE",
-                       "objective_relevance":"CURRENT_OBJECTIVE" if current else "OTHER_OBJECTIVE",
+                       "objective_relevance":"CURRENT_OBJECTIVE" if current else "HISTORICAL_SOURCE" if origin.get("historical") else "OTHER_OBJECTIVE",
+                       **({"source_registration_id":origin["registration_id"]} if origin.get("historical") else {}),
                        "assertions":assertions})
-    inputs = [d["artifact_hash"] for d in selected]
+    inputs = [digest([d["registration_id"],d["artifact_hash"]]) if d.get("historical") else d["artifact_hash"] for d in selected]
     return {"scope":scope, "objective_version":version, "contract":CONTRACT,
-            "view_hash":digest([CONTRACT,scope,version,inputs]), "source_hashes":inputs,
+            "view_hash":digest([CONTRACT,scope,version,inputs]), "source_hashes":[d["artifact_hash"] for d in selected],
             "references":result, "pending_references":pending, "conflicting_evidence":conflicts,
             "amendments":updates, "latest_job":latest["job_id"] if latest else None}
 
@@ -203,4 +210,4 @@ def library_view(c, rid, *, scope="current", objective=None, intent=None, snapsh
             r["context_mechanism"] = active.get("mechanism", "MECHANISM_UNRESOLVED")
     return {**view,"research_id":str(rid),"default_intent":current_intent,"default_objective_version":default,
             "objectives":[{"version":v,"intent":i} for v,i in versions.items()],
-            "snapshots":[{k:d[k] for k in ("job_id","objective_version","objective","artifact_hash","legacy")} for d in docs]}
+            "snapshots":[{k:d[k] for k in ("job_id","objective_version","objective","artifact_hash","legacy")} for d in docs if not d.get("historical")]}

@@ -1,0 +1,208 @@
+"""Authorized M2 report snapshots and exports. Archived bytes remain immutable."""
+import io
+import json
+import os
+import re
+import time
+import zipfile
+from typing import Literal
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import Field
+
+from . import m2_alignment, m2_historical_assets, m2_prediction_results as predictions
+from . import m2_output_figures as figures, m2_output_reports as reports
+from .comparison_graphics import render_png
+from .cpu_references import records
+from .cpu_research import owned, ticket
+from .cpu_storage import get_blob, put_blob, sha
+from .models import StrictModel
+from .report_pdf import report_pdf
+from .research_management import lookup
+from ..scientific.m2_prediction_results import summarizes
+
+BASE="/api/v1/researches/{rid}/cpu/binding-predictions/outputs"
+KIND="M2_OUTPUT_SNAPSHOT"
+VERSION="assign.m2.outputs.v1"
+MIME={"pdf":"application/pdf","html":"text/html; charset=utf-8","json":"application/json","csv":"text/csv; charset=utf-8",
+      "svg":"image/svg+xml","png":"image/png","zip":"application/zip"}
+
+
+class Select(StrictModel):
+    run_ids:list[UUID]|None=Field(default=None,min_length=1,max_length=24)
+
+
+def encode(value):
+    return json.dumps(value,sort_keys=True,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode()
+
+
+def public(meta):
+    return {k:meta[k] for k in ("id","snapshot_sha256","run_count","figure_count","figures","reports","study","version")}
+
+
+def capture(c,rid,selection):
+    study=lookup(c,rid)
+    if selection:
+        ids=[str(i) for i in selection]
+        if len(set(ids))!=len(ids):raise HTTPException(422,"DUPLICATE_PREDICTION_RUN")
+        runs=[owned(c,rid,i,predictions.RUN) for i in selection]
+    else:runs=records(c,rid,predictions.RUN)
+    if not runs or len(runs)>24:raise HTTPException(422,"SELECT_ONE_TO_24_REGISTERED_PREDICTION_RUNS")
+    runs=sorted(runs,key=lambda r:r["id"])
+    poses={p["pose_id"] for r in runs for p in r["poses"]}
+    molecules={r.get("molecule_id") for r in runs if r.get("molecule_id")}
+    constructs={r.get("construct_id") for r in runs if r.get("construct_id")}
+    a=m2_historical_assets.project(c,rid)
+    frames=[v for v in m2_alignment.snapshots(c,rid) if v.get("coordinates") and set(v["coordinates"])<=poses]
+    frames=sorted(frames,key=lambda v:v["id"])
+    by_frame={v["id"]:v for v in frames}
+    captures=[]
+    for f in records(c,rid,"M2_ALIGNMENT_FIGURE"):
+        frame=by_frame.get(f.get("frame_id"))
+        if frame and f.get("source")=="CHROME_MOLSTAR_CAPTURE" and f.get("coordinates")==frame["coordinates"] and f.get("view") in {"whole","pocket"}:
+            captures.append(f)
+    # At most one representative of each actual camera view goes in a publication pack.
+    selected_images={}
+    for f in captures:selected_images.setdefault(f["view"],f)
+    snap={"version":VERSION,"figure_version":figures.VERSION,"research_id":str(rid),
+          "study":{k:study[k] for k in ("display_name","target_accession","species","objective","revision")},
+          "runs":runs,"summaries":summarizes(runs),"alignments":frames,"molstar":selected_images,
+          "constructs":[v for v in a["constructs"] if v["id"] in constructs],
+          "molecules":[v for v in a["molecules"] if v["id"] in molecules],
+          "lineage":[v for v in a["lineage"] if v["parent_id"] in molecules and v["child_id"] in molecules],
+          "evidence":[v for v in a["evidence"] if v.get("molecule_id") in molecules],
+          "results":[v for v in records(c,rid,"M2_CONTACT_RESULT") if v["pose_id"] in poses],
+          "pairs":[v for v in records(c,rid,"M2_CONTACT_PAIR") if {v["left_pose"],v["right_pose"]}<=poses],
+          "groups":[v for v in records(c,rid,"M2_CONTACT_GROUP") if v["pose_ids"] and set(v["pose_ids"])<=poses]}
+    for k in ("evidence","lineage","results","pairs","groups","constructs","molecules"):snap[k].sort(key=lambda v:v["id"])
+    return snap
+
+
+def freeze(c,rid,selection):
+    grant=os.environ.get("ASSIGN_M2_VALIDATION_PROFILE","product")
+    if grant=="production":grant="formal"
+    c.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",("m2:report/"+grant,))
+    snap=capture(c,rid,selection)
+    data=encode(snap);key=sha(data)
+    hit=c.execute("SELECT metadata FROM input_batches WHERE research_id=%s AND kind=%s AND content_sha256=%s LIMIT 1",
+                  (rid,KIND,key)).fetchone()
+    if hit:return public(hit["metadata"])
+    pairs=[(row,json.loads(get_blob(row["artifact_hash"]))) for row in snap["pairs"]]
+    groups=[(row,json.loads(get_blob(row["artifact_hash"]))) for row in snap["groups"]]
+    specs=figures.build(snap,pairs,groups)
+    count=len(specs)+len(snap["molstar"])
+    if grant in {"candidate","formal"}:
+        prior=c.execute("SELECT COALESCE(sum((metadata->>'figure_count')::integer),0) AS figs,count(*) AS snaps "
+                        "FROM input_batches WHERE kind=%s AND metadata->>'validation_grant'=%s",(KIND,grant)).fetchone()
+        if prior["figs"]+count>10 or prior["snaps"]+1>1:
+            raise HTTPException(409,"M2_VALIDATION_REPORT_BUDGET_EXHAUSTED")
+    started=time.monotonic();stored={};images=[]
+    for name,spec in specs.items():
+        if time.monotonic()-started>270:raise HTTPException(409,"FIGURE_PACKAGE_TIME_BUDGET")
+        provenance={"research_id":str(rid),"snapshot_sha256":key,"method":figures.VERSION,
+                    "run_ids":[r["id"] for r in snap["runs"]],"frame_ids":[f["id"] for f in snap["alignments"]]}
+        spec={**spec,**provenance}
+        svg=figures.render(spec,key);png=render_png(svg)
+        stored[name]={"title":spec["title"],"caption":spec["caption"],"hashes":{"json":put_blob(encode(spec)),
+                    "csv":put_blob(figures.csv_data(spec)),"svg":put_blob(svg),"png":put_blob(png)}}
+        images.append((spec["caption"],png))
+    for view,raw in snap["molstar"].items():
+        png=get_blob(raw["png_sha256"]);title="Aligned complex overview" if view=="whole" else "Aligned binding pocket"
+        caption=title+" · "+str(raw["renderer"])+" · shared receptor frame"
+        stored["molstar-"+view]={"title":title,"caption":caption,"hashes":{"png":raw["png_sha256"],"json":put_blob(encode(raw))}}
+        images.insert(0,(caption,png))
+    if time.monotonic()-started>300:raise HTTPException(409,"FIGURE_PACKAGE_TIME_BUDGET")
+    files={}
+    for lang in ("zh","en"):
+        files[lang]={}
+        for kind in ("summary","archive"):
+            title,note,tables=reports.report(snap,pairs,lang,kind)
+            # Select the report illustrations from the actual published figures; all are downloadable in the package.
+            display=images[:4] if kind=="summary" else []
+            files[lang][kind]={"html":put_blob(reports.html_doc(title,note,tables,display,lang,key)),
+                        "pdf":put_blob(report_pdf(title,note,tables,lang,"Snapshot SHA-256 · "+key,display))}
+    put_blob(data)
+    row=ticket(c,rid,KIND,key,{"version":VERSION,"study":snap["study"],"snapshot_sha256":key,
+                     "run_count":len(snap["runs"]),"figures":stored,"reports":files,"figure_count":count,
+                     "validation_grant":grant})[0]
+    return public(row)
+
+
+def download(data,fmt,filename,inline=False):
+    return Response(data,media_type=MIME.get(fmt,"application/octet-stream"),headers={
+            "Content-Disposition":("inline" if inline else "attachment")+'; filename="'+filename+'"',
+            "Content-Security-Policy":"sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'",
+            "Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","X-Content-SHA256":sha(data)})
+
+
+def package(meta):
+    snap=json.loads(get_blob(meta["snapshot_sha256"]));out=io.BytesIO()
+    with zipfile.ZipFile(out,"w",zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("evidence/snapshot.json",encode(snap))
+        for name,f in meta["figures"].items():
+            for fmt,h in f["hashes"].items():archive.writestr("figures/"+name+"."+fmt,get_blob(h))
+        for lang,types in meta["reports"].items():
+            for kind,formats in types.items():
+                for fmt,h in formats.items():archive.writestr("reports/"+lang+"/"+kind+"."+fmt,get_blob(h))
+        for kind in ("results","pairs","groups","alignments"):
+            for obj in snap[kind]:
+                h=obj.get("artifact_hash") or obj["metrics_sha256"]
+                archive.writestr("evidence/"+kind+"/"+obj["id"]+".json",get_blob(h))
+        archive.writestr("FIGURE_MANIFEST.json",encode({"version":VERSION,"snapshot_sha256":meta["snapshot_sha256"],
+            "research_id":snap["research_id"],"figures":meta["figures"],"code_sha":os.environ.get("ASSIGN_RELEASE_SHA") or "UNKNOWN",
+            "inputs":[{"run_id":r["id"],"ligand_inchikey":r["full_inchikey"],"construct_id":r["construct_id"],"seed":r["seed"],
+                       "hashes":r["artifacts"]} for r in snap["runs"]],"frames":snap["alignments"],"reports":meta["reports"]}))
+    return out.getvalue()
+
+
+def router(db,mutate):
+    api=APIRouter(prefix=BASE)
+
+    @api.post("")
+    async def create(rid:UUID,body:Select,request:Request):
+        return await mutate(request,lambda c:freeze(c,rid,body.run_ids))
+
+    @api.get("")
+    def index(rid:UUID):
+        with db.transaction() as c:
+            lookup(c,rid)
+            return {"snapshots":[public(v) for v in records(c,rid,KIND)]}
+
+    @api.get("/{oid}/snapshot")
+    def snapshot(rid:UUID,oid:UUID):
+        with db.transaction() as c:
+            m=owned(c,rid,oid,KIND)
+            return download(get_blob(m["snapshot_sha256"]),"json","scientific-snapshot.json")
+
+    @api.get("/{oid}/package")
+    def export(rid:UUID,oid:UUID):
+        with db.transaction() as c:
+            m=owned(c,rid,oid,KIND)
+            return download(package(m),"zip","ASSIGN-M2-Research-Outputs.zip")
+
+    @api.get("/{oid}/source/{run_id}/{slot}")
+    def source(rid:UUID,oid:UUID,run_id:UUID,slot:str):
+        with db.transaction() as c:
+            m=owned(c,rid,oid,KIND);snap=json.loads(get_blob(m["snapshot_sha256"]))
+            run=next((r for r in snap["runs"] if r["id"]==str(run_id)),None)
+            if not run or slot not in run["artifacts"] or not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}",slot):
+                raise HTTPException(404,"SNAPSHOT_SOURCE_NOT_FOUND")
+            ext={"structure":"pdb","ligand":"sdf","authority":"sdf","contacts_xml":"xml","selected":"npz","structure_stage":"cif",
+                 "trace":"json","configuration":"json","input_yaml":"yaml"}.get(slot,"cif" if slot.startswith("coordinates_") else "bin")
+            return download(get_blob(run["artifacts"][slot]),ext,str(run_id)+"-"+slot+"."+ext)
+
+    @api.get("/{oid}/figures/{figure}/{fmt}")
+    def figure(rid:UUID,oid:UUID,figure:str,fmt:Literal["svg","png","json","csv"]):
+        with db.transaction() as c:
+            m=owned(c,rid,oid,KIND);h=m["figures"].get(figure,{}).get("hashes",{}).get(fmt)
+            if not h:raise HTTPException(404,"SNAPSHOT_FIGURE_NOT_AVAILABLE")
+            return download(get_blob(h),fmt,figure+"."+fmt)
+
+    @api.get("/{oid}/{lang}/{kind}/{fmt}")
+    def document(rid:UUID,oid:UUID,lang:Literal["zh","en"],kind:Literal["summary","archive"],fmt:Literal["html","pdf"]):
+        with db.transaction() as c:
+            m=owned(c,rid,oid,KIND)
+            return download(get_blob(m["reports"][lang][kind][fmt]),fmt,"M2-"+kind+"-"+lang+"."+fmt,True)
+    return api
+
