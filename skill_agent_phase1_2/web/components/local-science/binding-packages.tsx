@@ -2,10 +2,11 @@
 import {useEffect,useState} from 'react';
 import {post,explain} from './api-client';
 import {useRecord} from './syncraft-data';
+import {useSearch} from './research-context';
 import type {Translate} from './science-types';
 
 type Inputs={
-  molecules:{id:string;name:string;role:string;grade:string;full_inchikey:string}[];
+  molecules:{id:string;name:string;role:string;grade:string;full_inchikey:string;identity_hash?:string;version_id?:string}[];
   constructs:{id:string;type:string;accession:string;canonical_positions:(number|null)[]}[];
   packages:Result[];
 };
@@ -41,7 +42,13 @@ function Packages({base,t,en,registryRevision=0}:Props){
   const [force,setForce]=useState(false),[param,setParam]=useState(6),[tolerance,setTolerance]=useState(2);
   const [busy,setBusy]=useState(false),[err,setErr]=useState(''),[result,setResult]=useState<Result|null>(null);
   const ids=data?.molecules??[], constructs=data?.constructs??[];
-  const selected=mol||ids[0]?.id||'', selectedConstruct=construct||constructs[0]?.id||'custom';
+  const query=new URLSearchParams(useSearch());
+  const requested=['molecule','derivative','reference','parent','candidate'].map(key=>query.get(key)).find(Boolean);
+  const matching=requested?ids.filter(m=>m.id===requested||
+    (m.identity_hash===requested&&(!m.version_id||!query.get('version')||m.version_id===query.get('version')))): [];
+  const selected=mol||(requested?(matching.length===1?matching[0].id:''):ids[0]?.id||'');
+  const requestedConstruct=query.get('construct');
+  const selectedConstruct=construct||(requestedConstruct?(constructs.some(c=>c.id===requestedConstruct)?requestedConstruct:''):constructs[0]?.id||'custom');
   const d2=protocol==='D2';
   async function create(){
     setBusy(true);setErr('');
@@ -74,8 +81,10 @@ function Packages({base,t,en,registryRevision=0}:Props){
   const rows=result?[result,...(data?.packages??[]).filter(p=>p.id!==result.id)]:(data?.packages??[]);
   return <section><h3>{t('准备预测输入','Prepare prediction inputs')}</h3>
     <div><label>{t('分子','Molecule')} <select value={selected} onChange={e=>setMol(e.target.value)}>
+      {!selected&&<option value="">{t('选择合格分子','Select a qualified molecule')}</option>}
       {ids.map(m=><option key={m.id} value={m.id}>{m.name} · {m.role}</option>)}</select></label>{' '}
     <label>{t('构建体','Construct')} <select value={selectedConstruct} onChange={e=>setConstruct(e.target.value)}>
+      {!selectedConstruct&&<option value="">{t('选择当前研究的构建体','Select a study construct')}</option>}
       {constructs.map(c=><option key={c.id} value={c.id}>{c.accession} · {c.type} · {c.canonical_positions.length} aa</option>)}
       <option value="custom">{t('从FASTA登记','Register from FASTA')}</option></select></label></div>
     {selectedConstruct==='custom'&&<div><label>FASTA <input type="file" accept=".fa,.faa,.fasta,.txt" onChange={e=>setFasta(e.target.files?.[0]??null)}/></label>
@@ -98,7 +107,7 @@ function Packages({base,t,en,registryRevision=0}:Props){
       {([['Recycling',rec,setRec],['Sampling steps',sampling,setSampling],['Diffusion samples',samples,setSamples],['Affinity sampling steps',affSampling,setAffSampling],['Affinity samples',affN,setAffN]] as const).map(([name,v,set])=><label key={name}>{name} <input type="number" min={1} value={v} onChange={e=>set(Number(e.target.value))}/></label>)}
       <label><input type="checkbox" checked={pot} onChange={e=>setPot(e.target.checked)}/>Structure potentials</label>
       <label><input type="checkbox" checked={mw} onChange={e=>setMw(e.target.checked)}/>MW correction</label></details>}
-    <button disabled={busy||!selected} onClick={create}>{t('生成预测输入包','Generate prediction package')}</button>
+    <button disabled={busy||!selected||!selectedConstruct} onClick={create}>{t('生成预测输入包','Generate prediction package')}</button>
     {!ids.length&&data&&<p>{t('请先登记完整化学身份。','Register a fully specified molecule first.')}</p>}
     {(err||readError)&&<p role="alert">{err||readError}</p>}
     {!!rows.length&&<ul>{rows.map(p=><li key={p.id}>{p.protocol} · {p.guidance} · Seed {p.seed} · {p.qualification==='DEPENDENCY_REQUIRED'?t('外部D2运行条件待核验','External D2 runtime prerequisites outstanding'):p.qualification==='D2_EXTERNAL_INPUT_VERIFIED'?t('D2 外部输入已核验','D2 external input verified'):p.qualification==='RECONSTRUCTED_INPUT'?t('重建输入','Reconstructed input'):t('版本合同已验证','Version contract checked')}{' '}

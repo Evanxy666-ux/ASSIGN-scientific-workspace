@@ -6,6 +6,7 @@ import math
 from html import escape
 
 from .comparison_graphics import label, rect, esc
+from .cpu_reports import csv_cell
 
 VERSION = "assign.m2.figures.v1"
 COLORS = {"PARENT":"#1b716a","DERIVATIVE":"#ab562b","PREDICTED_REFERENCE":"#485da4","REFERENCE":"#485da4"}
@@ -15,9 +16,9 @@ STATES = {"OBSERVED_CONTACT":"#126c64","CONFIRMED_NON_CONTACT":"#ecf2f1","UNKNOW
 def csv_data(spec):
     buf=io.StringIO(newline="")
     out=csv.writer(buf)
-    out.writerow(spec["columns"])
+    out.writerow([csv_cell(value) for value in spec["columns"]])
     for row in spec["rows"]:
-        out.writerow(["" if v is None else v for v in row])
+        out.writerow([csv_cell(value) for value in row])
     return buf.getvalue().encode("utf-8-sig")
 
 

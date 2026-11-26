@@ -38,6 +38,12 @@ class OutputContracts(unittest.TestCase):
         self.assertIn("N/A",labels);self.assertIn("0.000",labels)
         self.assertIn("A,B,\r\n",f.csv_data(series).decode("utf-8-sig"))
 
+    def test_csv_labels_are_literal_and_negative_numbers_stay_numeric(self):
+        spec=f.fig("Labels","Test",["+label","Units"],[["@reference",-1.25]])
+        raw=f.csv_data(spec).decode("utf-8-sig")
+        self.assertEqual(raw.splitlines(),["'+label,Units","'@reference,-1.25"])
+        self.assertEqual(spec["rows"],[["@reference",-1.25]])
+
     def test_ternary_canonical_position_gaps_are_preserved(self):
         series=f.fig("States","Test",["Canonical","A"],[[9,"UNKNOWN"],[11,"CONFIRMED_NON_CONTACT"],[16,"OBSERVED_CONTACT"]],"fingerprint")
         doc=f.render(series,"a"*64).decode()

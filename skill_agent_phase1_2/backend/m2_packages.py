@@ -148,7 +148,7 @@ def router(db,mutate):
     def inputs(rid:UUID):
         with db.transaction() as c:
             _,molecules,constructs=available(c,rid)
-            return {"molecules":[{k:m[k] for k in ("id","name","role","grade","full_inchikey")} for m in molecules.values()],
+            return {"molecules":[{k:m.get(k) for k in ("id","name","role","grade","full_inchikey","identity_hash","version_id")} for m in molecules.values()],
                     "constructs":[{k:o[k] for k in ("id","accession","type","sequence_sha256","canonical_positions")} for o in constructs],
                     "packages":history.cpu_references.records(c,rid,PACKAGE)}
     @api.post("/packages")
