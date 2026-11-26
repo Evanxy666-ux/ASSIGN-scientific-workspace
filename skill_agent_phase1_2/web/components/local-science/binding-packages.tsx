@@ -99,6 +99,6 @@ function Packages({base,t,en}:Props){
     {!ids.length&&data&&<p>{t('请先登记完整化学身份。','Register a fully specified molecule first.')}</p>}
     {(err||readError)&&<p role="alert">{err||readError}</p>}
     {!!rows.length&&<ul>{rows.map(p=><li key={p.id}>{p.protocol} · {p.guidance} · Seed {p.seed} · {p.qualification==='DEPENDENCY_REQUIRED'?t('外部D2运行条件待核验','External D2 runtime prerequisites outstanding'):p.qualification==='RECONSTRUCTED_INPUT'?t('重建输入','Reconstructed input'):t('版本合同已验证','Version contract checked')}{' '}
-      <a href={'/api/v1'+endpoint+'/packages/'+p.id+'/download'} download>{t('下载预测包','Download prediction package')}</a></li>)}</ul>}
+      <a href={'/api/v1'+endpoint+'/packages/'+p.id+'/download'} download>{t('下载预测包','Download prediction package')}</a> · <a href={'/api/v1'+endpoint+'/packages/'+p.id+'/external-handoff'} download="external-handoff.json">{t('外部执行交接','External execution handoff')}</a></li>)}</ul>}
     </section>;
 }

@@ -3,7 +3,7 @@ import {useEffect,useState} from 'react';
 import {get,post,explain,ApiError} from './api-client';
 import type {Translate} from './science-types';
 
-type Row={id:string;method:string;pose_id:string;left_pose:string;right_pose:string;threshold:number|null;job_id:string;status:string;stages?:{reason?:string}[]};
+type Row={id:string;method:string;pose_id:string;left_pose:string;right_pose:string;threshold:number|null;job_id:string;status:string;stages?:{reason?:string;input_reviews?:{pose:string;reason:string}[]}[]};
 type Catalog={jobs:Row[];receipts:Row[];analyses:Row[];pairs:Row[];groups:Row[];cancellations:Row[]};
 type Cell={left_id:string;right_id:string;jaccard:number|null;intersection_size:number;union_size:number};
 type Result={scope_kind:string;method:string;jaccard?:number|null;shared?:number[];common_coverage?:number[];intersection_size?:number;union_size?:number;left?:{label:string;only:number[];retention_ratio:number|null};right?:{label:string;only:number[];retention_ratio:number|null};parent_change?:{ratio:number|null;lost:number[];gained:number[]};layers?:{threshold:number|null;common:number[];pairs:Cell[]}[]};
@@ -45,7 +45,7 @@ export function BindingContacts({base,names,t,en,revision}:{base:string;names:Re
       const end=catalog.receipts.find(r=>r.job_id===job.id),stopped=catalog.cancellations.some(r=>r.job_id===job.id);
       return <div key={job.id}><span>{end?.status||(stopped?t('已取消','Cancelled'):t('已排队或正在分析','Queued or running'))}</span>
         {!end&&!stopped&&<><button onClick={()=>void action(job.id,'resume')}>{t('恢复分析','Resume analysis')}</button><button onClick={()=>void action(job.id,'cancel')}>{t('取消分析','Cancel analysis')}</button></>}
-        {end?.stages?.some(s=>s.reason)&&<details><summary>{t('阶段限制','Stage limitations')}</summary>{Array.from(new Set(end.stages.map(s=>s.reason).filter(Boolean))).join(' · ')}</details>}</div>;
+        {end?.stages?.some(s=>s.reason)&&<details><summary>{t('阶段限制','Stage limitations')}</summary>{Array.from(new Set(end.stages.map(s=>s.reason).filter(Boolean))).join(' · ')}{end.stages.flatMap(s=>s.input_reviews||[]).map((v,i)=><p key={i}>{name(v.pose)} · {v.reason}</p>)}</details>}</div>;
     })}
     <label>{t('方法','Method')}<select value={method} onChange={e=>{reset();setMethod(e.target.value);}}><option value="HEAVY_ATOM_DISTANCE">{t('重原子最短距离','Heavy-atom distance')}</option><option value="PLIP_CHEMICAL">{t('历史 PLIP','Historical PLIP')}</option></select></label>
     {method==='HEAVY_ATOM_DISTANCE'&&<label>{t('距离阈值','Distance threshold')}<select value={threshold} onChange={e=>{reset();setThreshold(Number(e.target.value));}}>{[3.5,4,4.5,5].map(n=><option key={n} value={n}>{n.toFixed(1)} Å</option>)}</select></label>}

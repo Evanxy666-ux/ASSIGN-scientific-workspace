@@ -16,7 +16,7 @@ from .config import PROJECT, rdkit_command
 from .cpu_storage import put_blob
 from ..scientific.contracts import digest
 from ..scientific.m2_d2_results import parse_d2
-from ..scientific.m2_prediction_results import json_doc, parse_native, require, sha, summarizes
+from ..scientific.m2_prediction_results import affinity, json_doc, parse_native, require, sha, summarizes
 
 RUN = "M2_PREDICTION_RUN"
 
@@ -25,9 +25,20 @@ def project(conn, rid):
     return results(conn, rid)
 
 
+def qualified_read(row):
+    if row.get('adapter') != 'BOLTZ_NATIVE_V1' or row.get('version_evidence') == 'SOURCE_RUNTIME_RECEIPT':
+        return row
+    # Candidate imports from before the unit qualification correction retain their original bytes.
+    fields = row['affinity']['raw']
+    return {**row,'requested_model_version':row.get('requested_model_version') or row.get('model_version'),
+            'model_version':None,'affinity':affinity(fields,None),
+            'qualifications':{**row.get('qualifications',{}),'affinity':'RAW_ONLY' if fields else 'ABSENT'},
+            'unit_qualification':'LOADED_MODEL_VERSION_UNVERIFIED'}
+
+
 def results(conn, rid):
     research_management.lookup(conn, rid)
-    rows = records(conn, rid, RUN)
+    rows = [qualified_read(row) for row in records(conn, rid, RUN)]
     return {"runs":rows, "summaries":summarizes(rows)}
 
 
@@ -181,7 +192,7 @@ def commit(conn,rid,files,kind,preview):
         key=r["import_signature"]
         existing=conn.execute("SELECT metadata FROM input_batches WHERE research_id=%s AND kind=%s AND content_sha256=%s",(rid,RUN,key)).fetchone()
         if existing:
-            stored.append(existing["metadata"]);continue
+            stored.append(qualified_read(existing["metadata"]));continue
         if r["adapter"]=="BOLTZ_NATIVE_V1" and r.get("smiles") and not r["molecule_id"]:
             r["molecule_id"]=_register_native_identity(conn,rid,r,r["artifacts"]["input_yaml"])
         if r["adapter"]=="BOLTZ_NATIVE_V1" and r["sequence"] and not r["construct_id"] and r["canonical_start"]:

@@ -23,7 +23,7 @@ def safe_name(name):
     parts = name.split("/")
     if (any(ord(c) < 32 or c in '\\:*?"<>|' for c in name)
             or any(p in ("", ".", "..") or p.endswith((" ", "."))
-                   or PureWindowsPath(p).is_reserved() for p in parts)):
+                   or re.fullmatch(r'(?i:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9¹²³]|LPT[1-9¹²³])',p.split('.')[0].rstrip(' ')) for p in parts)):
         raise ValueError("INVALID_MEMBER_PATH")
     return name
 

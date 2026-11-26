@@ -189,7 +189,16 @@ def members(rid, sid, doc, *, preserve=False):
             if preserve:
                 put_blob(data)
             yield member["name"], data
-    return limits.validate_inputs(assembled())
+    files = limits.validate_inputs(assembled())
+    # A directory selection includes its containing folder. Resolve the exchange root
+    # only for a single, unambiguous manifest. Preserve original member names in the receipt.
+    manifest_names = {'prediction-import.json','manifest.json'}
+    roots = {n.rsplit('/',1)[0] for n in files if '/' in n and n.rsplit('/',1)[-1] in manifest_names}
+    if len(roots) == 1 and not manifest_names.intersection(files):
+        prefix = roots.pop() + '/'
+        if all(n.startswith(prefix) for n in files):
+            return {n[len(prefix):]:v for n,v in files.items()}
+    return files
 
 
 def inspect(conn, rid, kind, files):

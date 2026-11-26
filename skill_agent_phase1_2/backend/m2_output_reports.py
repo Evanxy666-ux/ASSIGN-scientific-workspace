@@ -1,6 +1,6 @@
 """Scientific Summary and Evidence Archive use the same frozen M2 snapshot."""
 import base64
-import json
+import math
 from html import escape
 
 
@@ -23,6 +23,10 @@ def report(snapshot,pairs,lang,kind):
             [[by_key.get(row["full_inchikey"]),row["valid_seed_count"],row["median_ic50_like_nm"],row["minimum_ic50_like_nm"],row["maximum_ic50_like_nm"]] for row in snapshot["summaries"]])
     section([t("分子","Molecule"),"Seed",t("样本层级","Sample level"),t("选中索引","Selected index"),"IC50-like (nM)","iPTM",t("结合概率","Binder probability")],
             [[r["ligand_name"],r["seed"],r["confidence_scope"],r["selected_index"],r["affinity"]["ic50_like_nm"],r["confidence"].get("selected_iptm"),r["affinity"]["raw"].get("affinity_probability_binary")] for r in runs])
+    selected_controls=[row for row in snapshot.get('results',[]) if row.get('method')=='NEW_PLIP']
+    if selected_controls:
+        section([t('结构阶段正控','Structure-stage control'),t('分析方法','Method'),t('输入层','Coordinate layer'),t('科研来源','Evidence')],
+                [[r['pose_id'],'PLIP',r.get('layer','—'),r['artifact_hash']] for r in selected_controls])
     if pairs:
         rows=[]
         for m,d in pairs:
@@ -51,6 +55,7 @@ def report(snapshot,pairs,lang,kind):
             parent=estimates.get((e["parent_inchikey"],seq,model))
             if key!=e["child_inchikey"] or not parent or child["seeds"]!=parent["seeds"]:continue
             ratio=child["median_ic50_like_nm"]/parent["median_ic50_like_nm"]
+            if not math.isfinite(ratio):continue
             comparison=t("较高","higher") if ratio>1 else t("较低","lower") if ratio<1 else t("相同","equal")
             findings.append([by_key[key]+" / "+by_key[e["parent_inchikey"]],t("匹配种子中位预测浓度比","Ratio of matched-seed median predicted concentrations"),f"{ratio:.4g}× ({comparison})"])
     for e in snapshot["evidence"]:
@@ -58,6 +63,13 @@ def report(snapshot,pairs,lang,kind):
             for k,v in (e.get("values") or {}).items():
                 if kind=="archive" or str(k).lower() in {"mw","qed","molecular_weight","molecularweight","logp"}:
                     findings.append([e["molecule"],str(k),v])
+            if e.get("endpoints"):
+                ends=e["endpoints"]
+                if kind=="summary":
+                    findings.append([e["molecule"],t("既有 ADMET 端点数","Archived ADMET endpoints"),str(len(ends))+" · "+str(e.get("model") or "")])
+                else:
+                    for end in ends:
+                        findings.append([e["molecule"],end["endpoint"]," ".join(str(end.get(k,"")) for k in ("value","unit","applicability","review_use"))])
     section([t("对象","Subject"),t("指标或来源","Measure or source"),t("结果","Result")],findings)
     limits=[[t("证据类别","Evidence class"),t("预测浓度与种子间波动均来自模型。结构比较采用登记的具体构象。","Concentrations and between-seed variation describe model predictions. Structural results refer to specific registered poses.")]]
     for limitation in sorted({v for r in runs for v in r["limitations"]}):

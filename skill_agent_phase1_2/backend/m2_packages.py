@@ -3,6 +3,10 @@ import base64
 import binascii
 import csv
 import gzip
+import json
+from io import BytesIO
+from zipfile import ZipFile
+from ..scientific.m2_external_handoff import pending
 import re
 from typing import Literal
 from uuid import UUID
@@ -120,6 +124,16 @@ def router(db,mutate):
     @api.post("/packages")
     async def create(rid:UUID,body:Package,request:Request):
         return await mutate(request,lambda c:compile_registered(c,rid,body))
+    @api.get("/packages/{pid}/external-handoff")
+    def external_handoff(rid:UUID,pid:UUID):
+        with db.transaction() as c:
+            lookup(c,rid)
+            record=owned(c,rid,pid,PACKAGE)
+            hash_=record["package_sha256"]
+            with ZipFile(BytesIO(get_blob(hash_))) as archive:
+                manifest=json.loads(archive.read("manifest.json"))
+            return pending(rid,pid,hash_,manifest)
+
     @api.get("/packages/{pid}/download")
     def download(rid:UUID,pid:UUID):
         with db.transaction() as c:

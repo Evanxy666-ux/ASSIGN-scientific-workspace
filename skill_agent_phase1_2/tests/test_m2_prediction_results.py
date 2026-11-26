@@ -40,6 +40,13 @@ class ResultReaderTests(unittest.TestCase):
         self.assertIsNone(r["affinity"]["ic50_like_nm"])
         self.assertEqual(r["provenance"],"PARTIAL_RUN_PROVENANCE")
 
+    def test_native_declared_version_cannot_qualify_units(self):
+        files={'x.yaml':native_input(),'affinity_x.json':b'{"affinity_pred_value":-1}'}
+        for assertion in ({'qualified_model_version':'2.2.1'}, {'model_version_evidence':'SOURCE_MANIFEST','model_version':'2.2.1'}):
+            row=reader.parse_native(files,assertion,[8192])[0]
+            self.assertIsNone(row['affinity']['ic50_like_nm'])
+            self.assertEqual(row['affinity']['raw']['affinity_pred_value'],-1)
+
     def test_yaml_binder_is_bound_and_unsupported_tags_fail(self):
         self.assertEqual(load_sequences(native_input())["ligand_chain"],"B")
         for invalid in [native_input().replace(b"binder: B",b"binder: A"),

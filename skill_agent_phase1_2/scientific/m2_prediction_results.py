@@ -158,6 +158,7 @@ def parse_native(files, context, budget):
     sequence = yaml["sequence"] if yaml else None
     seq_hash = sha(sequence.encode()) if sequence else None
     key = None
+    requested_version = None
     version = None
     start = None
     if docs:
@@ -168,11 +169,7 @@ def parse_native(files, context, budget):
         start,end=int(j["fragment_start"]),int(j["fragment_end"])
         require(1<=start<=end<=len(full) and full[start-1:end]==sequence and sha(full.encode())==p["protein_sequence_sha256"]==s["sequence_sha256"],"NATIVE_CONSTRUCT_IDENTITY_MISMATCH")
         require(j["input_yaml_sha256"]==sha(files[yaml_names[0]]) and seq_hash==j["fragment_sequence_sha256"] and p["ligand_smiles"]==yaml["smiles"] and s["organism"]==species, "NATIVE_INPUT_SCOPE_MISMATCH")
-        key,version=p["ligand_inchikey"],j["requested_boltz_version"]
-    elif context.get("model_version_evidence") == "SOURCE_MANIFEST":
-        version = context.get("model_version")
-    elif yaml:
-        version = context.get("qualified_model_version")
+        key,requested_version=p["ligand_inchikey"],j["requested_boltz_version"]
     models, scores, arrays = {},{},{}
     raw_affinity={}
     hashes={}
@@ -211,8 +208,19 @@ def parse_native(files, context, budget):
             raise ValueError("UNBOUND_NATIVE_RESULT_MEMBER")
     require(models or raw_affinity or scores,"NATIVE_RESULT_REQUIRED")
     if yaml_names:hashes["input_yaml"]=sha(files[yaml_names[0]])
+    runtime=context.get('runtime_receipt_member')
+    if runtime:
+        raw=file_ref(files,runtime)
+        receipt=json_doc(raw)
+        require(receipt.get('schema')=='assign.external-runtime-receipt.v1' and receipt.get('external_job_id')==job
+                and receipt.get('status')=='COMPLETED' and isinstance(receipt.get('loaded_boltz_version'),str)
+                and hashes.get('input_yaml') and hashes.get('affinity')
+                and receipt.get('input_yaml_sha256')==hashes['input_yaml'] and receipt.get('affinity_output_sha256')==hashes['affinity'],
+                'RUNTIME_RECEIPT_NOT_BOUND_TO_RESULT')
+        version=receipt['loaded_boltz_version']
+        hashes['runtime_receipt']=sha(raw)
     return [{"external_job_id":job,"catalog_alias":job,"adapter":"BOLTZ_NATIVE_V1","accession":accession,"species":species,
-             "model_version":version,"version_evidence":"SOURCE_REQUESTED" if docs else "DECLARED_OR_UNKNOWN",
+             "model_version":version,"requested_model_version":requested_version,"version_evidence":"SOURCE_RUNTIME_RECEIPT" if runtime else "SOURCE_REQUESTED" if docs else "UNKNOWN",
              "canonical_start": start,"sequence_sha256":seq_hash,"sequence":sequence,"full_inchikey":key,
              "smiles":yaml["smiles"] if yaml else None,"seed":None,"selected_index":None,
              "affinity":affinity(raw_affinity,version),"confidence":{str(k):v for k,v in scores.items()},"confidence_scope":"STRUCTURE_STAGE_SAMPLE","array_schema":arrays,

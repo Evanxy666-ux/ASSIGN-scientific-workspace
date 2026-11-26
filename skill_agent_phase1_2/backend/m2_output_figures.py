@@ -40,12 +40,15 @@ def build(snapshot, pairs, groups):
              if r.get("confidence_scope")=="AFFINITY_INTERNAL_SAMPLE" and isinstance(r["confidence"].get("selected_iptm"),(int,float))]
     if matched:
         figures["selected-iptm"]=fig("Selected affinity-sample confidence","iPTM belongs to the selected internal affinity sample for the displayed seed. This is a predicted structural score.",["Molecule","Seed","iPTM"],matched,"fraction")
-    estimates={s["full_inchikey"]:s for s in snapshot["summaries"] if s["median_ic50_like_nm"] is not None}
+    estimates={(s["full_inchikey"],s["sequence_sha256"],s["comparison_protocol"]):s for s in snapshot["summaries"] if s["median_ic50_like_nm"] is not None}
     changes=[]
     for e in snapshot["lineage"]:
-        p=estimates.get(e["parent_inchikey"]);d=estimates.get(e["child_inchikey"])
-        if p and d and p["comparison_protocol"]==d["comparison_protocol"] and p["sequence_sha256"]==d["sequence_sha256"] and p["seeds"]==d["seeds"]:
-            changes.append([molecules[e["child_inchikey"]],molecules[e["parent_inchikey"]],d["median_ic50_like_nm"]/p["median_ic50_like_nm"]])
+        for (key,seq,protocol),d in estimates.items():
+            p=estimates.get((e["parent_inchikey"],seq,protocol))
+            if e["child_inchikey"]!=key or not p or p["seeds"]!=d["seeds"]:continue
+            ratio=d["median_ic50_like_nm"]/p["median_ic50_like_nm"]
+            if math.isfinite(ratio):
+                changes.append([molecules[key],molecules[e["parent_inchikey"]],ratio])
     if changes:
         figures["derivative-affinity"]=fig("Derivative / parent predicted concentration","Ratio of matched-seed median IC50-like concentrations. Above one indicates a higher predicted concentration.",["Derivative","Parent","Fold change"],changes)
     # Figures show one predeclared threshold. The archive retains every registered layer.

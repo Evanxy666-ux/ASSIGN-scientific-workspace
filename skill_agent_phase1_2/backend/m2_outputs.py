@@ -49,7 +49,7 @@ def capture(c,rid,selection):
         runs=[owned(c,rid,i,predictions.RUN) for i in selection]
     else:runs=records(c,rid,predictions.RUN)
     if not runs or len(runs)>24:raise HTTPException(422,"SELECT_ONE_TO_24_REGISTERED_PREDICTION_RUNS")
-    runs=sorted(runs,key=lambda r:r["id"])
+    runs=sorted((predictions.qualified_read(r) for r in runs),key=lambda r:r["id"])
     poses={p["pose_id"] for r in runs for p in r["poses"]}
     molecules={r.get("molecule_id") for r in runs if r.get("molecule_id")}
     constructs={r.get("construct_id") for r in runs if r.get("construct_id")}
@@ -65,14 +65,16 @@ def capture(c,rid,selection):
     # At most one representative of each actual camera view goes in a publication pack.
     selected_images={}
     for f in captures:selected_images.setdefault(f["view"],f)
-    snap={"version":VERSION,"figure_version":figures.VERSION,"research_id":str(rid),
+    release=os.environ.get("ASSIGN_RELEASE_SHA") or ""
+    snap={"runtime_commit":release if re.fullmatch(r"[0-9a-f]{40}",release) else None,"version":VERSION,"figure_version":figures.VERSION,"research_id":str(rid),
           "study":{k:study[k] for k in ("display_name","target_accession","species","objective","revision")},
           "runs":runs,"summaries":summarizes(runs),"alignments":frames,"molstar":selected_images,
           "constructs":[v for v in a["constructs"] if v["id"] in constructs],
           "molecules":[v for v in a["molecules"] if v["id"] in molecules],
           "lineage":[v for v in a["lineage"] if v["parent_id"] in molecules and v["child_id"] in molecules],
           "evidence":[v for v in a["evidence"] if v.get("molecule_id") in molecules],
-          "results":[v for v in records(c,rid,"M2_CONTACT_RESULT") if v["pose_id"] in poses],
+          "results":[v for v in records(c,rid,"M2_CONTACT_RESULT") if v["pose_id"] in poses or (v.get('method')=='NEW_PLIP'
+                     and v.get('source_run_id') in {r['id'] for r in runs} and v.get('source_selected_pose_id') in poses)],
           "pairs":[v for v in records(c,rid,"M2_CONTACT_PAIR") if {v["left_pose"],v["right_pose"]}<=poses],
           "groups":[v for v in records(c,rid,"M2_CONTACT_GROUP") if v["pose_ids"] and set(v["pose_ids"])<=poses]}
     for k in ("evidence","lineage","results","pairs","groups","constructs","molecules"):snap[k].sort(key=lambda v:v["id"])
@@ -150,7 +152,7 @@ def package(meta):
                 h=obj.get("artifact_hash") or obj["metrics_sha256"]
                 archive.writestr("evidence/"+kind+"/"+obj["id"]+".json",get_blob(h))
         archive.writestr("FIGURE_MANIFEST.json",encode({"version":VERSION,"snapshot_sha256":meta["snapshot_sha256"],
-            "research_id":snap["research_id"],"figures":meta["figures"],"code_sha":os.environ.get("ASSIGN_RELEASE_SHA") or "UNKNOWN",
+            "research_id":snap["research_id"],"figures":meta["figures"],"code_sha":snap["runtime_commit"] or "UNKNOWN",
             "inputs":[{"run_id":r["id"],"ligand_inchikey":r["full_inchikey"],"construct_id":r["construct_id"],"seed":r["seed"],
                        "hashes":r["artifacts"]} for r in snap["runs"]],"frames":snap["alignments"],"reports":meta["reports"]}))
     return out.getvalue()

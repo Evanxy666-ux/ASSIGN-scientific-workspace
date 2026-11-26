@@ -13,6 +13,7 @@ from .cpu_research import owned, ticket
 from .cpu_storage import get_blob, put_blob
 from ..scientific import geometry_contacts as geometry, m1_plip, m2_plip_qualification as strict
 from ..scientific.contracts import digest
+from ..scientific import m2_plip_structure_stage as stage
 
 METHOD = "NEW_PLIP"
 VERSION = "assign.m2.strict-plip.v1"
@@ -50,7 +51,8 @@ def verify_output(pose, local_map, preflight, directory, raw):
             for m in pose["mapping"]]
     artifacts={name:put_blob((directory/name).read_bytes()) for name in
                ("input.json","bound.pdb","report.xml","plip-evidence.json")}
-    return {"status":"COMPUTED","provenance":"REAL_COMPUTED","method":METHOD,"method_version":m1_plip.METHOD,
+    linkage={k:pose.get(k) for k in ("source_run_id","parent_run_id","source_selected_pose_id","affinity_association","technical_validation")}
+    return {**linkage,"status":"COMPUTED","provenance":"REAL_COMPUTED","method":METHOD,"method_version":m1_plip.METHOD,
             "research_id":pose["research_id"],"pose_id":pose["id"],"molecule_id":pose["molecule_id"],
             "pose_label":pose["label"],"ligand_instance":pose["ligand_instance"],"full_inchikey":pose["ligand_inchikey"],
             "input_hashes":pose["artifacts"],"seed":pose["seed"],"layer":pose["layer"],"thresholds":[],
@@ -69,17 +71,29 @@ def run_one(db, rid, job, poses):
         strict.require(all(p["research_id"]==str(rid) and p.get("seed")==registered_job["seed"] for p in inputs),
                        "PLIP_JOB_SCOPE_MISMATCH")
         identities = {m["id"]:m for m in history.project(c,rid)["molecules"]}
+        runs={r["pose_id"]:r for r in (owned(c,rid,UUID(str(i)),predictions.RUN) for i in registered_job.get("run_ids",[]))}
+        ordered=sorted(inputs,key=lambda p:(p.get("role")!="PREDICTED_REFERENCE",len(p.get("mapping",[])),str(p.get("molecule_id")),p["id"]))
+        complete=(len(runs)==12 and len(ordered)==4 and
+                  all({r["seed"] for r in runs.values() if r["molecule_id"]==p["molecule_id"]}=={17,29,43} for p in ordered))
     assessments = []
-    for pose in inputs:
+    candidates=[(p,False) for p in ordered]
+    if complete:
+        candidates.extend((p,True) for p in ordered if any(k in p["artifacts"] for k in ("stage_transfer_receipt","stage_recovery_receipt")))
+    for original,structure_stage in candidates:
+        pose=original
+        parent_run=runs.get(original["id"],{}).get("id")
+        pose={**pose,"source_run_id":parent_run,"parent_run_id":parent_run}
+        level=stage.LAYER if structure_stage else pose["layer"]
         key=digest([VERSION,str(rid),pose["id"],pose["prediction_signature"],pose["artifacts"],
-                    pose["identity_hash"],pose["sequence_sha256"],pose["mapping"],METHOD])
+                    pose["identity_hash"],pose["sequence_sha256"],pose["mapping"],METHOD,*([stage.VERSION,level] if structure_stage else [])])
         with db.transaction() as c:
             hit=jobs.cached(c,rid,jobs.RESULT,key)
             if hit:
                 doc=json.loads(get_blob(hit["artifact_hash"]))
-                strict.require(doc["pose_id"]==pose["id"] and strict.sha(get_blob(doc["xml_sha256"]))==doc["xml_sha256"],
+                strict.require((doc.get("layer")==level and doc.get("source_selected_pose_id")==pose["id"] if structure_stage else doc["pose_id"]==pose["id"]) and strict.sha(get_blob(doc["xml_sha256"]))==doc["xml_sha256"],
                                "PLIP_CACHE_BINDING_FAILED")
-                return {**base,"status":"CACHE_HIT","execution_verified":True,"pose":pose["id"],"result":hit["id"],
+                return {**base,"status":"CACHE_HIT","execution_verified":True,"pose":doc["pose_id"],"pose_id":doc["pose_id"],"source_run_id":parent_run,"parent_run_id":parent_run,
+                        "source_selected_pose_id":pose["id"] if structure_stage else None,"layer":level,"affinity_association":doc.get("affinity_association"),"result":hit["id"],
                         "xml_sha256":doc["xml_sha256"],"input_reviews":assessments}
             prior=jobs.cached(c,rid,jobs.START,key)
             if prior:
@@ -91,9 +105,14 @@ def run_one(db, rid, job, poses):
         started=False
         try:
             molecule=identities.get(pose["molecule_id"],{})
-            payload,positions=strict.prepare(pose,molecule,get_blob(pose["artifacts"]["structure"]),
-                                             get_blob(pose["artifacts"]["ligand"]))
             strict.resource_preflight(PLATFORM_ROOT)
+            derived_sdf=None
+            if structure_stage:
+                pose,payload,positions,derived_sdf=stage.from_selected(pose,molecule,get_blob)
+                pose.update(source_run_id=parent_run,parent_run_id=parent_run)
+            else:
+                payload,positions=strict.prepare(pose,molecule,get_blob(pose["artifacts"]["structure"]),
+                                                get_blob(pose["artifacts"]["ligand"]))
             raw=json.dumps(payload,ensure_ascii=False).encode()
             strict.require(len(raw)<=5_000_000,"PLIP_INPUT_TOO_LARGE")
             with TemporaryDirectory(dir=PLATFORM_ROOT,prefix="m2-plip-") as work:
@@ -111,23 +130,30 @@ def run_one(db, rid, job, poses):
                     if jobs.cancelled(c,rid,job):
                         return {**base,"status":"CANCELLED","reason":"CANCELLED","started":False}
                     strict.resource_preflight(PLATFORM_ROOT)
+                    if structure_stage:
+                        strict.require(put_blob(derived_sdf)==pose["artifacts"]["ligand"],"PLIP_STAGE_SDF_DRIFT")
+                        pose=ticket(c,rid,"M2_PLIP_STRUCTURE_STAGE",digest([str(rid),parent_run,stage.VERSION,pose["coordinate_source"]]),pose)[0]
                     jobs.claim(c,rid,job,pose,METHOD,key)
                 started=True
                 strict.invoke(directory,"execute")
                 doc=verify_output(pose,positions,preflight,directory,raw)
                 with db.transaction() as c:
                     result=jobs.store_json(c,rid,jobs.RESULT,key,doc,method=METHOD,pose_id=pose["id"],job_id=job["id"],
-                                           provenance="REAL_COMPUTED")
+                                           provenance="REAL_COMPUTED",source_run_id=parent_run,parent_run_id=parent_run,
+                                           source_selected_pose_id=original["id"] if structure_stage else None,
+                                           layer=level,affinity_association=pose.get("affinity_association"))
             return {"method":METHOD,"status":"REAL_COMPUTED","result":result["id"],"pose":pose["id"],
+                    "pose_id":pose["id"],"source_run_id":parent_run,"parent_run_id":parent_run,"layer":level,
+                    "source_selected_pose_id":original["id"] if structure_stage else None,"affinity_association":pose.get("affinity_association"),
                     "started":True,"execution_verified":True,"xml_sha256":doc["xml_sha256"],"input_reviews":assessments}
         except (ValueError,KeyError,TypeError,OSError,RuntimeError,HTTPException) as exc:
             code=reason(exc)
-            assessments.append({"pose":pose["id"],"reason":code,"started":started})
+            assessments.append({"pose":pose.get("id",original["id"]),"source_selected_pose_id":original["id"],"layer":level,"reason":code,"started":started})
             if started:
                 with db.transaction() as c:
                     ticket(c,rid,FAILED,key,{"job_id":job["id"],"pose_id":pose["id"],"reason":code,"started":True})
                 return {**base,"pose":pose["id"],"reason":code,"started":True,"input_reviews":assessments}
             if code in {"M2_VALIDATION_BUDGET_EXHAUSTED","START_WITHOUT_QUALIFIED_RESULT"}:
                 return {**base,"reason":code,"started":False,"input_reviews":assessments}
-    return {**base,"reason":"NO_STRICTLY_QUALIFIED_SELECTED_COMPLEX","started":False,"input_reviews":assessments}
+    return {**base,"reason":"NO_STRICTLY_QUALIFIED_COMPLEX","started":False,"input_reviews":assessments}
 
