@@ -66,7 +66,7 @@ def capture(c,rid,selection):
     selected_images={}
     for f in captures:selected_images.setdefault(f["view"],f)
     release=os.environ.get("ASSIGN_RELEASE_SHA") or ""
-    snap={"runtime_commit":release if re.fullmatch(r"[0-9a-f]{40}",release) else None,"version":VERSION,"figure_version":figures.VERSION,"research_id":str(rid),
+    snap={"runtime_commit":release if re.fullmatch(r"[0-9a-f]{40}",release) else None,"version":VERSION,"figure_version":figures.VERSION,"pdf_layout_version":"assign.m2.snapshot-footer.v2","research_id":str(rid),
           "study":{k:study[k] for k in ("display_name","target_accession","species","objective","revision")},
           "runs":runs,"summaries":summarizes(runs),"alignments":frames,"molstar":selected_images,
           "constructs":[v for v in a["constructs"] if v["id"] in constructs],
@@ -123,7 +123,7 @@ def freeze(c,rid,selection):
             # Select the report illustrations from the actual published figures; all are downloadable in the package.
             display=images[:4] if kind=="summary" else []
             files[lang][kind]={"html":put_blob(reports.html_doc(title,note,tables,display,lang,key)),
-                        "pdf":put_blob(report_pdf(title,note,tables,lang,"Snapshot SHA-256 · "+key,display))}
+                        "pdf":put_blob(report_pdf(title,note,tables,lang,"Snapshot SHA-256 · "+key,display,snapshot_footer=True))}
     put_blob(data)
     row=ticket(c,rid,KIND,key,{"version":VERSION,"study":snap["study"],"snapshot_sha256":key,
                      "run_count":len(snap["runs"]),"figures":stored,"reports":files,"figure_count":count,

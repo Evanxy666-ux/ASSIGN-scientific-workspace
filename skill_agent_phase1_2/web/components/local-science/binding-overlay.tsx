@@ -11,7 +11,7 @@ type Pose={id:string;label:string;role:string;format:string;seed:number|null;sco
   model:number;ligand:{chain:string;resname:string;auth_seq_id:number;insertion_code:string};construct_id:string|null};
 type Fit={rmsd_angstrom:number|null;fit_count:number;coverage:number};
 type Pair={left:string;right:string;centroid_distance_angstrom:number;mapped_rmsd_angstrom:number|null;occupancy:Record<string,{value:number|null;status:string}>};
-type Frame={id:string;mode:'GLOBAL'|'POCKET';anchor_id:string;inputs:Record<string,Pose>;common_ca_count:number;fit_sets_differ:boolean;
+type Frame={domain_equivalence?:{frame_id:string;new_fits:number};id:string;mode:'GLOBAL'|'POCKET';anchor_id:string;inputs:Record<string,Pose>;common_ca_count:number;fit_sets_differ:boolean;
   common_framespace_status:string;fit_summary:Record<string,Fit>;coordinates:Record<string,string>;metrics_sha256:string;spatial_metrics:Pair[]};
 type Details={members:Record<string,{display_sites:[string,number,string,number][]}>;common_ca_positions:number[]};
 type Props={base:string;study:string;t:Translate;en:boolean;registryRevision:number};
@@ -145,6 +145,7 @@ function Workspace({base,t,registryRevision}:Props){
     {show==='separate'&&<div className="pose-grid">{(frame?Object.values(frame.inputs):chosen).map(p=><div key={p.id}><h4>{p.label}</h4><CoordinateView t={t} auto compact path={base+'/poses/'+p.id+'/structure'} expected={p.scope_sha256}
       coordinates={p.format==='mmcif'?{path:base+'/poses/'+p.id+'/coordinates',sha:p.source_sha256}:undefined}/></div>)}</div>}
     {frame&&<><p>{t('锚点','Anchor')} · {frame.inputs[frame.anchor_id].label} · {frame.mode} · {t('群组共同 Cα','Group-common Cα')} {frame.common_ca_count}</p>
+      {frame.domain_equivalence&&<p>{t('已登记功能域覆盖整个构建体，复用全局拟合。','The registered domain spans the full construct. This view uses the global fit.')}</p>}
       {frame.fit_sets_differ&&<p>{t('各移动结构的拟合残基集合不同。','The moving structures use different mapped fit sets.')}</p>}
       {frame.common_framespace_status==='INSUFFICIENT_GROUP_SUPPORT'&&<p>{t('群组共同范围不足。','Insufficient group-common coverage.')}</p>}
       {show==='overlay'&&<Viewer key={frame.id} root={root} frame={frame} t={t}/>}

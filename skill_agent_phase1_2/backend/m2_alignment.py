@@ -285,7 +285,17 @@ def router(db,mutate):
     @api.post("/alignments")
     async def align(rid:UUID,body:FrameRequest,request:Request):
         claim=await mutate(request,lambda c:reserve(c,rid,body))
-        return await asyncio.to_thread(dispatch,db,rid,claim)
+        frame=await asyncio.to_thread(dispatch,db,rid,claim)
+        if body.mode=="DOMAIN" and frame.get("status")=="COMPLETED":
+            with db.transaction() as c:
+                bound=owned(c,rid,UUID(frame["id"]),FRAME)
+                key=digest([VERSION,str(rid),bound["id"],"DOMAIN",claim["mapping_hashes"]])
+                receipt=ticket(c,rid,"M2_DOMAIN_FRAME_USE",key,{
+                    "frame_id":bound["id"],"requested_region":"DOMAIN","fitted_region":"GLOBAL",
+                    "method_version":VERSION,"reason":"ENTIRE_REGISTERED_CONSTRUCT_IS_DOMAIN",
+                    "mapping_hashes":claim["mapping_hashes"],"new_fits":0})[0]
+                return {**frame,"domain_equivalence":receipt}
+        return frame
 
     @api.get("/alignments/{aid}/coordinates/{pid}")
     def coordinates(rid:UUID,aid:UUID,pid:UUID):
