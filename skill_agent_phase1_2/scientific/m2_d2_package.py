@@ -44,6 +44,29 @@ def input_provider():
          "D2_PROVIDER_PROTOCOL_CONFLICT")
     return data
 
+SCIENTIFIC_FIELDS = ("molecule", "target", "construct", "mapping_sha256", "policy_sha256", "binding_region", "seed", "protocol", "msa", "templates", "constraints", "model_weights", "d2_sources", "environment")
+
+
+def scientific_key(spec):
+    missing = [k for k in SCIENTIFIC_FIELDS if k not in spec]
+    if missing:
+        raise ValueError("D2_SCIENTIFIC_BINDING_INCOMPLETE")
+    def pick(value, fields):
+        if not isinstance(value, dict):
+            raise ValueError("D2_SCIENTIFIC_BINDING_INCOMPLETE")
+        return {k: value.get(k) for k in fields}
+    # Artifact paths, rationale text, approval renewal and attestation timestamps
+    # do not change the scientific input. Full provenance stays in JobSpec hash.
+    identity = {k: spec[k] for k in SCIENTIFIC_FIELDS if k not in {"molecule", "target", "construct", "mapping_sha256", "msa", "environment"}}
+    identity["molecule"] = pick(spec["molecule"], ("isomeric_smiles", "inchikey", "sdf_sha256", "stereo"))
+    identity["target"] = pick(spec["target"], ("accession", "isoform", "sequence_sha256"))
+    identity["construct"] = pick(spec["construct"], ("target", "isoform", "canonical_sequence_sha256", "segments", "sequence_sha256"))
+    identity["mapping"] = pick(spec.get("mapping_manifest", {}), ("target", "isoform", "canonical_sequence_sha256", "construct_sequence_sha256", "stage", "rows", "method", "unsupported"))
+    identity["msa"] = pick(spec["msa"], ("query_sequence_sha256", "raw_sha256", "parser_cap", "parser_version", "parsed_sequences_sha256", "parsed_deletions_sha256", "loaded_sequences_sha256", "loaded_deletions_sha256", "remote_generation_allowed"))
+    identity["environment"] = pick(spec["environment"], ("scientific_fingerprint_sha256",))
+    return digest(identity)
+
+
 def compile_d2(manifest,schema,molecule,construct,msa,processed,sdf,stereo,provider):
     seed=manifest["seed"]
     need(seed in (17,29,43),"D2_REGISTERED_SEED_REQUIRED")
@@ -76,11 +99,34 @@ def compile_d2(manifest,schema,molecule,construct,msa,processed,sdf,stereo,provi
                      "source_constants_sha256":provider["parser_source_hashes"]["const.py"]},
         "protocol":provider["protocol"],"model_weights":CHECKPOINTS,"seed":seed,"d2_sources":provider["protocol"]["source_hashes"],
         "constraints":{"status":"BOUND","manifest_sha256":hx(files[CONSTRAINT]),"user_pocket_contact":"NONE"},"templates":{"mode":"NONE"}}
-    key=digest(scientific)
+    target_source=next((r for r in provider.get("scope_evidence",[]) if r["target"]["accession"]==construct["accession"] and
+                        r["sequence_sha256"]==construct["sequence_sha256"] and r["segments"]==scientific["construct"]["segments"]),None)
+    full_sha=(target_source or {}).get("canonical_sequence_sha256")
+    if construct["type"]=="full length" and positions==list(range(1,len(positions)+1)):
+        full_sha=construct["sequence_sha256"]
+    isoform=(target_source or {}).get("isoform","unspecified")
+    policy={"accession":construct["accession"],"species":construct["species"],"isoform":isoform,
+            "canonical_sequence_sha256":full_sha,"construct_sequence_sha256":construct["sequence_sha256"],
+            "segments":scientific["construct"]["segments"],"seeds":[17,29,43],"protocol":provider["protocol"],
+            "source_qualification":"VERIFIED_CANONICAL" if full_sha else "CONSTRUCT_ONLY"}
+    scientific["target"].update(sequence_sha256=full_sha,isoform=isoform)
+    scientific["construct"].update(target=construct["accession"],isoform=isoform,canonical_sequence_sha256=full_sha)
+    mapping.update(isoform=isoform,canonical_sequence_sha256=full_sha,stage="PREPARED_INPUT",unsupported=[])
+    scientific["mapping_sha256"]=digest(mapping)
+    constraint["mapping_sha256"]=scientific["mapping_sha256"]
+    files[CONSTRAINT]=encoded(constraint)
+    scientific["constraints"]["manifest_sha256"]=hx(files[CONSTRAINT])
+    scientific.update(policy_sha256=digest(policy),binding_region={"scope":"REGISTERED_COMPLETE_CONSTRUCT","pocket_status":"UNCONSTRAINED",
+                      "required_residues":[]},environment={"scientific_fingerprint_sha256":provider["environment_scientific_fingerprint"],
+                      "status":"HISTORICAL_EXPECTATION_REQUIRES_NEW_EXTERNAL_ATTESTATION"})
+    key=scientific_key(scientific)
     planned="d2-"+key+"-iv-"+str(manifest["research_id"]).replace("-","")
     spec={**scientific,"schema":"assign.d2.pending-external-job.v1","job_contract_version":"assign.cloud_exact_batch.v2","scientific_input_sha256":key,
           "job_id":planned,"research_id":manifest["research_id"],"source_provider_manifest_sha256":provider["source_manifest_sha256"],
-          "execution_authorized":False,"grant":{"explicit_authorization":False,"max_jobs":0},"state":"AWAITING_EXTERNAL_RESULT"}
+          "execution_namespace":{"purpose":"INDEPENDENT_VALIDATION","id":str(manifest["research_id"])},
+          "execution_authorized":False,"grant":{"explicit_authorization":False,"max_jobs":0,"max_scientific_retries":0,
+          "execution_namespace":{"purpose":"INDEPENDENT_VALIDATION","id":str(manifest["research_id"])},"run_id":str(manifest["research_id"])},
+          "target_policy":policy,"state":"AWAITING_EXTERNAL_RESULT"}
     argv=[v.replace("{SEED}",str(seed)) for v in provider["argv_template"]]
     abi={"runner":provider["runner"],"entry":"execute_single_job","argv_template":argv,"external_sources":provider["dependency_files"],
          "expected_runtime_assets":provider["production_assets"],"new_prediction":False,"expected_versions":

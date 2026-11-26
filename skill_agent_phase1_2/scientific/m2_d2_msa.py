@@ -88,6 +88,28 @@ def _parse_raw(path, cap):
     return {"sequences": tuple(records), "residues": bytes(residue_bytes), "deletions": tuple(deletions)}, raw_count
 
 
+def _aligned(processed, query):
+    sequences, deletions = [], []
+    last_res, last_del = 0, 0
+    for index, row in enumerate(processed["sequences"]):
+        seq_idx, taxonomy, start, end, ds, de = row
+        _need(seq_idx == index and start == last_res and ds == last_del and end - start == len(query) and 0 <= ds <= de <= len(processed["deletions"]), "Processed MSA offsets/query length differ")
+        tokens = processed["residues"][start:end]
+        _need(len(tokens) == len(query) and all(1 <= t <= 22 for t in tokens), "Processed MSA has padding or unknown token encoding")
+        sequences.append("".join(TOKEN_LETTERS[t] for t in tokens))
+        deletion = [0] * len(query)
+        used = set()
+        for residue, count in processed["deletions"][ds:de]:
+            _need(0 <= residue < len(query) and count > 0 and residue not in used, "Processed MSA deletion position/count invalid")
+            deletion[residue] = count
+            used.add(residue)
+        deletions.append(deletion)
+        last_res, last_del = end, de
+    _need(last_res == len(processed["residues"]) and last_del == len(processed["deletions"]), "Processed MSA contains unreferenced data")
+    _need(bool(sequences) and sequences[0] == query, "Processed query differs from approved construct")
+    return sequences, deletions
+
+
 def verify(raw, processed, sequence):
     from hashlib import sha256
     from tempfile import TemporaryDirectory
@@ -107,7 +129,14 @@ def verify(raw, processed, sequence):
     query=bytes(parsed["residues"][first[2]:first[3]])
     if query!=bytes(TOKEN_IDS[c] for c in sequence):
         raise ValueError("D2_MSA_QUERY_MISMATCH")
-    return {"source_csv_sha256":sha256(raw).hexdigest(),"processed_reference_sha256":sha256(processed).hexdigest(),
+    from .contracts import digest
+    aligned,deletions=_aligned(parsed,sequence)
+    seq_sha=digest(aligned)
+    del_sha=digest(deletions)
+    return {"parsed_sequences_sha256":seq_sha,"loaded_sequences_sha256":seq_sha,
+            "parsed_deletions_sha256":del_sha,"loaded_deletions_sha256":del_sha,
+            "parser_version":"boltz-2.2.1/csv.py:1dcabcac95b69e37336a112bf237ddfe8fb3c4b68d4a0277608a02f6cac8aa9c",
+            "raw_relative_path":"04_inputs/frozen_msa/target_raw.csv","source_csv_sha256":sha256(raw).hexdigest(),"processed_reference_sha256":sha256(processed).hexdigest(),
             "query_sequence_sha256":sha256(sequence.encode()).hexdigest(),"raw_records":n,
             "matched_rows":len(expected["sequences"]),"matched_residues":len(expected["residues"]),
             "deletion_entries":len(expected["deletions"]),"parser_cap":8192,
