@@ -1,0 +1,131 @@
+"""Research-authorized offline prediction package preparation."""
+import base64
+import binascii
+import csv
+import gzip
+import re
+from typing import Literal
+from uuid import UUID
+from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import Field
+from . import cpu_molecule_library as library, m2_historical_assets as history
+from .cpu_research import owned,ticket
+from .cpu_storage import get_blob,put_blob
+from .models import StrictModel
+from .research_management import lookup
+from ..scientific import m2_prediction_package as builder
+from ..scientific.contracts import digest
+
+PACKAGE = "M2_PREDICTION_PACKAGE"
+class CustomConstruct(StrictModel):
+    fasta: str = Field(min_length=4,max_length=45000)
+    type: Literal["full length","functional domain","experimental construct","custom sequence","continuous region"]
+    canonical_positions: list[int|None] = Field(min_length=1,max_length=20000)
+
+class Package(StrictModel):
+    molecule_id: str = Field(min_length=1,max_length=350)
+    construct_id: UUID|None = None
+    custom_construct: CustomConstruct|None = None
+    protocol: Literal["STANDARD","D2","RECONSTRUCTED"]="STANDARD"
+    guidance: Literal["UNCONSTRAINED","POCKET","TEMPLATE"]="UNCONSTRAINED"
+    seed: int=Field(default=17,ge=0,lt=2**31,strict=True)
+    recycling: int=Field(default=3,ge=1,le=32,strict=True)
+    sampling: int=Field(default=200,ge=1,le=1000,strict=True)
+    samples: int=Field(default=1,ge=1,le=16,strict=True)
+    affinity_sampling: int=Field(default=200,ge=1,le=1000,strict=True)
+    affinity_samples: int=Field(default=3,ge=1,le=16,strict=True)
+    potentials: bool=False
+    mw_correction: bool=False
+    force: bool=False
+    canonical_contacts: list[int]=Field(default_factory=list,max_length=500)
+    pocket_distance: float=Field(default=6,ge=1,le=20,allow_inf_nan=False)
+    template_threshold: float=Field(default=2,gt=0,le=20,allow_inf_nan=False)
+    template_chain: str=Field(default="",max_length=8,pattern=r"^[A-Za-z0-9]*$")
+    msa_data: str|None=Field(default=None,max_length=3200000)
+    template_data: str|None=Field(default=None,max_length=3200000)
+
+def decode_file(s):
+    if s is None:
+        return None
+    try:
+        return builder.unzip_text(base64.b64decode(s,validate=True))
+    except (ValueError,OSError,EOFError,binascii.Error):
+        raise HTTPException(422,"PREDICTION_ATTACHMENT_INVALID") from None
+
+def available(c,rid):
+    s=lookup(c,rid)
+    data=history.project(c,rid)
+    catalog=library.catalog(c,rid)
+    options={str(m["id"]):dict(m) for m in catalog.values() if m.get("grade") in ("A","C") and m.get("full_inchikey")}
+    for role in data["molecules"]:
+        m=options.get(str(role["id"]))
+        if m is not None:
+            m.update(name=role["label"],role=role["role"],historical_source={"registry_sha256":role["registry_sha256"],
+                     "sdf_sha256":role["sdf_sha256"],"role_registration_id":role["role_registration_id"]})
+    return s,options,data["constructs"]
+
+def compile_registered(c,rid,body):
+    s,options,constructs=available(c,rid)
+    m=options.get(body.molecule_id)
+    if m is None:
+        raise HTTPException(422,"REGISTERED_COMPLETE_LIGAND_REQUIRED")
+    if bool(body.construct_id)==bool(body.custom_construct):
+        raise HTTPException(422,"SELECT_ONE_CONSTRUCT")
+    if body.custom_construct is not None:
+        custom=body.custom_construct
+        lines=custom.fasta.strip().splitlines()
+        if not lines or not lines[0].startswith(">") or s["target_accession"] not in re.findall("[A-Za-z0-9-]+",lines[0][1:]):
+            raise HTTPException(422,"FASTA_ACCESSION_MISMATCH")
+        sequence="".join(x.strip().upper() for x in lines[1:])
+        try:
+            raw=custom.fasta.encode("ascii")
+        except UnicodeError:
+            raise HTTPException(422,"ASCII_FASTA_REQUIRED") from None
+        construct={"accession":s["target_accession"],"species":s.get("species"),"sequence":sequence,"type":custom.type,
+                   "sequence_sha256":builder.fingerprint(sequence.encode()),"canonical_positions":custom.canonical_positions,"fasta_sha256":builder.fingerprint(raw)}
+    else:
+        construct=next((x for x in constructs if x["id"]==str(body.construct_id)),None)
+        if construct is None:
+            raise HTTPException(404,"CONSTRUCT_NOT_IN_STUDY")
+    if not s.get("species"):
+        raise HTTPException(422,"RESEARCH_SPECIES_REQUIRED")
+    profile=library.worker({"op":"inspect","smiles":[m["smiles"]]},30)["profiles"][m["smiles"]]
+    if profile.get("grade")!="A" or profile["identity"]["full_inchikey"]!=m["full_inchikey"] or profile["identity"]["fragment_count"]!=1:
+        raise HTTPException(422,"REGISTERED_LIGAND_IDENTITY_CONFLICT")
+    m["heavy_atoms"]=profile["descriptors"]["HeavyAtomCount"]
+    config=body.model_dump(exclude={"custom_construct","molecule_id","construct_id","msa_data","template_data"})
+    try:
+        raw_pkg,manifest=builder.compile_input(s,m,construct,config,msa=decode_file(body.msa_data),template=decode_file(body.template_data))
+    except (ValueError,TypeError,KeyError,UnicodeError,csv.Error) as exc:
+        message=str(exc)
+        raise HTTPException(422,message if re.fullmatch("[A-Z0-9_]{3,90}",message) else "PREDICTION_INPUT_INVALID") from None
+    if body.custom_construct:
+        put_blob(raw)
+        construct=ticket(c,rid,history.CONSTRUCT,digest(construct),construct)[0]
+    sha=put_blob(raw_pkg)
+    return ticket(c,rid,PACKAGE,sha,{"package_sha256":sha,"contract":builder.VERSION,"construct_id":construct["id"],
+             "molecule_id":m["id"],"protocol":body.protocol,"seed":body.seed,"guidance":body.guidance,
+             "qualification":manifest["qualification"],"limits":manifest["limits"],"warnings":manifest["scientific_warnings"],
+             "gpu_execution":manifest["gpu_execution"]})[0]
+
+def router(db,mutate):
+    api=APIRouter(prefix="/api/v1/researches/{rid}/cpu/binding-predictions")
+    @api.get("/package-inputs")
+    def inputs(rid:UUID):
+        with db.transaction() as c:
+            _,molecules,constructs=available(c,rid)
+            return {"molecules":[{k:m[k] for k in ("id","name","role","grade","full_inchikey")} for m in molecules.values()],
+                    "constructs":[{k:o[k] for k in ("id","accession","type","sequence_sha256","canonical_positions")} for o in constructs],
+                    "packages":history.cpu_references.records(c,rid,PACKAGE)}
+    @api.post("/packages")
+    async def create(rid:UUID,body:Package,request:Request):
+        return await mutate(request,lambda c:compile_registered(c,rid,body))
+    @api.get("/packages/{pid}/download")
+    def download(rid:UUID,pid:UUID):
+        with db.transaction() as c:
+            lookup(c,rid)
+            record=owned(c,rid,pid,PACKAGE)
+            return Response(get_blob(record["package_sha256"]),media_type="application/zip",headers={
+                "Content-Disposition":'attachment; filename="ASSIGN_Prediction_Package.zip"',
+                "X-Content-SHA256":record["package_sha256"]})
+    return api
