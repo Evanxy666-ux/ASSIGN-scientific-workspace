@@ -228,7 +228,7 @@ def dispatch(db,rid,claim):
 
 class Capture(StrictModel):
     view: Literal["whole","pocket"]
-    png_base64: str = Field(min_length=32,max_length=3_400_000)
+    png_base64: str = Field(min_length=32,max_length=4*1024*1024-8192)
     png_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     coordinates: dict[str,str]
     renderer: str = Field(pattern=r"^Mol\* [0-9.]+$")

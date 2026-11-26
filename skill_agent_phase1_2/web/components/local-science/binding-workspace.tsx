@@ -139,7 +139,7 @@ export function BindingWorkspace({base,study,t,en}:{base:string;study:string;t:T
       {data.predictions.runs.length===0?<p>{t('当前研究还没有已登记的预测结果。','No registered predictions in this study.')}</p>:
       <ResultRows values={data.predictions as unknown as Record<string,unknown>} t={t}/>}
     </section></>}
-    {data&&<BindingPackages key={'packages'+study} base={base} study={study} t={t} en={en}/>}
+    {data&&<BindingPackages key={'packages'+study} base={base} study={study} registryRevision={data.assets.molecules.length+data.predictions.runs.length} t={t} en={en}/>}
     <BindingOverlay key={'overlay'+study+(data?.predictions.runs.length||0)} base={base} study={study} t={t} en={en}/>
     <BindingContacts base={base} names={names} t={t} en={en} revision={data?.predictions.runs.length||0}/>
     <BindingOutputs key={'outputs'+study+(data?.predictions.runs.length||0)} base={base} study={study} t={t} en={en}/>

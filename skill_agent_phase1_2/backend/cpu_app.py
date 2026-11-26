@@ -133,6 +133,8 @@ def create_app(settings=None):
         if (request.url.path.startswith("/api/v1/providers/deepseek/") or
                 "/cpu/syncraft/generations" in request.url.path):
             return JSONResponse({"detail":"BYOK_INVALID_INPUT"}, status_code=422)
+        if "/cpu/binding-predictions/" in request.url.path:
+            return JSONResponse({"detail":[{"type":item["type"],"loc":item["loc"]} for item in exc.errors()]}, status_code=422)
         return await request_validation_exception_handler(request, exc)
 
     @app.exception_handler(HTTPException)
