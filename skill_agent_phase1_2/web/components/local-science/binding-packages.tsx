@@ -1,5 +1,5 @@
 'use client';
-import {useState} from 'react';
+import {useEffect,useState} from 'react';
 import {post,explain} from './api-client';
 import {useRecord} from './syncraft-data';
 import type {Translate} from './science-types';
@@ -10,7 +10,7 @@ type Inputs={
   packages:Result[];
 };
 type Result={id:string;protocol:string;guidance:string;seed:number;qualification:string;limits:string[];warnings:string[]};
-type Props={base:string;study:unknown;t:Translate;en:boolean};
+type Props={base:string;study:unknown;registryRevision?:number;t:Translate;en:boolean};
 
 async function attachment(file:File|null){
   if(!file)return null;
@@ -25,14 +25,16 @@ async function attachment(file:File|null){
 
 export function BindingPackages(props:Props){return <Packages key={props.base} {...props}/>;}
 
-function Packages({base,t,en}:Props){
+function Packages({base,t,en,registryRevision=0}:Props){
   const endpoint=base+'/binding-predictions';
   const [revision,update]=useState(0);
+  useEffect(()=>{update(v=>v+1);},[registryRevision]);
   const {data,error:readError}=useRecord<Inputs>(endpoint+'/package-inputs',revision);
   const [mol,setMol]=useState(''),[construct,setConstruct]=useState('');
   const [protocol,setProtocol]=useState('STANDARD'),[guidance,setGuidance]=useState('UNCONSTRAINED');
   const [seed,setSeed]=useState(17),[contacts,setContacts]=useState(''),[chain,setChain]=useState('A');
   const [msa,setMsa]=useState<File|null>(null),[template,setTemplate]=useState<File|null>(null);
+  const [processed,setProcessed]=useState<File|null>(null);
   const [fasta,setFasta]=useState<File|null>(null),[positions,setPositions]=useState(''),[type,setType]=useState('continuous region');
   const [rec,setRec]=useState(3),[sampling,setSampling]=useState(200),[samples,setSamples]=useState(1);
   const [affN,setAffN]=useState(3),[affSampling,setAffSampling]=useState(200),[pot,setPot]=useState(false),[mw,setMw]=useState(false);
@@ -60,12 +62,12 @@ function Packages({base,t,en}:Props){
         }
         custom={fasta:text,type,canonical_positions:map};
       }
-      const [msaFile,templateFile]=await Promise.all([attachment(msa),guidance==='TEMPLATE'?attachment(template):null]);
+      const [processedFile,msaFile,templateFile]=await Promise.all([d2?attachment(processed):null,attachment(msa),guidance==='TEMPLATE'?attachment(template):null]);
       const body={molecule_id:selected,construct_id:selectedConstruct==='custom'?null:selectedConstruct,custom_construct:custom,
         protocol,guidance,seed,recycling:d2?3:rec,sampling:d2?200:sampling,samples:d2?1:samples,affinity_sampling:d2?200:affSampling,
         affinity_samples:d2?5:affN,potentials:d2||pot,mw_correction:d2||mw,canonical_contacts:guidance==='POCKET'?contacts.trim().split(/[\s,]+/).filter(Boolean).map(Number):[],
         pocket_distance:param,template_threshold:tolerance,force:guidance==='UNCONSTRAINED'?false:force,template_chain:guidance==='TEMPLATE'?chain:'',
-        msa_data:msaFile,template_data:templateFile};
+        msa_data:msaFile,template_data:templateFile,processed_msa_data:processedFile};
       const row=await post<Result>(endpoint+'/packages',body,crypto.randomUUID());setResult(row);update(v=>v+1);
     }catch(e){setErr(e instanceof Error?e.message:explain(e,en));}finally{setBusy(false);}
   }
@@ -84,7 +86,8 @@ function Packages({base,t,en}:Props){
     <label>{t('引导方式','Guidance')} <select disabled={protocol!=='STANDARD'} value={guidance} onChange={e=>setGuidance(e.target.value)}>
       <option value="UNCONSTRAINED">{t('无约束','Unconstrained')}</option><option value="POCKET">{t('口袋引导','Pocket-guided')}</option><option value="TEMPLATE">{t('模板引导','Template-guided')}</option></select></label>{' '}
     <label>Seed <input type="number" min="0" value={seed} onChange={e=>setSeed(Number(e.target.value))}/></label></div>
-    <label>MSA <input type="file" accept=".a3m,.csv" onChange={e=>setMsa(e.target.files?.[0]??null)}/></label>
+    <label>MSA <input type="file" accept=".a3m,.csv" onChange={e=>{if(e.target.files?.[0])setMsa(e.target.files[0]);}}/></label>
+    {d2&&<label>{t('处理后 MSA 参考文件','Processed MSA reference')} <input type="file" accept=".npz" onChange={e=>{if(e.target.files?.[0])setProcessed(e.target.files[0]);}}/></label>}
     {guidance==='POCKET'&&<div><label>{t('用户指定标准残基','User-selected canonical residues')} <input value={contacts} onChange={e=>setContacts(e.target.value)}/></label>
       <label>{t('约束距离','Constraint distance')} (Å) <input type="number" min="1" max="20" step=".1" value={param} onChange={e=>setParam(Number(e.target.value))}/></label></div>}
     {guidance==='TEMPLATE'&&<div><label>{t('构建体匹配的模板','Construct-matched template')} (mmCIF) <input type="file" accept=".cif,.mmcif" onChange={e=>setTemplate(e.target.files?.[0]??null)}/></label>
@@ -98,7 +101,7 @@ function Packages({base,t,en}:Props){
     <button disabled={busy||!selected} onClick={create}>{t('生成预测输入包','Generate prediction package')}</button>
     {!ids.length&&data&&<p>{t('请先登记完整化学身份。','Register a fully specified molecule first.')}</p>}
     {(err||readError)&&<p role="alert">{err||readError}</p>}
-    {!!rows.length&&<ul>{rows.map(p=><li key={p.id}>{p.protocol} · {p.guidance} · Seed {p.seed} · {p.qualification==='DEPENDENCY_REQUIRED'?t('外部D2运行条件待核验','External D2 runtime prerequisites outstanding'):p.qualification==='RECONSTRUCTED_INPUT'?t('重建输入','Reconstructed input'):t('版本合同已验证','Version contract checked')}{' '}
+    {!!rows.length&&<ul>{rows.map(p=><li key={p.id}>{p.protocol} · {p.guidance} · Seed {p.seed} · {p.qualification==='DEPENDENCY_REQUIRED'?t('外部D2运行条件待核验','External D2 runtime prerequisites outstanding'):p.qualification==='D2_EXTERNAL_INPUT_VERIFIED'?t('D2 外部输入已核验','D2 external input verified'):p.qualification==='RECONSTRUCTED_INPUT'?t('重建输入','Reconstructed input'):t('版本合同已验证','Version contract checked')}{' '}
       <a href={'/api/v1'+endpoint+'/packages/'+p.id+'/download'} download>{t('下载预测包','Download prediction package')}</a> · <a href={'/api/v1'+endpoint+'/packages/'+p.id+'/external-handoff'} download="external-handoff.json">{t('外部执行交接','External execution handoff')}</a></li>)}</ul>}
     </section>;
 }

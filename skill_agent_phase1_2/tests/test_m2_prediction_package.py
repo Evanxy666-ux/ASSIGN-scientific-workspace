@@ -82,3 +82,27 @@ C ATOM CA 3 SER 1 1 0
         self.m["historical_source"]={"registry_sha256":"abc"}
         _,r,m=self.make()
         self.assertEqual(m["qualification"],"RECONSTRUCTED_INPUT")
+
+    def test_processed_msa_requires_all_three_matching_arrays(self):
+        import struct
+        from skill_agent_phase1_2.scientific import m2_d2_msa as msa
+        raw=b"key,sequence\n-1,AGS\n"
+        source={"sequences":struct.pack("<hiiiii",0,-1,0,3,0,0),"deletions":b"",
+                "residues":bytes(msa.TOKEN_IDS[c] for c in "AGS")}
+        archive=io.BytesIO()
+        with ZipFile(archive,"w") as z:
+            for key,data in source.items():
+                header=repr({"descr":msa.DESCRIPTORS[key],"fortran_order":False,"shape":(len(data)//struct.calcsize(msa.FORMATS[key]),)}).encode()
+                z.writestr(key+".npy",b"\x93NUMPY\x01\x00"+len(header).to_bytes(2,"little")+header+data)
+        receipt=msa.verify(raw,archive.getvalue(),"AGS")
+        self.assertEqual((receipt["matched_rows"],receipt["matched_residues"]),(1,3))
+        with self.assertRaisesRegex(ValueError,"CONTENT_CONFLICT"):
+            msa.verify(raw.replace(b"AGS",b"AGT"),archive.getvalue(),"AGT")
+        with self.assertRaisesRegex(ValueError,"QUERY_MISMATCH"):
+            msa.verify(raw,archive.getvalue(),"AGT")
+
+    def test_portable_assembler_rejects_export_path_escape(self):
+        from skill_agent_phase1_2.scientific.m2_d2_package_check import member
+        from pathlib import Path
+        with self.assertRaisesRegex(ValueError,"INVALID_RELATIVE_PATH"):
+            member(Path.cwd(),"../molecule.sdf")

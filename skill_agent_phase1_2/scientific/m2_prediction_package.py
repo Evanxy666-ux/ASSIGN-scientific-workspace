@@ -95,7 +95,7 @@ def validate_template(raw, chain, sequence):
     need(len(positions)>=3, "TEMPLATE_OBSERVED_REGION_INSUFFICIENT")
     return sorted(positions)
 
-def compile_input(study, molecule, construct, config, *, msa=None, template=None):
+def compile_input(study, molecule, construct, config, *, msa=None, template=None, d2_inputs=None):
     sequence=construct["sequence"]
     mapping=construct["canonical_positions"]
     need(construct["accession"]==study["target_accession"] and construct["species"].casefold()==study["species"].casefold(),
@@ -181,11 +181,29 @@ def compile_input(study, molecule, construct, config, *, msa=None, template=None
             "runtime":{"python":"3.10.20","torch":"2.10.0+cu128","numpy_runtime":"2.0.2","rdkit":"2025.09.6"}}
     manifest["qualification"]={"STANDARD":"NATIVE_INPUT_VALIDATED","D2":"DEPENDENCY_REQUIRED","RECONSTRUCTED":"RECONSTRUCTED_INPUT"}[protocol]
     manifest["limits"]=d2_reasons
+    if d2 and d2_inputs is not None:
+        from .m2_d2_package import compile_d2
+        additions,evidence=compile_d2(manifest,schema,molecule,construct,msa,**d2_inputs)
+        files.update(additions)
+        manifest["qualification"]="D2_EXTERNAL_INPUT_VERIFIED"
+        manifest["limits"]=["EXTERNAL_DEPENDENCIES_REQUIRED","M3_RESOURCE_AUTHORIZATION_REQUIRED"]
+        run["required_d2_contract"]["external_entry_status"]="HASH_BOUND_EXTERNAL_SINGLE_JOB_RUNNER"
+        run["d2_external_input"]=evidence
+        run["runner_contract"]="d2/RUNNER_CONTRACT.json"
+        run["offline_verifier"]="check_d2.py"
     files["input.yaml"]=encoded(schema) # JSON is a valid YAML 1.2 document; no implicit string typing.
     files["prediction_config.json"]=encoded({k:v for k,v in config.items()})
     files["run_manifest.json"]=encoded(run)
     if protocol=="STANDARD":
         guide="From the extracted package root, provision the listed runtime and weights, verify checksums, then run after external authorization:\n\n"+" ".join(argv)+"\n"
+    elif manifest["qualification"]=="D2_EXTERNAL_INPUT_VERIFIED":
+        guide=("This is an unexecuted, prepared single-job D2 input. From its extracted directory, run python -I -B check_d2.py. "
+               "To assemble with separately licensed prerequisites run python -I -B check_d2.py --source-root <private-source-tree> "
+               "--runner <provisioned-wrapper.py> --assemble <new-directory> --execution-directory <external-job-path> "
+               "--cache-directory <external-cache-path>. Optionally verify both checkpoints with --weights <weights-directory>. "
+               "The output contains JOB_SPEC.json, INPUT_MANIFEST.json and the verified package tree. "
+               "An authorized M3 executor must register that exact materialized layout and issue a separate grant before prediction. "
+               "The included verifier performs no prediction, dependency installation, or network operation.\n")
     elif d2:
         guide="Historical D2 preparation. Read run_manifest.json and the qualification reasons. A validated, separately authorized external D2 runtime and compatible runner are required. The standard Boltz CLI does not reproduce this protocol.\n"
     else:

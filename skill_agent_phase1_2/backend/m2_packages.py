@@ -8,6 +8,10 @@ from io import BytesIO
 from zipfile import ZipFile
 from ..scientific.m2_external_handoff import pending
 import re
+import subprocess
+import json
+from .config import PROJECT,rdkit_command
+from ..scientific.m2_d2_package import input_provider
 from typing import Literal
 from uuid import UUID
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -46,6 +50,7 @@ class Package(StrictModel):
     template_threshold: float=Field(default=2,gt=0,le=20,allow_inf_nan=False)
     template_chain: str=Field(default="",max_length=8,pattern=r"^[A-Za-z0-9]*$")
     msa_data: str|None=Field(default=None,max_length=3200000)
+    processed_msa_data: str|None=Field(default=None,max_length=3200000)
     template_data: str|None=Field(default=None,max_length=3200000)
 
 def decode_file(s):
@@ -97,9 +102,34 @@ def compile_registered(c,rid,body):
     if profile.get("grade")!="A" or profile["identity"]["full_inchikey"]!=m["full_inchikey"] or profile["identity"]["fragment_count"]!=1:
         raise HTTPException(422,"REGISTERED_LIGAND_IDENTITY_CONFLICT")
     m["heavy_atoms"]=profile["descriptors"]["HeavyAtomCount"]
-    config=body.model_dump(exclude={"custom_construct","molecule_id","construct_id","msa_data","template_data"})
+    config=body.model_dump(exclude={"custom_construct","molecule_id","construct_id","msa_data","template_data","processed_msa_data"})
+    d2_inputs=None
+    if body.processed_msa_data is not None:
+        if body.protocol!="D2" or not body.msa_data:
+            raise HTTPException(422,"D2_RAW_AND_PROCESSED_MSA_REQUIRED")
+        provider=input_provider()
+        if provider is None:
+            raise HTTPException(422,"D2_TRUSTED_RUNNER_PROFILE_REQUIRED")
+        registered=m.get("historical_source") or {}
+        if not registered.get("sdf_sha256"):
+            raise HTTPException(422,"D2_AUTHORITY_SDF_SOURCE_REQUIRED")
+        sdf=get_blob(registered["sdf_sha256"])
+        probe={"sdf":base64.b64encode(sdf).decode("ascii"),"smiles":m["smiles"],"full_inchikey":m["full_inchikey"]}
+        if not library._CPU_SLOT.acquire(timeout=5):
+            raise HTTPException(409,"LOCAL_CPU_WORKER_BUSY")
+        try:
+            done=subprocess.run(rdkit_command("skill_agent_phase1_2.scientific.m2_d2_sdf"),cwd=PROJECT,
+                                input=json.dumps(probe).encode(),capture_output=True,timeout=30,check=False,
+                                creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+        except (OSError,subprocess.TimeoutExpired):
+            raise HTTPException(422,"D2_CHEMISTRY_WORKER_UNAVAILABLE") from None
+        finally:
+            library._CPU_SLOT.release()
+        if done.returncode or len(done.stdout)>64000:
+            raise HTTPException(422,"D2_AUTHORITY_SDF_IDENTITY_CONFLICT")
+        d2_inputs={"processed":decode_file(body.processed_msa_data),"sdf":sdf,"stereo":json.loads(done.stdout),"provider":provider}
     try:
-        raw_pkg,manifest=builder.compile_input(s,m,construct,config,msa=decode_file(body.msa_data),template=decode_file(body.template_data))
+        raw_pkg,manifest=builder.compile_input(s,m,construct,config,msa=decode_file(body.msa_data),template=decode_file(body.template_data),d2_inputs=d2_inputs)
     except (ValueError,TypeError,KeyError,UnicodeError,csv.Error) as exc:
         message=str(exc)
         raise HTTPException(422,message if re.fullmatch("[A-Z0-9_]{3,90}",message) else "PREDICTION_INPUT_INVALID") from None
