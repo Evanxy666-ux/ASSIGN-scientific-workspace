@@ -1,5 +1,7 @@
 # ASSIGN workspace development
 
+Molecule labels are display identifiers, not sufficient scientific identity bindings. Bind prediction results to the registered study, stereochemical structure, construct, run, seed, pose layer and input hashes. Preserve historical originals. See `docs/M2_USER_GUIDE_CN.md` and `docs/CPU_BROWSER_QA.md` for the M2 workspace.
+
 Avoid unnecessary auxiliary labels and explanations.
 Let the layout explain itself.
 

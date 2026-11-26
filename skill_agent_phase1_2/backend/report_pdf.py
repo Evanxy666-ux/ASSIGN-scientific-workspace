@@ -6,7 +6,7 @@ from pathlib import Path
 from fastapi import HTTPException
 
 
-def report_pdf(title, note, tables, locale, sid, figures=None):
+def report_pdf(title, note, tables, locale, sid, figures=None, *, snapshot_footer=False):
     from reportlab.lib.pagesizes import landscape,A4
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.pdfbase import pdfmetrics
@@ -38,10 +38,18 @@ def report_pdf(title, note, tables, locale, sid, figures=None):
         figure=Image(io.BytesIO(raster))
         figure._restrictSize(710,370)
         rows.extend([PageBreak(),KeepTogether([Paragraph(html.escape(caption),heading),figure])])
-    if figures is not None:
+    if figures is not None and not snapshot_footer:
         rows.extend([Spacer(1,8),text(sid)])
     out=io.BytesIO()
     def canvas(*args,**kwargs):
         return Canvas(*args,**{**kwargs,'invariant':1})
-    SimpleDocTemplate(out,pagesize=landscape(A4),title=title,leftMargin=36,rightMargin=36).build(rows,canvasmaker=canvas)
+    def footer(page, document):
+        page.saveState()
+        page.setFont(font, 8)
+        page.drawString(36, 24, sid)
+        page.drawRightString(landscape(A4)[0]-36, 24, str(document.page))
+        page.restoreState()
+    document=SimpleDocTemplate(out,pagesize=landscape(A4),title=title,leftMargin=36,rightMargin=36)
+    callbacks={"onFirstPage":footer,"onLaterPages":footer} if snapshot_footer else {}
+    document.build(rows,canvasmaker=canvas,**callbacks)
     return out.getvalue()

@@ -133,6 +133,8 @@ def create_app(settings=None):
         if (request.url.path.startswith("/api/v1/providers/deepseek/") or
                 "/cpu/syncraft/generations" in request.url.path):
             return JSONResponse({"detail":"BYOK_INVALID_INPUT"}, status_code=422)
+        if "/cpu/binding-predictions/" in request.url.path:
+            return JSONResponse({"detail":[{"type":item["type"],"loc":item["loc"]} for item in exc.errors()]}, status_code=422)
         return await request_validation_exception_handler(request, exc)
 
     @app.exception_handler(HTTPException)
@@ -303,7 +305,13 @@ def create_app(settings=None):
     app.include_router(cpu_molecule_library.router(db,mutate))
     app.include_router(cpu_public_structures.router(db,mutate))
     app.include_router(cpu_discovery_reports.router(db))
-    from . import cpu_contact_analyses
+    from . import cpu_contact_analyses, m2_intake, m2_analysis_jobs
+    app.include_router(m2_analysis_jobs.router(db, mutate))
+    from . import m2_packages, m2_alignment, m2_outputs
+    app.include_router(m2_outputs.router(db, mutate))
+    app.include_router(m2_alignment.router(db, mutate))
+    app.include_router(m2_packages.router(db, mutate))
+    app.include_router(m2_intake.router(db, mutate))
     app.include_router(cpu_contact_analyses.router(db, mutate))
     app.include_router(cpu_pose_evidence.router(db, mutate))
     app.include_router(cpu_research.router(db,mutate))

@@ -1,5 +1,7 @@
 # Independent Chrome CPU journey
 
+For M2, enter from Chrome Home in each environment. Register historical assets in their own research, upload native and D2 results separately, download each guided input, then check a fresh stage, a cached stage, shared frames, source files, standalone figures, reports and reopen. Record visible controls, redacted requests, snapshots, actual scientific start counts and environment SHA. Repeat M18-STRUCTURAL-CONTACT-RECOMPARE-REGRESSION. Track permission to run a future external job separately from offline input validation.
+
 Run this on a *disposable* local unified instance with a fresh database and local artifact store. Configure it using [the CPU Quickstart](CPU_QUICKSTART.md). Start Web/API on dedicated loopback ports and install Google Chrome stable. The test creates two synthetic studies via the browser and retains them for inspection.
 
 Install Playwright in a separate QA Python environment. The tested package version is 1.59.0. The test launches the installed Chrome channel in a visible window. It needs no production profile, passwords, GPU, model key, SSH or external scientific service.

@@ -8,6 +8,7 @@ param(
     [string]$DatabaseName='assign_unified',
     [string]$AppRole='assign_unified_app',
     [string]$SettingsFile,
+    [string]$M2RuntimeHash,
     [string]$PgBin,
     [switch]$ManagedDatabase
 )
@@ -17,6 +18,10 @@ $repo=(Resolve-Path -LiteralPath $repo).Path
 if(!$WorkspaceRoot){$WorkspaceRoot=(Get-Item -LiteralPath $repo).Parent.FullName}
 . (Join-Path $PSScriptRoot 'unified-env.ps1')
 $root=Set-UnifiedEnvironment $WorkspaceRoot
+if($M2RuntimeHash){
+    . (Join-Path $PSScriptRoot 'unified-m2-runtime.ps1')
+    Set-M2ReleaseEnvironment $M2RuntimeHash $root $repo
+}
 $reserved=@(18770,18771,18881,18882,18883,19770,19771,19872,19880,19881,15432)
 if($WebPort -eq $ApiPort -or $DatabasePort -in @($ApiPort,$WebPort) -or $WebPort -in $reserved -or $ApiPort -in $reserved -or $DatabasePort -in $reserved){throw 'Select distinct, unused unified ports.'}
 if($DatabaseName -notmatch '^[a-z][a-z0-9_]+$' -or $DatabaseName -in @('postgres','template0','template1','assign','assign_m1') -or $AppRole -notmatch '^[a-z][a-z0-9_]+$'){throw 'Invalid isolated database configuration.'}
@@ -84,6 +89,7 @@ function EnsureRole([string]$Role,[int]$number) {
     if($listener -gt 0){
         if(!(Test-Path -LiteralPath $receipt)){throw "Port $number is occupied outside this launcher."}
         $old=Get-Content -LiteralPath $receipt -Raw|ConvertFrom-Json
+        if($M2RuntimeHash -and $old.m2_manifest -cne $M2RuntimeHash){throw "Active $Role has a different M2 runtime manifest."}
         if($old.repo -ne $repo -or $old.port -ne $number -or !(Owned $listener $old)){throw "Port $number has a different process owner."}
     }else{
         if($Action -eq 'Verify'){throw "$Role is offline."}
@@ -101,6 +107,7 @@ function EnsureRole([string]$Role,[int]$number) {
         Assert-UnifiedPath $stderr
         $proc=Start-Process -FilePath $exe -ArgumentList $params -WorkingDirectory $repo -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
         $old=[PSCustomObject]@{role=$Role;pid=$proc.Id;started=$proc.StartTime.ToUniversalTime().Ticks.ToString();port=$number;repo=$repo}
+        if($M2RuntimeHash){$old|Add-Member -MemberType NoteProperty -Name m2_manifest -Value $M2RuntimeHash}
         $old | ConvertTo-Json | Set-Content -LiteralPath $receipt
     }
     foreach($attempt in 1..20){

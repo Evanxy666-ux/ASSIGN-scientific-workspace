@@ -14,6 +14,7 @@ const routes={
   workflow:['科研流程','Scientific workflow','workflow'],
   candidates:['候选筛选','Candidate screening','table'],
   nominations:['母体优选','Parent prioritization','molecule'],
+  'binding-predictions':['结合预测','Binding prediction','molecule'],
   constructs:['结构与构建体','Structure and construct','molecule'],
   interactions:['结构接触','Structure contacts','molecule'],
   admet:['ADMET','ADMET','table'],
@@ -83,7 +84,7 @@ export function Navigation({view,study,studyName,resolvingStudy=false,t,en,onLan
   const link = (item:View) => resolvingStudy
     ? {role:'link' as const,'aria-disabled':true as const,tabIndex:-1}
     : {href:destination(item,study)};
-  const groups:View[][]=[['overview','cases','tasks','research','workflow'],['candidates','nominations'],['constructs','interactions','admet'],['target-fishing','syncraft'],['reports','evidence'],['history','literature','approvals','replay','system']];
+  const groups:View[][]=[['overview','cases','tasks','research','workflow'],['candidates','nominations'],['constructs','binding-predictions','interactions','admet'],['target-fishing','syncraft'],['reports','evidence'],['history','literature','approvals','replay','system']];
   return <div className="research-shell"><a href="#main" className="skip-link">{t('跳到内容','Skip to content')}</a>
     {open&&<button className="research-scrim" aria-label={t('关闭菜单','Close navigation')} onClick={()=>{setOpen(false);menu.current?.focus();}}/>}
     <aside className={'research-nav '+(open?'is-open':'')} id="research-navigation" ref={drawer}>

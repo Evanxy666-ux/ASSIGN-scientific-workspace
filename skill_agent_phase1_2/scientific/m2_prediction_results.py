@@ -1,0 +1,231 @@
+"""Pure, bounded readers for external prediction artifacts. Never load Python objects."""
+import ast
+import csv
+import hashlib
+import io
+import json
+import math
+import re
+import struct
+import zipfile
+from pathlib import PurePosixPath
+from statistics import median
+
+from .experimental_cif import read_categories
+from .selected_pose import select_sample
+
+
+def require(condition, code):
+    if not condition:
+        raise ValueError(code)
+
+
+def sha(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def json_doc(data):
+    from .m2_uploads import strict_json
+    return strict_json(data)
+
+
+def csv_row(raw):
+    reader = csv.DictReader(io.StringIO(raw.decode("utf-8-sig"), newline=""))
+    require(reader.fieldnames and len(set(reader.fieldnames)) == len(reader.fieldnames), "SOURCE_COLUMNS_INVALID")
+    row = next(reader, None)
+    require(row is not None and next(reader, None) is None, "SINGLE_SOURCE_RECORD_REQUIRED")
+    return row
+
+
+def fasta(data):
+    lines = data.decode("ascii").splitlines()
+    require(lines and lines[0].startswith(">") and not any(s.startswith(">") for s in lines[1:]), "SINGLE_FASTA_REQUIRED")
+    seq = "".join(s.strip() for s in lines[1:])
+    require(re.fullmatch("[ACDEFGHIKLMNPQRSTVWYXBZUO]{1,20000}", seq), "PROTEIN_SEQUENCE_INVALID")
+    return seq
+
+
+def number(x):
+    require(type(x) in (float, int) and math.isfinite(x), "NONFINITE_OR_INVALID_PREDICTION")
+    return x
+
+
+def affinity(raw, version):
+    fields = {}
+    for name in ("affinity_pred_value", "affinity_probability_binary"):
+        for suffix in ("", "1", "2"):
+            key = name + suffix
+            if key in raw:
+                v = fields[key] = number(raw[key])
+                if "probability" in key:
+                    require(0 <= v <= 1, "INVALID_BINDER_PROBABILITY")
+    out = {"raw": fields, "units": None, "ic50_like_um": None, "ic50_like_nm": None, "pic50_like": None}
+    if "affinity_pred_value" in fields and version == "2.2.1":
+        y = fields["affinity_pred_value"]
+        require(-300 <= y <= 300, "PREDICTED_CONCENTRATION_OUT_OF_RANGE")
+        out.update(units="PREDICTED_IC50_LIKE", ic50_like_um=10.0 ** y, ic50_like_nm=10.0 ** (y + 3), pic50_like=6 - y)
+    return out
+
+
+def read_arrays(raw, remaining, retain=()):
+    """Check NPY headers, exact numeric storage, finiteness and cumulative expanded size."""
+    out = {}
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        infos = archive.infolist()
+        require(0 < len(infos) <= 96, "ARRAY_COUNT_LIMIT")
+        require(sum(i.file_size for i in infos) <= remaining[0], "ARRAY_EXPANSION_LIMIT")
+        for i in infos:
+            require(re.fullmatch(r"[A-Za-z0-9_]+\.npy", i.filename) and i.filename[:-4] not in out and 0 < i.file_size <= 128*1024**2, "INVALID_NPZ_MEMBER")
+            remaining[0] -= i.file_size
+            data = archive.read(i)
+            require(data[:6] == b"\x93NUMPY" and data[6:8] in (b"\x01\0", b"\x02\0", b"\x03\0"), "INVALID_NPY_MAGIC")
+            n = 2 if data[6] == 1 else 4
+            header_len = int.from_bytes(data[8:8+n], "little")
+            require(0 < header_len <= 4096, "ARRAY_HEADER_LIMIT")
+            start = 8+n+header_len
+            h = ast.literal_eval(data[8+n:start].decode("ascii"))
+            require(isinstance(h, dict) and set(h) == {"descr", "fortran_order", "shape"} and h["fortran_order"] is False, "UNSUPPORTED_ARRAY_HEADER")
+            shape = h["shape"]
+            require(isinstance(shape, tuple) and len(shape) <= 7 and all(type(k) is int and 0 < k <= 2000000 for k in shape), "INVALID_ARRAY_SHAPE")
+            dtype = h["descr"]
+            require(isinstance(dtype, str) and re.fullmatch(r"[<|]([iu][1248]|f[248]|b1)", dtype), "NON_NUMERIC_OR_UNSUPPORTED_ARRAY")
+            size = int(dtype[-1])
+            require(start + math.prod(shape)*size == len(data), "ARRAY_LENGTH_MISMATCH")
+            body = memoryview(data)[start:]
+            if dtype[1] == "f":
+                fmt = {2:"e", 4:"f", 8:"d"}[size]
+                require(all(math.isfinite(v[0]) for v in struct.iter_unpack("<"+fmt, body)), "NONFINITE_ARRAY")
+            # Retain coordinates only. Other arrays have been validated and remain in the immutable asset.
+            out[i.filename[:-4]] = (shape, dtype, body if i.filename == "coords.npy" or i.filename[:-4] in retain else None)
+    return out
+
+
+def sequence_fields(raw):
+    """Read the version-1 block-form Boltz protein/ligand sequences without executing YAML."""
+    from .m2_boltz_yaml import load_sequences
+    return load_sequences(raw)
+
+
+def summarizes(runs):
+    groups = {}
+    for r in runs:
+        groups.setdefault((r.get("full_inchikey"), r.get("sequence_sha256"), r["comparison_protocol"]), []).append(r)
+    totals = []
+    for (key, sequence, protocol), rows in groups.items():
+        values = {}
+        for r in rows:
+            if r.get("seed") is not None and r["affinity"].get("ic50_like_nm") is not None:
+                values.setdefault(r["seed"], []).append(r["affinity"]["ic50_like_nm"])
+        unique = {s:v[0] for s,v in values.items() if len(v)==1}
+        data = list(unique.values())
+        totals.append({"full_inchikey":key,"sequence_sha256":sequence,"comparison_protocol":protocol,
+                       "valid_seed_count":len(data),"seeds":sorted(unique),"ambiguous_seeds":sorted(set(values)-set(unique)),
+                       "default_structure_seed":17,"median_ic50_like_nm":median(data) if data else None,
+                       "minimum_ic50_like_nm":min(data) if data else None,"maximum_ic50_like_nm":max(data) if data else None,
+                       "missing_registered_seeds":[r["seed"] for r in rows if r.get("seed") is not None and r["affinity"].get("ic50_like_nm") is None]})
+    return totals
+
+
+def finite_confidence(value):
+    if isinstance(value, dict):
+        return {k:finite_confidence(v) for k,v in value.items()}
+    if isinstance(value, list):
+        return [finite_confidence(v) for v in value]
+    return number(value)
+
+
+def file_ref(files, name):
+    require(isinstance(name,str) and name in files, "IMPORT_FILE_NOT_PRESENT")
+    return files[name]
+
+
+def parse_native(files, context, budget):
+    docs = context.get("source_records", {})
+    job = context.get("job_id")
+    yaml_names = [k for k in files if k.lower().endswith((".yaml",".yml"))]
+    require(len(yaml_names) <= 1, "SELECT_ONE_NATIVE_JOB")
+    yaml = sequence_fields(files[yaml_names[0]]) if yaml_names else None
+    if not job and yaml_names:
+        job = PurePosixPath(yaml_names[0]).stem
+    names = [PurePosixPath(k).name for k in files]
+    if not job:
+        candidates = {s[9:-5] for s in names if s.startswith("affinity_") and s.endswith(".json")}
+        candidates.update(m[1] for s in names if (m:=re.fullmatch(r"(.+)_model_\d+\.cif", s)))
+        require(len(candidates)==1, "NATIVE_JOB_SELECTION_REQUIRED")
+        job = candidates.pop()
+    require(isinstance(job,str) and 0 < len(job)<=220 and "/" not in job and "\\" not in job, "INVALID_NATIVE_JOB")
+    accession, species = context.get("accession"), context.get("species")
+    sequence = yaml["sequence"] if yaml else None
+    seq_hash = sha(sequence.encode()) if sequence else None
+    key = None
+    requested_version = None
+    version = None
+    start = None
+    if docs:
+        record = {k:csv_row(file_ref(files,v["member"])) for k,v in docs.items()}
+        j,p,s = (record[k] for k in ("job","pair","sequence"))
+        require(yaml and j["job_id"] == job and j["pair_id"] == p["pair_id"] and j["uniprot_accession"]==p["uniprot_accession"]==s["uniprot_accession"]==accession, "NATIVE_SOURCE_SCOPE_MISMATCH")
+        full = fasta(file_ref(files,context["full_sequence"]))
+        start,end=int(j["fragment_start"]),int(j["fragment_end"])
+        require(1<=start<=end<=len(full) and full[start-1:end]==sequence and sha(full.encode())==p["protein_sequence_sha256"]==s["sequence_sha256"],"NATIVE_CONSTRUCT_IDENTITY_MISMATCH")
+        require(j["input_yaml_sha256"]==sha(files[yaml_names[0]]) and seq_hash==j["fragment_sequence_sha256"] and p["ligand_smiles"]==yaml["smiles"] and s["organism"]==species, "NATIVE_INPUT_SCOPE_MISMATCH")
+        key,requested_version=p["ligand_inchikey"],j["requested_boltz_version"]
+    models, scores, arrays = {},{},{}
+    raw_affinity={}
+    hashes={}
+    for name,blob in files.items():
+        base=PurePosixPath(name).name
+        if base=="affinity_"+job+".json":
+            require("affinity" not in hashes,"DUPLICATE_NATIVE_OUTPUT")
+            raw_affinity=json_doc(blob); hashes["affinity"]=sha(blob)
+        elif (match:=re.fullmatch(r"(confidence_|plddt_|pae_|pde_)?"+re.escape(job)+r"_model_(\d+)\.(json|npz|cif)",base)):
+            label=match[1][:-1] if match[1] else "coordinates"
+            idx=int(match[2])
+            expected={"coordinates":"cif","confidence":"json","pae":"npz","pde":"npz","plddt":"npz"}
+            require(idx < 128 and match[3]==expected[label] and f"{label}_{idx}" not in hashes,"NATIVE_MODEL_LAYOUT_INVALID")
+            hashes[f"{label}_{idx}"]=sha(blob)
+            if label=="coordinates":
+                atoms=read_categories(blob,{"atom_site"}).get("atom_site",[])
+                require(bool(atoms) and all(all(math.isfinite(float(a["cartn_"+c])) for c in "xyz") for a in atoms),"INVALID_NATIVE_COORDINATES")
+                models[idx]={"sample_index":idx,"coordinates_sha256":sha(blob),"atom_count":len(atoms)}
+                if yaml:
+                    from .m1_plip import AA
+                    receptor={}
+                    for atom in atoms:
+                        if atom.get("label_asym_id")==yaml["protein_chain"] and atom.get("group_pdb")=="ATOM":
+                            pos=int(atom["label_seq_id"]);aa=AA.get(atom["label_comp_id"])
+                            require(0<pos<=len(sequence) and aa==sequence[pos-1],"NATIVE_COORDINATE_SEQUENCE_MISMATCH")
+                            receptor[pos]=aa
+                    require(receptor and any(a.get("label_asym_id")==yaml["ligand_chain"] and a.get("group_pdb")=="HETATM" for a in atoms),"NATIVE_BINDER_INSTANCE_MISMATCH")
+            elif label=="confidence":
+                scores[idx]=finite_confidence(json_doc(blob))
+            else:
+                a=read_arrays(blob,budget)
+                arrays[f"{label}_{idx}"]={k:{"shape":list(z[0]),"dtype":z[1]} for k,z in a.items()}
+        elif base=="pre_affinity_"+job+".npz":
+            read_arrays(blob,budget);hashes["pre_affinity"]=sha(blob)
+        elif base.endswith((".cif",".npz")) or (base.startswith(("affinity_","confidence_")) and base.endswith(".json")):
+            raise ValueError("UNBOUND_NATIVE_RESULT_MEMBER")
+    require(models or raw_affinity or scores,"NATIVE_RESULT_REQUIRED")
+    if yaml_names:hashes["input_yaml"]=sha(files[yaml_names[0]])
+    runtime=context.get('runtime_receipt_member')
+    if runtime:
+        raw=file_ref(files,runtime)
+        receipt=json_doc(raw)
+        require(receipt.get('schema')=='assign.external-runtime-receipt.v1' and receipt.get('external_job_id')==job
+                and receipt.get('status')=='COMPLETED' and isinstance(receipt.get('loaded_boltz_version'),str)
+                and hashes.get('input_yaml') and hashes.get('affinity')
+                and receipt.get('input_yaml_sha256')==hashes['input_yaml'] and receipt.get('affinity_output_sha256')==hashes['affinity'],
+                'RUNTIME_RECEIPT_NOT_BOUND_TO_RESULT')
+        version=receipt['loaded_boltz_version']
+        hashes['runtime_receipt']=sha(raw)
+    return [{"external_job_id":job,"catalog_alias":job,"adapter":"BOLTZ_NATIVE_V1","accession":accession,"species":species,
+             "model_version":version,"requested_model_version":requested_version,"version_evidence":"SOURCE_RUNTIME_RECEIPT" if runtime else "SOURCE_REQUESTED" if docs else "UNKNOWN",
+             "canonical_start": start,"sequence_sha256":seq_hash,"sequence":sequence,"full_inchikey":key,
+             "smiles":yaml["smiles"] if yaml else None,"seed":None,"selected_index":None,
+             "affinity":affinity(raw_affinity,version),"confidence":{str(k):v for k,v in scores.items()},"confidence_scope":"STRUCTURE_STAGE_SAMPLE","array_schema":arrays,
+             "poses":[dict(v,layer="STRUCTURE_STAGE",affinity_association="RUN_ONLY") for _,v in sorted(models.items())],
+             "artifacts":hashes,"provenance":"ORIGINAL_INPUT_VERIFIED" if yaml and docs else "PARTIAL_RUN_PROVENANCE",
+             "comparison_protocol":sha(json.dumps(["NATIVE",job,version,seq_hash],sort_keys=True).encode()),
+             "limitations":["GPU_EXECUTION_NOT_TESTED","AFFINITY_POSE_BINDING_NOT_ESTABLISHED"]}]
+

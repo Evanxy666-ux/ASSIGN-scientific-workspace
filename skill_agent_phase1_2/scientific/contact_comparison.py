@@ -62,9 +62,16 @@ def qualify_pair(left, right, threshold):
 
 def compare(left, right, threshold):
     role = qualify_pair(left, right, threshold)
+    return compare_scoped(left, right, threshold, role)
+
+
+def compare_scoped(left, right, threshold, role, allowed_positions=None):
+    """Compare two qualified analyses within their own or an explicit group scope."""
     li,lo = index(left,threshold)
     ri,ro = index(right,threshold)
     common = {p for p in li.keys() & ri.keys() if li[p][0]!=UNKNOWN and ri[p][0]!=UNKNOWN}
+    if allowed_positions is not None:
+        common.intersection_update(allowed_positions)
     sides = [side(a,idx,obs,common) for a,idx,obs in ((left,li,lo),(right,ri,ro))]
     a,b = [set(s["retained"]) for s in sides]
     union, inter = a|b,a&b
