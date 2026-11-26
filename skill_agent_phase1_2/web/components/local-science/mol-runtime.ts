@@ -219,7 +219,7 @@ export async function startOverlayViewer(canvas:HTMLCanvasElement,host:HTMLDivEl
         }
       };
     }
-    const members=[];
+    const members:Awaited<ReturnType<typeof member>>[]=[];
     for(const s of sources){check();members.push(await member(s));}
     const views=new Map(members.map(x=>[x.id,x])), focus=(v:'whole'|'pocket')=>{
       check();plugin.managers.camera.focusLoci(members.map(m=>v==='whole'?m.all:m.lig),{durationMs:0,minRadius:v==='whole'?5:10,extraRadius:2});
