@@ -13,10 +13,10 @@ type Pair={id:string;plot_reversed?:boolean;left_id:string;right_id:string;metho
   status:string;error?:string;cache_hit?:boolean;scaffold_match?:boolean|null;left_scaffold?:string;right_scaffold?:string};
 type Result={id?:string;left:string[];right:string[];rows:Pair[];method:string};
 type Imported={id:string;filename:string;total:number;represented_identities:number;rows:{ordinal:number;name:string;grade:string;error?:string;alias_within_import?:boolean}[]};
-type Props={base:string;t:Translate;initialSubject?:string|null;initialReference?:string|null};
+type Props={base:string;t:Translate;initialSubject?:string|null;initialReference?:string|null;referenceObjective?:string;referenceSnapshot?:string};
 
 function selection(items:Entry[],id?:string|null) {
-  return id ? items.find(v=>v.id===id||v.identity_hash===id||v.reference_id===id)?.id || '' : '';
+  return id ? (items.find(v=>v.id===id)||items.find(v=>!v.historical_alias&&(v.identity_hash===id||v.reference_id===id)))?.id || '' : '';
 }
 function decimal(x:string|number|undefined|null) {
   return x==null?'—':typeof x==='number'?Number(x.toFixed(5)).toString():x;
@@ -41,8 +41,8 @@ function Structure({base,id,t}:{base:string;id:string;t:Translate}) {
       {!!data.descriptors&&<table><tbody>{Object.entries(data.descriptors).map(([k,v])=><tr key={k}><th>{k}</th><td>{decimal(v)}</td></tr>)}</tbody></table>}</details>}
     {error&&<p role="alert">{error}</p>}</figure>;
 }
-export function MoleculeLibrary(props:Props){return <Library key={[props.base,props.initialSubject||'',props.initialReference||''].join('/')}  {...props}/>;}
-function Library({base,t,initialSubject,initialReference}:Props){
+export function MoleculeLibrary(props:Props){return <Library key={[props.base,props.initialSubject||'',props.initialReference||'',props.referenceObjective||'',props.referenceSnapshot||''].join('/')}  {...props}/>;}
+function Library({base,t,initialSubject,initialReference,referenceObjective,referenceSnapshot}:Props){
   const [revision,refresh]=useState(0),[file,setFile]=useState<File|null>(null),[role,setRole]=useState('USER_PROVIDED');
   const [nameColumn,setNameColumn]=useState('mol_id'),[structureColumn,setStructureColumn]=useState('smiles');
   const [error,setError]=useState(''),[busy,setBusy]=useState(false),lock=useRef(false),[note,setNote]=useState('');
@@ -62,7 +62,9 @@ function Library({base,t,initialSubject,initialReference}:Props){
     (!i.full_inchikey||!firstItem?.full_inchikey||i.full_inchikey!==firstItem.full_inchikey);
   const preset=selection(items,initialReference);
   const r=right?selection(items,right):preset&&items.some(i=>i.id===preset&&distinct(i))?preset:
-    items.find(i=>i.role==='REFERENCE'&&distinct(i))?.id||items.find(distinct)?.id||'';
+    items.find(i=>!i.historical_alias&&i.role==='REFERENCE'&&distinct(i)&&i.comparison_methods?.includes(method))?.id||items.find(i=>!i.historical_alias&&distinct(i)&&i.comparison_methods?.includes(method))?.id||'';
+  const chosen=batch?[...groupA,...groupB]:[l,r].filter(Boolean);
+  const restricted=Array.from(new Set(chosen.filter(id=>!items.find(i=>i.id===id)?.comparison_methods?.includes(method))));
   const current=items.find(i=>i.id===selectedId);
   function clear(){setResult(null);setDetail(null);setReport('');setView('structures');}
   function chooseDetail(p:Pair){setDetail(p);setReport('');setView('structures');}
@@ -89,6 +91,7 @@ function Library({base,t,initialSubject,initialReference}:Props){
     setNote(data.filename+' · '+data.total+' '+t('行','rows'));
   });}
   function compare(){return run(async()=>{
+    if(restricted.length)return;
     const data=batch?await post<Result>(base+'/molecular-comparisons/batches',{left:groupA,right:groupB,method},crypto.randomUUID()):
       await post<Result>(base+'/molecular-comparisons',{left:l,right:r,method},crypto.randomUUID());
     setReport('');setView('structures');setResult(data);setDetail(data.rows[0]||null);
@@ -118,19 +121,20 @@ function Library({base,t,initialSubject,initialReference}:Props){
     </>:<>
       <fieldset disabled={busy} style={{border:0,padding:0,margin:0}}>
         <div className={styles.switches}>{[false,true].map(v=><button type="button" key={String(v)} aria-pressed={batch===v} onClick={()=>{if(batch!==v){setBatch(v);clear();}}}>{v?t('批量矩阵','Batch matrix'):t('单组比较','Single comparison')}</button>)}</div>
-        <div className="fields">{(['left','right'] as const).map(side=><MoleculePicker key={side+String(batch)} items={items} multiple={batch} t={t}
+        <div className="fields">{(['left','right'] as const).map(side=><MoleculePicker key={side+String(batch)} items={items} multiple={batch} method={method} t={t}
           title={side==='left'?t('左侧分子','Left molecules'):t('右侧分子','Right molecules')}
           values={batch?(side==='left'?groupA:groupB):[side==='left'?l:r].filter(Boolean)}
           onChange={values=>{clear();if(batch)(side==='left'?setGroupA:setGroupB)(values);else(side==='left'?setLeft:setRight)(values[0]);}}/>)}</div>
         <div className="fields"><label>{t('方法','Method')}<select value={method} onChange={e=>{clear();setMethod(e.target.value);}}>
           <option value="CHIRAL">{t('含手性 Morgan','Chiral Morgan')}</option><option value="CONNECTIVITY">{t('连接关系 Morgan','Connectivity Morgan')}</option>
-        </select></label><button disabled={batch?(!groupA.length||!groupB.length):(!l||!r)} onClick={()=>void compare()}>{batch?t('计算矩阵','Compute matrix'):t('比较','Compare')}</button>
+        </select></label><button disabled={!!restricted.length||(batch?(!groupA.length||!groupB.length):(!l||!r))} onClick={()=>void compare()}>{batch?t('计算矩阵','Compute matrix'):t('比较','Compare')}</button>
         {!batch&&l&&r&&<button onClick={()=>{clear();setLeft(r);setRight(l);}}>{t('交换两侧','Swap sides')}</button>}</div>
+        {!!restricted.length&&<p role="status">{t('当前方法受限，请更换方法或移除分子。','Change method or remove the restricted selection.')} {restricted.map(name).join(', ')}</p>}
       </fieldset>
       {batch&&result?.id&&<Figure key={result.id} base={base} kind="batches" id={result.id} view="heatmap" t={t}
-        matrix={{left:result.left,right:result.right,label:(a,b)=>name(a)+' / '+name(b)+' · '+decimal(result.rows.find(p=>p.left_id===a&&p.right_id===b)?.similarity),
+        matrix={{left:result.left,right:result.right,label:(a,b)=>{const row=result.rows.find(p=>p.left_id===a&&p.right_id===b);return name(a)+' / '+name(b)+' · '+(row?.similarity==null?(row?.status||'NOT_COMPUTED'):decimal(row.similarity));},
           pick:(a,b)=>{const p=result.rows.find(p=>p.left_id===a&&p.right_id===b);if(p)chooseDetail(p);}}}/>}
-      {detail&&<><div className={styles.summary}><strong>{decimal(detail.similarity)}</strong><span>Morgan Tanimoto · {detail.method.includes('CONNECTIVITY')?t('连接关系','Connectivity'):t('含手性','Chiral')}</span>
+      {detail&&<><div className={styles.summary}><strong>{detail.similarity==null?detail.status==='RESTRICTED'?t('受限','Restricted'):t('无数值','Unavailable'):decimal(detail.similarity)}</strong><span>Morgan Tanimoto · {detail.method.includes('CONNECTIVITY')?t('连接关系','Connectivity'):t('含手性','Chiral')}</span>
         <span>{detail.scaffold_match==null?t('无可比骨架','No comparable scaffold'):detail.scaffold_match?t('骨架相同','Same scaffold'):t('骨架不同','Different scaffolds')}</span>
         <span>{detail.cache_hit===true?t('使用已有结果','Cached'):detail.cache_hit===false?t('本地计算','Computed locally'):t('已登记','Registered')}</span></div>
         {detail.error?<p role="status">{detail.error==='FULL_STEREO_REQUIRED'?t('此方法需要完整立体身份。','This method requires a fully specified stereochemical identity.'):detail.error}</p>:<>
@@ -139,7 +143,7 @@ function Library({base,t,initialSubject,initialReference}:Props){
           <Figure key={detail.id+detail.left_id+view} base={base} kind="pairs" id={detail.id} reverse={reversed(detail)} view={view} t={t}/>
           <details><summary>{t('完整性质表及方法','Descriptor table and method')}</summary><p>{detail.method}</p><table><thead><tr><th>{t('性质','Property')}</th><th>{name(detail.left_id)}</th><th>{name(detail.right_id)}</th><th>{t('右减左','Right − left')}</th></tr></thead><tbody>{detail.properties?.map(p=><tr key={p.key}><th>{p.label} {p.unit}</th><td>{decimal(p.left)}</td><td>{decimal(p.right)}</td><td>{decimal(p.delta)}</td></tr>)}</tbody></table></details>
           <button disabled={busy} onClick={()=>void run(async()=>{const rec=await post<{snapshot_id:string}>(base+'/reports',{scope:'RESEARCH',figure_pair_id:detail.id,
-            figure_reversed:reversed(detail),figure_batch_id:batch?result?.id:undefined},crypto.randomUUID());setReport(rec.snapshot_id);})}>{t('生成此比较的科研报告','Generate report with this comparison')}</button>
+            figure_reversed:reversed(detail),figure_batch_id:batch?result?.id:undefined,reference_objective_version:referenceObjective,reference_snapshot_id:referenceSnapshot},crypto.randomUUID());setReport(rec.snapshot_id);})}>{t('生成此比较的科研报告','Generate report with this comparison')}</button>
           {report&&<div className="actions">{['zh','en'].flatMap(lang=>['summary.pdf','summary.html','archive.zip'].map(file=><a download key={lang+file} href={'/api/v1'+base+'/evidence/reports/'+report+'/'+lang+'/'+file}>{lang.toUpperCase()} {file}</a>))}</div>}
         </>}</>}
       {saved.data&&<details><summary>{t('已存比较','Saved comparisons')} · {saved.data.items.length}</summary>

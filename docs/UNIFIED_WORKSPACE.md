@@ -72,3 +72,7 @@ A successful backend execution does not constitute a successful user-facing work
 Start at the regular homepage in visible Chrome. Record inputs, controls, repeated selections, actual tasks, source receipts, download hashes, refresh and reopening. Builders provide technical tests separately. An independent reviewer verifies the user journey on a restored candidate and on the released application using separate science caches. Retain honest scientific outcomes for every source, method and environment.
 
 Scientific comparison figures in the workspace, downloaded graphics and research reports must identify the same immutable result, molecule order, display precision, units and rendering specification. Show exact identity, unresolved stereochemistry and a confirmed mismatch as distinct outcomes.
+
+### Structure and reference workflows
+
+Structure and construct owns imports, instances and source evidence. Structure contacts owns per-pose analyses and paired comparisons. Carry the study, screening version, pose, method and threshold across their links. Keep the last successful result for the selected analyses while retrying. Bind failure, residue highlighting and downloads to that same selection. The study reference library defaults to the active objective version; original assay records remain traceable across objectives.

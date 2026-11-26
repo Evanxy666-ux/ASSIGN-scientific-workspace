@@ -11,8 +11,8 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from fastapi import APIRouter, HTTPException, Response
 
-from . import research_management
-from .cpu_discoveries import latest_evidence, ROLE
+from . import cpu_reference_library, research_management
+from .cpu_discoveries import ROLE
 from .cpu_references import records
 from .cpu_research import ticket
 from .cpu_storage import get_blob, put_blob
@@ -23,10 +23,22 @@ KIND = "CPU_DISCOVERY_REPORT"
 PRESENTATION_VERSION = "RESEARCH_SUMMARY_PRESENTATION_V3"
 
 
-def snapshot(c,rid):
+def snapshot(c,rid,objective=None,snapshot_id=None):
     from . import cpu_molecule_library, cpu_public_structures, cpu_evidence_report
     study=research_management.lookup(c,rid)
-    evidence=latest_evidence(c,rid)
+    view=cpu_reference_library.library_view(c,rid,scope="snapshot" if snapshot_id else "current",
+                                           objective=objective,snapshot_id=snapshot_id)
+    if view["objective_version"] is None and view["objectives"] and not snapshot_id:
+        raise HTTPException(409,"REFERENCE_OBJECTIVE_SELECTION_REQUIRED")
+    if snapshot_id and objective and view["objective_version"]!=objective:
+        raise HTTPException(409,"REPORT_REFERENCE_OBJECTIVE_MISMATCH")
+    docs=[d for d in cpu_reference_library.source_documents(c,rid) if d["artifact_hash"] in view["source_hashes"]]
+    evidence=next((d for d in docs if d["job_id"]==view["latest_job"]),{})
+    # Archive the exact source receipts for the selected view, including earlier positive evidence.
+    sources=cpu_reference_library.distinct_values(s for d in docs for s in d.get("sources",[]))
+    if evidence or view["references"]:
+        evidence={**evidence,"sources":sources,"references":view["references"],"pending_references":view["pending_references"],
+                  "conflicting_evidence":view["conflicting_evidence"]}
     molecules=cpu_molecule_library.report_evidence(c,rid)
     structures=cpu_public_structures.report_evidence(c,rid)
     snapshots={k:records(c,rid,k) for k in ["CPU_SCREEN","CPU_SELECTION","CPU_AI_EDIT","CPU_EDIT","CPU_ADMET_RESULT",
@@ -34,7 +46,7 @@ def snapshot(c,rid):
     historical = {v["id"]:cpu_evidence_report.freeze(c,rid,v["id"]) for v in snapshots["CPU_SCREEN"]}
     if not any((evidence, any(molecules.values()), any(structures.values()), any(snapshots.values()))):
         raise HTTPException(409,"RESEARCH_EVIDENCE_REQUIRED")
-    return {"schema":"ResearchEvidenceReport.v2","summary_presentation":PRESENTATION_VERSION,"study":{k:str(study.get(k) or "") for k in
+    return {"schema":"ResearchEvidenceReport.v3","reference_library":{k:v for k,v in view.items() if k not in {"default_objective_version","default_intent","objectives","snapshots"}},"summary_presentation":PRESENTATION_VERSION,"study":{k:str(study.get(k) or "") for k in
              ("id","name","target_accession","objective","species")},"discovery":evidence,
             "molecules":molecules,"structures":structures,"research_records":snapshots,"screening_evidence":historical}
 
@@ -195,8 +207,8 @@ def render(doc, sid, lang):
     return "".join(page).encode(),report_pdf(title,note,[(h,b) for h,b in tables if b],lang,sid,pdf_figures)
 
 
-def freeze(c,rid,pair_id=None,batch_id=None,reverse=False):
-    doc=snapshot(c,rid)
+def freeze(c,rid,pair_id=None,batch_id=None,reverse=False,objective=None,snapshot_id=None):
+    doc=snapshot(c,rid,objective,snapshot_id)
     doc["figures"]=capture_figures(c,rid,doc,pair_id,batch_id,reverse)
     sid=digest(doc)
     previous=next((r for r in records(c,rid,KIND) if r["snapshot_id"]==sid),None)
@@ -206,6 +218,9 @@ def freeze(c,rid,pair_id=None,batch_id=None,reverse=False):
     for row in doc["discovery"].get("sources",[]):
         sha=row.get("sha256")
         if sha and sha not in archive_sources:
+            archive_sources[sha]=get_blob(sha)
+    for sha in doc["reference_library"]["source_hashes"]:
+        if sha not in archive_sources:
             archive_sources[sha]=get_blob(sha)
     files={}
     for lang in ("en","zh"):

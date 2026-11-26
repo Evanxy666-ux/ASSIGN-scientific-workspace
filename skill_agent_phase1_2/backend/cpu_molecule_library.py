@@ -16,7 +16,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import Field
 
 from . import comparison_graphics as graphics
-from . import cpu_references, research_management
+from . import cpu_references, cpu_reference_library, research_management
 from .config import PLATFORM_ROOT, PROJECT, rdkit_command
 from .cpu_research import MAX_BYTES, MAX_ROWS, Source, owned, source_rows, ticket
 from .cpu_storage import get_blob, put_blob
@@ -204,28 +204,25 @@ def catalog(c,rid):
     for row in records(c,rid,"CPU_DERIVATIVE"):
         ident=row["identity"]
         add(row["id"],ident["full_inchikey"],"DERIVATIVE","A",ident["canonical_isomeric_smiles"],ident,row["id"])
-    from .cpu_discoveries import SNAPSHOT
-    # Historical snapshots remain addressable when a study updates its objective or sources.
-    snapshots=[(True, row) for row in records(c,rid,SNAPSHOT)]
-    snapshots.extend((False, row) for row in records(c,rid,cpu_references.EVIDENCE))
-    for research_level, record in snapshots:
-        doc=json.loads(get_blob(record["artifact_hash"]))
-        if research_level:
-            scope_matches = doc.get("job_id") == record["job_id"]
-        else:
-            # V1 embeds a screening version. Its registration carries the job identifier.
-            original = owned(c,rid,record["job_id"],cpu_references.SEARCH)
-            scope_matches = doc.get("version_id") == record.get("version_id") == original.get("version_id")
-        if doc.get("research_id")!=str(rid) or not scope_matches:
-            raise HTTPException(409,"REFERENCE_SCOPE_MISMATCH")
+    # Historical source-specific IDs remain valid for frozen figures and reports.
+    docs = cpu_reference_library.source_documents(c,rid)
+    for doc in docs:
         for item in doc.get("references",[]):
             ident=item.get("identity") or {}
             if not ident.get("canonical_isomeric_smiles") or not ident.get("full_inchikey"):
                 continue
-            source=item.get("response_sha256") or record["artifact_hash"]
-            id_=f"ref:{item['id']}:{digest([source,ident])[:32]}"
+            source=item.get("response_sha256") or doc["artifact_hash"]
+            id_=cpu_reference_library.catalog_id(item,doc["artifact_hash"])
             add(id_,item.get("name") or item["id"],"REFERENCE","A",ident["canonical_isomeric_smiles"],ident,
-                source,reference_id=item["id"])
+                source,reference_id=item["id"],reference_identity=cpu_reference_library.identity_key(item))
+    active=cpu_reference_library.project(docs,None,"all")["references"]
+    active_ids={r["catalog_id"] for r in active}
+    admitted_ids={a["catalog_id"] for r in active for a in r["assertions"]}
+    for item in result.values():
+        item["historical_alias"]=item["role"]=="REFERENCE" and item["id"] not in active_ids
+        eligible=item["grade"] in {"A","B","C"} and (item["role"]!="REFERENCE" or item["id"] in admitted_ids)
+        item["comparison_methods"]=(["CONNECTIVITY"] if item["grade"]=="B" else list(METHODS)) if eligible else []
+        item["selection_key"]=digest([item["grade"]=="B",item.get("identity_hash") or item.get("version_id"),item.get("full_inchikey"),item["smiles"]])
     return result
 
 
@@ -261,15 +258,25 @@ def orient(result,left,right):
             "right_scaffold":result.get("left_scaffold"),"properties":props}
 
 
+def qualified_selection(c, rid, body):
+    items=catalog(c,rid)
+    endpoints=set(body.left+body.right)
+    if not endpoints.issubset(items):
+        raise HTTPException(404,"RESEARCH_MOLECULE_NOT_FOUND")
+    for axis in (body.left,body.right):
+        if len({items[i]["selection_key"] for i in axis}) != len(axis):
+            raise HTTPException(422,"DUPLICATE_BATCH_SELECTION")
+    restricted=sorted(i for i in endpoints if body.method not in items[i]["comparison_methods"])
+    if restricted:
+        raise HTTPException(422,{"code":"MOLECULE_METHOD_RESTRICTED","method":body.method,"restricted_ids":restricted})
+    return items
+
+
 def compare_batch(db,rid,body,batch):
-    if len(set(body.left))!=len(body.left) or len(set(body.right))!=len(body.right):
-        raise HTTPException(422,"DUPLICATE_BATCH_SELECTION")
     pairs=list(itertools.product(body.left,body.right))
     with db.transaction() as c:
-        items=catalog(c,rid)
+        items=qualified_selection(c,rid,body)
         selected=set(body.left+body.right)
-        if not selected.issubset(items):
-            raise HTTPException(404,"RESEARCH_MOLECULE_NOT_FOUND")
         pending={}
         resolved={}
         keys={}
@@ -428,9 +435,11 @@ def comparison_svg(spec,subjects,view):
     return graphics.render_svg(spec,view,drawings)
 
 
-async def operation(db,mutate,request,rid,action,callback):
+async def operation(db,mutate,request,rid,action,callback,preflight=None):
     def intent(c):
         research_management.lookup(c,rid)
+        if preflight is not None:
+            preflight(c)
         return ticket(c,rid,"CPU_LIBRARY_REQUEST",digest([action,request.headers["idempotency-key"]]),{"action":action})[0]
     request_row=await mutate(request,intent)
     def run():
@@ -538,9 +547,11 @@ def router(db,mutate):
     @api.post("/molecular-comparisons")
     async def compare(rid:UUID,body:PairRequest,request:Request):
         batch=Batch(left=[body.left],right=[body.right],method=body.method)
-        return await operation(db,mutate,request,rid,"PAIR",lambda _:compare_batch(db,rid,batch,False))
+        return await operation(db,mutate,request,rid,"PAIR",lambda _:compare_batch(db,rid,batch,False),
+                               preflight=lambda c:qualified_selection(c,rid,batch))
 
     @api.post("/molecular-comparisons/batches")
     async def batches(rid:UUID,body:Batch,request:Request):
-        return await operation(db,mutate,request,rid,"BATCH",lambda _:compare_batch(db,rid,body,True))
+        return await operation(db,mutate,request,rid,"BATCH",lambda _:compare_batch(db,rid,body,True),
+                               preflight=lambda c:qualified_selection(c,rid,body))
     return api

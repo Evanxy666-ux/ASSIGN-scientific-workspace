@@ -15,7 +15,9 @@ export type Assay = {
   primary_publication?:{pmid?:string;doi?:string;title?:string};
 };
 export type Reference = {
-  id:string; name?:string; mechanism?:string; mechanism_status?:string; roles?:string[];
+  id:string; name?:string; identity_key?:string;evidence_row_id?:string;catalog_id?:string;source_job_id?:string;source_snapshot?:string;
+  coverage_status?:string;objective_relevance?:string;context_relevance?:string;context_mechanism_status?:string;context_mechanism?:string;
+  assertions?:{job_id:string;objective?:string;objective_version?:string;original_mechanism?:string;mechanism?:string;mechanism_status?:string;artifact_hash:string}[];mechanism?:string; mechanism_status?:string; roles?:string[];
   target_mechanism_match?:boolean; target?:{species?:string}; identity_status?:string;
   identity?:{full_inchikey?:string; canonical_isomeric_smiles?:string};
   properties?:Record<string,number|string>; assays?:Assay[]; svg?:string; source_url?:string;
@@ -28,6 +30,9 @@ export type Evidence = {
   outcomes?:unknown; changes?:unknown; qualification_outcome?:string; phase_receipts?:unknown;
 };
 const terms:Record<string,[string,string]>={
+  OTHER_OBJECTIVE:['其他目标的证据','Evidence from another objective'],
+  OUTSIDE_LATEST_COVERAGE:['本次未覆盖','Outside latest coverage'],CURRENT_OBJECTIVE:['当前目标','Current objective'],
+  ANTAGONIST_INVERSE_AGONIST:['拮抗与反向激动','Antagonism and inverse agonism'],ENZYME_INHIBITION_SELECTIVITY:['酶抑制与选择性','Enzyme inhibition and selectivity'],
   PHARMACOLOGY:['药理','Pharmacology'], SAR:['构效关系与药物发现','SAR & drug discovery'],
   BINDING_ASSAY:['结合测定','Binding assay'], FUNCTIONAL_ASSAY:['功能测定','Functional assay'],
   STRUCTURE:['结构研究','Structural biology'], SELECTIVITY:['选择性','Selectivity'], BACKGROUND:['背景','Background'],
@@ -90,11 +95,15 @@ function representative(ref:Reference){
 function Diagram({r,large=false}:{r:Reference;large?:boolean}){
   return r.svg ? <img className={large?styles.structure:styles.thumbnail} alt={r.name||r.id} src={'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(r.svg)}/>:<span>—</span>;
 }
+export function referenceRowKey(record:Reference){
+  return record.evidence_row_id||record.identity_key||record.id;
+}
+
 export function ReferenceTable({refs,selected,pick,t}:{refs:Reference[];selected?:string;pick:(id:string)=>void;t:Translate}){
   return <div className={styles.scroll}><table className={styles.table}><thead><tr>{[t('结构','Structure'),t('参考化合物','Reference compound'),t('机制','Mechanism'),t('代表性测定','Representative assay')].map(h=><th key={h}>{h}</th>)}</tr></thead>
-    <tbody>{refs.map(r=><tr key={r.id} aria-selected={r.id===selected}><td><Diagram r={r}/></td>
-      <td><button type="button" aria-pressed={r.id===selected} onClick={()=>pick(r.id)}>{r.name||r.id}</button>{r.name&&r.name!==r.id&&<small>{r.id}</small>}</td>
-      <td>{term(r.mechanism,t)}</td><td>{activity(representative(r))}</td></tr>)}</tbody></table></div>;
+    <tbody>{refs.map(r=><tr key={referenceRowKey(r)} aria-selected={(referenceRowKey(r))===selected}><td><Diagram r={r}/></td>
+      <td><button type="button" aria-pressed={(referenceRowKey(r))===selected} onClick={()=>pick(referenceRowKey(r))}>{r.name||r.id}</button>{r.name&&r.name!==r.id&&<small>{r.id}</small>}</td>
+      <td>{term(r.mechanism,t)}{r.context_mechanism?<small>{t('当前研究目标','Current objective')} · {term(r.context_mechanism,t)}</small>:r.objective_relevance==='OTHER_OBJECTIVE'&&<small>{term('OTHER_OBJECTIVE',t)}</small>}</td><td>{activity(representative(r))}</td></tr>)}</tbody></table></div>;
 }
 type SavedForecast={source_sha256:string;model?:string;model_version?:string;endpoints:{endpoint_id:string;value:number|null;units:string;status?:string}[]};
 export function ReferenceDetails({r,t,compare,base,job}:{r:Reference;t:Translate;compare?:()=>void;base:string;job?:string}){
@@ -103,6 +112,7 @@ export function ReferenceDetails({r,t,compare,base,job}:{r:Reference;t:Translate
   const smiles=r.identity?.canonical_isomeric_smiles;
   return <section className={styles.details}><div className={styles.identity}><Diagram r={r} large/>
     <div><h3>{r.name||r.id}</h3><p>{[r.id,term(r.identity_status,t),term(r.mechanism,t)].join(' · ')}</p>
+    {r.context_mechanism&&<p>{t('当前研究目标','Current objective')} · {term(r.context_mechanism,t)}</p>}
     <p>{r.roles?.map(role=>term(role,t)).join(' · ')}</p>
     <p><strong>{activity(representative(r))}</strong></p>
     <div className={styles.sources}>{compare&&<button onClick={compare}>{t('比较','Compare')}</button>}
@@ -110,13 +120,15 @@ export function ReferenceDetails({r,t,compare,base,job}:{r:Reference;t:Translate
     {r.source_url&&<External url={r.source_url}>{t('分子来源','Molecule source')}</External>}</div>
     <details><summary>{t('化学身份与性质','Chemical identity and properties')}</summary>
     <p>{r.identity?.full_inchikey}</p><code className={styles.wrap}>{smiles}</code><dl className="metrics">{Object.entries(r.properties||{}).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{String(v)}</dd></div>)}</dl></details></div></div>
+    {!!r.assertions?.length&&<details><summary>{t('目标及原始药理证据','Objective and source pharmacology')}</summary>
+      <ul>{r.assertions.map((s,i)=><li key={s.artifact_hash+i}>{term(s.objective,t)} · {term(s.original_mechanism||s.mechanism,t)} · {term(s.mechanism_status,t)}</li>)}</ul></details>}
     {job&&<details onToggle={e=>setShowForecast(e.currentTarget.open)}><summary>{t('已有 ADMET','Saved ADMET predictions')}</summary>
       {forecasts.error&&<p role="alert">{forecasts.error}</p>}
       {forecasts.data&&!forecasts.data.items.length&&<p>{t('此身份在本研究中暂无已核验的模型结果。','There is no verified model result for this identity in this study.')}</p>}
       {forecasts.data?.items.map(a=><div key={a.source_sha256}><strong>{a.model} {a.model_version}</strong><table><tbody>{a.endpoints.map(e=><tr key={e.endpoint_id}><th>{e.endpoint_id}</th><td>{e.value??'—'}</td><td>{e.units}</td><td>{term(e.status,t)}</td></tr>)}</tbody></table></div>)}</details>}
     <div className={styles.scroll}><table><caption>{t('实验测定与来源','Experimental assays and sources')}</caption>
     <thead><tr>{[t('原始记录','Reported'),t('标准化','Standardized'),t('实验系统','Assay system'),t('来源','Sources')].map(s=><th key={s}>{s}</th>)}</tr></thead>
-    <tbody>{(r.assays||[]).map((a,i)=><tr key={String(a.source_id||i)}><td>{activity(a,true)}</td><td>{activity(a)}</td><td>{a.system||a.assay_id}<small>{a.species}</small></td><td>
+    <tbody>{(r.assays||[]).map((a,i)=><tr key={String(a.source_id||a.assay_id||"assay")+":"+i}><td>{activity(a,true)}</td><td>{activity(a)}</td><td>{a.system||a.assay_id}<small>{a.species}</small></td><td>
       <External url={a.source_url}>{a.assay_id||r.id}</External>{a.primary_publication?.pmid&&<small><External url={'https://pubmed.ncbi.nlm.nih.gov/'+encodeURIComponent(a.primary_publication.pmid)+'/'}>PMID {a.primary_publication.pmid}</External></small>}
       {a.document_id&&<small>{a.document_id}</small>}{a.source_id&&<small>Activity {a.source_id}</small>}</td></tr>)}</tbody></table></div></section>;
 }

@@ -29,24 +29,24 @@ function session() {
     }).catch(error => {current=undefined; throw error;});
   return current;
 }
-async function read(path:string) {
+async function read(path:string,signal?:AbortSignal) {
   await session();
-  const request = () => fetch('/api/v1'+path,{credentials:'same-origin',cache:'no-store'});
+  const request = () => fetch('/api/v1'+path,{credentials:'same-origin',cache:'no-store',signal});
   let response=await request();
   if (response.status===401) {current=undefined; await session(); response=await request();}
   return response;
 }
-export async function get<T>(path:string) {
-  return parse<T>(await read(path));
+export async function get<T>(path:string,signal?:AbortSignal) {
+  return parse<T>(await read(path,signal));
 }
 export async function getFile(path:string) {
   const response=await read(path);
   if(!response.ok) await parse<never>(response);
   return response;
 }
-export async function post<T>(path:string, body:unknown, key:string) {
+export async function post<T>(path:string, body:unknown, key:string,signal?:AbortSignal) {
   const token=await session();
-  const response=await fetch('/api/v1'+path,{method:'POST',credentials:'same-origin',cache:'no-store',
+  const response=await fetch('/api/v1'+path,{method:'POST',credentials:'same-origin',cache:'no-store',signal,
     headers:{'Content-Type':'application/json','X-CSRF-Token':token,'Idempotency-Key':key},body:JSON.stringify(body)});
   if (response.status===401 || response.status===403) current=undefined;
   return parse<T>(response);
