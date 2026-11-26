@@ -14,7 +14,7 @@ type Pair={left:string;right:string;centroid_distance_angstrom:number;mapped_rms
 type Frame={id:string;mode:'GLOBAL'|'POCKET';anchor_id:string;inputs:Record<string,Pose>;common_ca_count:number;fit_sets_differ:boolean;
   common_framespace_status:string;fit_summary:Record<string,Fit>;coordinates:Record<string,string>;metrics_sha256:string;spatial_metrics:Pair[]};
 type Details={members:Record<string,{display_sites:[string,number,string,number][]}>;common_ca_positions:number[]};
-type Props={base:string;study:string;t:Translate;en:boolean};
+type Props={base:string;study:string;t:Translate;en:boolean;registryRevision:number};
 const errorText=(e:unknown)=>e instanceof Error?e.message:'Operation failed';
 async function verified(path:string,hash:string){
   const response=await getFile(path),data=await response.arrayBuffer();
@@ -90,23 +90,31 @@ function Viewer({root,frame,t}:{root:string;frame:Frame;t:Translate}){
 }
 
 export function BindingOverlay(props:Props){return <Workspace key={props.study+props.base} {...props}/>;}
-function Workspace({base,t}:Props){
+function Workspace({base,t,registryRevision}:Props){
   const root=base+'/binding-predictions';
   const [items,setItems]=useState<Pose[]>([]),[frames,setFrames]=useState<Frame[]>([]),[ids,setIds]=useState<string[]>([]);
   const [anchor,setAnchor]=useState(''),[region,setRegion]=useState(''),[mode,setMode]=useState('GLOBAL'),[show,setShow]=useState('overlay');
   const [frameId,setFrame]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[epoch,reload]=useState(0);
   const mounted=useRef(true);
+  const initialized=useRef(false);
   useEffect(()=>{mounted.current=true;return ()=>{mounted.current=false;};},[]);
   useEffect(()=>{
     const ctl=new AbortController();
     void get<{inputs:Pose[];frames:Frame[]}>(root+'/alignment-inputs',ctl.signal).then(({inputs,frames:found})=>{
       if(ctl.signal.aborted)return;
       const selected=inputs.filter(p=>p.seed===17||p.seed==null||p.role==='REFERENCE').slice(0,4);
-      setItems(inputs);setFrames(found);setIds(selected.map(x=>x.id));setAnchor(selected.find(p=>p.role==='PARENT')?.id||'');
-      setRegion(selected.find(p=>p.role==='PREDICTED_REFERENCE')?.id||'');setFrame(found[0]?.id||'');setError('');
+      setItems(inputs);setFrames(found);setError('');
+      if(inputs.length&&!initialized.current){
+        initialized.current=true;
+        setIds(selected.map(x=>x.id));setAnchor(selected.find(p=>p.role==='PARENT')?.id||'');
+        setRegion(selected.find(p=>p.role==='PREDICTED_REFERENCE')?.id||'');
+        setFrame((found.find(f=>f.mode==='GLOBAL')||found[0])?.id||'');
+      }else{
+        setFrame(current=>found.some(f=>f.id===current)?current:'');
+      }
     }).catch(e=>{if(!ctl.signal.aborted)setError(errorText(e));});
     return ()=>ctl.abort();
-  },[root,epoch]);
+  },[root,epoch,registryRevision]);
   const frame=frames.find(f=>f.id===frameId),chosen=items.filter(p=>ids.includes(p.id));
   function changed(fn:()=>void){fn();setFrame('');setError('');}
   async function compute(){
