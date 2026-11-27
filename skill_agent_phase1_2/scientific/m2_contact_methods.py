@@ -17,15 +17,25 @@ def require(condition, reason):
 
 
 def review_geometry(pose, coordinates):
-    require(pose.get("scope_type") == "M2_PREDICTION" and pose.get("format") == "pdb"
-            and pose.get("mapping") and pose.get("layer") == "SELECTED_AFFINITY_SAMPLE_RECONSTRUCTED_COMPLEX",
-            "QUALIFIED_SELECTED_POSE_REQUIRED")
+    from hashlib import sha256
+    native = pose.get("source_type") == "M2_STANDARD_BOLTZ"
+    if native:
+        require(pose.get("native_review_version") == "assign.native-input-instance.v1"
+                and pose.get("layer") == "STRUCTURE_STAGE" and pose.get("geometry_qualification") == "QUALIFIED",
+                "QUALIFIED_NATIVE_GEOMETRY_REQUIRED")
+    else:
+        require(pose.get("format") == "pdb" and pose.get("layer") == "SELECTED_AFFINITY_SAMPLE_RECONSTRUCTED_COMPLEX",
+                "QUALIFIED_SELECTED_POSE_REQUIRED")
+    require(pose.get("scope_type") == "M2_PREDICTION" and pose.get("mapping"), "QUALIFIED_SELECTED_POSE_REQUIRED")
+    fmt = "mmcif" if native else "pdb"
+    source_sha = pose["artifacts"]["coordinates" if native else "structure"]
+    require(sha256(coordinates).hexdigest() == source_sha, "CONTACT_SOURCE_HASH_MISMATCH")
     inst = pose["ligand_instance"]
     ident = (inst["model"], inst["chain"], inst["resseq"], inst.get("insertion_code", ""), inst["resname"])
-    atoms = [a for model, rec, chain, num, ins, res, a in geometry.atom_rows(coordinates, "pdb")
+    atoms = [a for model, rec, chain, num, ins, res, a in geometry.atom_rows(coordinates, fmt)
              if rec == "HETATM" and (model, chain, num, ins, res) == ident and a.element not in {"H","D","T"}]
     require(atoms and len({a.name for a in atoms}) == len(atoms), "LIGAND_INSTANCE_OR_ATOMS_AMBIGUOUS")
-    return {"source_sha256": pose["artifacts"]["structure"], "method": DISTANCE, "model": inst["model"],
+    return {"source_sha256": source_sha, "method": DISTANCE, "model": inst["model"],
             "ligand": {"chain":inst["chain"], "resname":inst["resname"], "auth_seq_id":inst["resseq"],
                        "insertion_code":inst.get("insertion_code",""), "heavy_atoms":len(atoms)},
             "ligand_names": [a.name for a in atoms], "mapping":pose["mapping"],
@@ -90,8 +100,23 @@ def replay(pose, xml, receipt, coordinates):
 def qualify(analyses, threshold):
     require(2 <= len(analyses) <= 4 and len({a["pose_id"] for a in analyses}) == len(analyses),
             "DISTINCT_QUALIFIED_ANALYSES_REQUIRED")
-    fields = ("research_id","accession","species","sequence_sha256","mapping_basis",
-              "method","protocol","scope_contract","method_version","seed")
+    native = any(a.get("source_type") == "M2_STANDARD_BOLTZ" for a in analyses)
+    fields = ("research_id", "accession", "species", "method", "protocol", "scope_contract", "method_version")
+    if native:
+        for a in analyses:
+            require(a.get("source_type") in ("M2_STANDARD_BOLTZ", "EXPERIMENTAL_COMPLEX") and
+                    a.get("source_review") and a.get("sequence_sha256") and a.get("mapping_basis"),
+                    "NATIVE_OR_EXPERIMENTAL_REVIEW_REQUIRED")
+        mapped = {}
+        for a in analyses:
+            for row in a["rows"]:
+                p, aa = row["canonical_position"], row.get("aa")
+                require(aa and mapped.setdefault(p, aa) == aa, "CANONICAL_AMINO_ACID_CONFLICT")
+        if analyses[0]["method"] == PLIP:
+            require(all(a.get("tool_sha256") == analyses[0].get("tool_sha256") and a.get("tool_sha256")
+                        for a in analyses), "PLIP_TOOL_DEFINITION_MISMATCH")
+    else:
+        fields += ("sequence_sha256", "mapping_basis", "seed")
     for a in analyses:
         require(a["status"] == "COMPUTED" and a["scope_contract"] == SCOPE,
                 "M2_METHOD_RESULT_REQUIRED")

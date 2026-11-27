@@ -44,6 +44,10 @@ class LocalBoundary(BaseHTTPMiddleware):
             return JSONResponse({'detail': 'ORIGIN_NOT_ALLOWED'}, status_code=403)
         if request.headers.get('sec-fetch-site') in {'cross-site', 'same-site'}:
             return JSONResponse({'detail': 'CROSS_ORIGIN_REQUEST_DENIED'}, status_code=403)
+        if request.method not in {"GET", "HEAD", "OPTIONS"} and request.url.path.startswith("/api/"):
+            from .m22_release_controls import quiescent
+            if quiescent():
+                return JSONResponse({"detail": "RELEASE_QUIESCENT"}, status_code=503)
         public_health = request.method == 'GET' and request.url.path in {'/api/v1/health/live','/api/v1/health/local-review'}
         if request.url.path.startswith('/api/') and request.url.path != '/api/v1/session' and not public_health:
             csrf = request.app.state.sessions.get(request.cookies.get(COOKIE))

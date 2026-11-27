@@ -110,7 +110,7 @@ export function BindingOverview({base,study,t,en}:ViewProps){
       if(!group.length)return null;
       const matches=group.filter(r=>r.seed===activeSeed), run=matches.length===1?matches[0]:undefined, first=group[0];
       const identity=first.molecule_id&&byId.get(first.molecule_id);
-      return <tr key={i}><th scope="row">{names(first)}<small>{roleLabel(identity?identity.roles[0]:first.role,t)}</small></th>
+      return <tr key={i}><th scope="row">{names(first)}<small>{roleLabel(first.role==='IMPORTED_PREDICTION'&&identity?identity.roles[0]:first.role,t)}</small></th>
         <td>{metricValue(s.median_ic50_like_nm)}<small>{s.valid_seed_count?metricValue(s.minimum_ic50_like_nm)+'–'+metricValue(s.maximum_ic50_like_nm)+' · n='+s.valid_seed_count:t('无合格浓度','No qualified concentration')}</small></td>
         <td>{metricValue(run?.concentration)}{run?.unit_qualification&&<small>{t('原始值','Raw value')} {metricValue(run.raw_value)} · {t('单位未核验','units unverified')}</small>}</td>
         <td>{metricValue(run?.probability)}</td><td>{metricValue(run?.iptm)}{run?.confidence_scope==='STRUCTURE_STAGE_SAMPLE'&&<small>{t('结构阶段','Structure stage')}</small>}</td></tr>;

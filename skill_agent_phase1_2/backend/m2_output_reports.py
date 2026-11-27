@@ -14,6 +14,7 @@ def report(snapshot,pairs,lang,kind):
     def t(zh,en):return zh if lang=="zh" else en
     s=snapshot["study"];runs=snapshot["runs"];by_key={r["full_inchikey"]:r["ligand_name"] for r in runs}
     poses={p["pose_id"]:r["ligand_name"] for r in runs for p in r["poses"] if p.get("pose_id")}
+    poses.update({p["pose_id"]:p["label"] for p in snapshot.get("experimental_references", [])})
     title=t("结合预测科研摘要","Binding prediction scientific summary") if kind=="summary" else t("结合预测证据档案","Binding prediction evidence archive")
     note=" · ".join(str(v) for v in [s["display_name"],s["target_accession"],s["species"],s["objective"]] if v)
     tables=[]
@@ -23,9 +24,11 @@ def report(snapshot,pairs,lang,kind):
             [[by_key.get(row["full_inchikey"]),row["valid_seed_count"],row["median_ic50_like_nm"],row["minimum_ic50_like_nm"],row["maximum_ic50_like_nm"]] for row in snapshot["summaries"]])
     section([t("分子","Molecule"),"Seed",t("样本层级","Sample level"),t("选中索引","Selected index"),"IC50-like (nM)","iPTM",t("结合概率","Binder probability")],
             [[r["ligand_name"],r["seed"],r["confidence_scope"],r["selected_index"],r["affinity"]["ic50_like_nm"],r["confidence"].get("selected_iptm"),r["affinity"]["raw"].get("affinity_probability_binary")] for r in runs])
+    section([t("实验参考结构","Experimental reference"),t("靶点","Target"),t("配体身份","Ligand identity"),t("坐标来源","Coordinate SHA-256")],
+            [[p["label"],p["accession"],p["ligand_inchikey"],p["source_sha256"]] for p in snapshot.get("experimental_references",[])])
     selected_controls=[row for row in snapshot.get('results',[]) if row.get('method')=='NEW_PLIP']
     if selected_controls:
-        section([t('结构阶段正控','Structure-stage control'),t('分析方法','Method'),t('输入层','Coordinate layer'),t('科研来源','Evidence')],
+        section([t('实际 PLIP 构象','PLIP input pose'),t('分析方法','Method'),t('输入层','Coordinate layer'),t('科研来源','Evidence')],
                 [[r['pose_id'],'PLIP',r.get('layer','—'),r['artifact_hash']] for r in selected_controls])
     if pairs:
         rows=[]

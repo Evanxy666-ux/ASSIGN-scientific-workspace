@@ -40,6 +40,7 @@ function encode(data:ArrayBuffer){
 export function BindingWorkspace({base,study,t,en}:{base:string;study:string;t:Translate;en:boolean}){
   const endpoint=base+'/binding-predictions', storage='assign-m2/upload/'+study;
   const [kind,setKind]=useState<Kind>('historical_research_assets');
+  const [nativeDistance,setNativeDistance]=useState(false),[nativePlip,setNativePlip]=useState(false);
   const [files,setFiles]=useState<File[]>([]),[session,setSession]=useState<Session|null>(null);
   const [receipt,setReceipt]=useState<Receipt|null>(null),[data,setData]=useState<Workspace|null>(null);
   const [busy,setBusy]=useState(false),[status,setStatus]=useState(''),[error,setError]=useState<unknown>(null);
@@ -105,13 +106,22 @@ export function BindingWorkspace({base,study,t,en}:{base:string;study:string;t:T
     }
     setStatus(t('核验研究与科研身份','Validating study and scientific identity'));
     const result=await post<Receipt>(endpoint+'/imports/'+current.id+'/validate',{},crypto.randomUUID(),signal);
-    signal.throwIfAborted();setReceipt(result);setStatus(t('请核对预览并确认登记。','Review the preview and confirm registration.'));
+    signal.throwIfAborted();setReceipt(result);
+    setStatus(result.preview.input_validation_only
+      ? result.preview.input_binding==='REGISTERED_SPECIFICATION'
+        ? t('原始输入已核验并匹配本研究预测规格。等待外部预测结果。','Original input matched this study’s specification. Awaiting external results.')
+        : t('原始输入格式已核验。本研究尚无匹配的预测规格。','Original input format verified. No matching specification in this study.')
+      : t('请核对预览并确认登记。','Review the preview and confirm registration.'));
   }
   async function confirm(signal:AbortSignal){
     if(!receipt||!session)return;
-    await post(endpoint+'/imports/'+session.id+'/commit',{preview_id:receipt.id,preview_sha256:receipt.preview_sha256},crypto.randomUUID(),signal);
+    const confirmed=await post<{result:{analysis_restriction?:{reason?:string}}}>(endpoint+'/imports/'+session.id+'/commit',{preview_id:receipt.id,preview_sha256:receipt.preview_sha256,
+      ...(session.kind==='boltz_native'?{native_methods:[...(nativeDistance?['HEAVY_ATOM_DISTANCE']:[]),...(nativePlip?['PLIP_CHEMICAL']:[])]}:{})},crypto.randomUUID(),signal);
     signal.throwIfAborted();localStorage.removeItem(storage);uploadId.current='';setSession(null);setReceipt(null);setFiles([]);
-    setCompleted(0);setTotal(0);setStatus(t('科研资产已登记。','Scientific assets registered.'));await reload(signal);
+    const reason=confirmed.result.analysis_restriction?.reason;
+    setNativeDistance(false);setNativePlip(false);setCompleted(0);setTotal(0);
+    setStatus(t('科研资产已登记。','Scientific assets registered.')+(reason?' '+t('分析受限','Analysis restricted')+' · '+reason:''));
+    await reload(signal);
   }
   async function cancel(){
     ctrl.current?.abort();
@@ -152,17 +162,22 @@ export function BindingWorkspace({base,study,t,en}:{base:string;study:string;t:T
       {session&&!receipt&&!files.length&&<p>{t('重新选择以下文件以恢复上传。','Reselect these files to resume the upload.')} {session.files.map(f=>f.name).join(', ')}</p>}
       <div className="actions"><button className="primary" disabled={busy||!files.length} onClick={()=>void perform(validate)}>{t('校验并预览','Validate and preview')}</button>
         {(session||busy)&&<button onClick={()=>void cancel()}>{t('取消导入','Cancel import')}</button>}</div>
+      {kind==='boltz_native'&&receipt&&!receipt.preview.input_validation_only&&<fieldset disabled={busy}>
+        <legend>{t('登记后运行合格分析','Run eligible analyses after registration')}</legend>
+        <label><input type="checkbox" checked={nativeDistance} onChange={e=>setNativeDistance(e.target.checked)}/>{t('重原子距离','Heavy-atom distance')}</label>
+        <label><input type="checkbox" checked={nativePlip} onChange={e=>setNativePlip(e.target.checked)}/>PLIP</label>
+      </fieldset>}
       {total>0&&<progress aria-label={t('文件分段上传','File upload')} value={completed} max={total}/>}
       {status&&<p role="status">{status}</p>}
-      {receipt&&<section><h3>{t('登记预览','Registration preview')}</h3>
+      {receipt&&<section><h3>{receipt.preview.input_validation_only?t('预测输入核验','Prediction input verification'):t('登记预览','Registration preview')}</h3>
         <ResultRows values={receipt.preview} t={t}/>
-        <button className="primary" disabled={busy||Array.isArray(receipt.preview.conflicts)&&receipt.preview.conflicts.length>0} onClick={()=>void perform(confirm)}>{t('确认登记','Confirm registration')}</button></section>}
+        {!receipt.preview.input_validation_only&&<button className="primary" disabled={busy||Array.isArray(receipt.preview.conflicts)&&receipt.preview.conflicts.length>0} onClick={()=>void perform(confirm)}>{t('确认登记','Confirm registration')}</button>}</section>}
       {error!=null&&<p role="alert">{displayError(error)}</p>}
     </details>
     <details className="bp-operation"><summary>{t('准备和下载预测输入','Prepare and download prediction inputs')}</summary>
       <BindingPackages base={base} study={study} registryRevision={data.assets.molecules.length+data.predictions.runs.length} t={t} en={en}/>
     </details></div>
-    <BindingJobs base={base} t={t} en={en}/>
+    <BindingJobs base={base} t={t} en={en} runs={data?.predictions.runs||[]}/>
     <section className="bp-card"><h2>{t('已登记预测任务','Registered prediction runs')} · {data.predictions.runs.length}</h2>
       {data.predictions.runs.length?<ResultRows values={{runs:data.predictions.runs}} t={t}/>:<p>{t('尚无已登记的预测任务。','No registered prediction runs.')}</p>}
     </section>

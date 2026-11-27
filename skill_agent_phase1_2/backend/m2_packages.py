@@ -73,6 +73,57 @@ def available(c,rid):
                      "sdf_sha256":role["sdf_sha256"],"role_registration_id":role["role_registration_id"]})
     return s,options,data["constructs"]
 
+def registered_standard_input(conn, rid, input_sha256, *, package_sha256=None, manifest_sha256=None):
+    """Resolve the original study-owned specification. A YAML alone may fit several requests."""
+    if not input_sha256:
+        return None
+    matches = []
+    for record in history.cpu_references.records(conn, rid, PACKAGE):
+        if record.get("protocol") != "STANDARD":
+            continue
+        archive_hash = record["package_sha256"]
+        if package_sha256 and archive_hash != package_sha256:
+            continue
+        if record.get("input_yaml_sha256", input_sha256) != input_sha256:
+            continue
+        # Legacy tickets keep their exact manifest and config in their immutable server-made ZIP.
+        with ZipFile(BytesIO(get_blob(archive_hash))) as archive:
+            raw_manifest = archive.read("manifest.json")
+            manifest = json.loads(raw_manifest)
+            hashes = manifest["member_hashes"]
+            if hashes.get("input.yaml") != input_sha256:
+                continue
+            if manifest_sha256 and builder.fingerprint(raw_manifest) != manifest_sha256:
+                continue
+            config_raw = archive.read("prediction_config.json")
+            run_raw = archive.read("run_manifest.json")
+            if (hashes["prediction_config.json"] != builder.fingerprint(config_raw)
+                    or hashes["run_manifest.json"] != builder.fingerprint(run_raw)
+                    or builder.fingerprint(archive.read("input.yaml")) != input_sha256):
+                raise ValueError("REGISTERED_PACKAGE_CONTENT_CONFLICT")
+        handoff = pending(rid, record["id"], archive_hash, manifest)
+        molecule = manifest["molecule"]
+        construct = manifest["construct"]
+        if (manifest["protocol"] != "STANDARD" or molecule["id"] != record["molecule_id"]
+                or manifest["seed"] != record["seed"]):
+            raise ValueError("REGISTERED_PACKAGE_IDENTITY_CONFLICT")
+        matches.append({
+            "package_id": record["id"], "package_sha256": archive_hash,
+            "manifest_sha256": builder.fingerprint(raw_manifest), "member_hashes": hashes,
+            "specification_sha256": handoff["specification_sha256"],
+            "config_sha256": hashes["prediction_config.json"], "native_cli": json.loads(run_raw)["native_cli"],
+            "molecule_id": molecule["id"], "role": molecule["role"], "full_inchikey": molecule["full_inchikey"],
+            "identity_hash": molecule["identity_hash"], "smiles": molecule["smiles"],
+            "construct_id": record["construct_id"], "sequence_sha256": construct["sequence_sha256"],
+            "accession": construct["accession"], "species": construct["species"], "requested_seed": record["seed"],
+        })
+    if len(matches) > 1:
+        raise ValueError("AMBIGUOUS_REGISTERED_SPECIFICATION_SUPPLY_ORIGINAL_PACKAGE")
+    if (package_sha256 or manifest_sha256) and not matches:
+        raise ValueError("REGISTERED_PACKAGE_SCOPE_OR_INPUT_MISMATCH")
+    return matches[0] if matches else None
+
+
 def compile_registered(c,rid,body):
     s,options,constructs=available(c,rid)
     m=options.get(body.molecule_id)
@@ -138,7 +189,7 @@ def compile_registered(c,rid,body):
         construct=ticket(c,rid,history.CONSTRUCT,digest(construct),construct)[0]
     sha=put_blob(raw_pkg)
     return ticket(c,rid,PACKAGE,sha,{"package_sha256":sha,"contract":builder.VERSION,"construct_id":construct["id"],
-             "molecule_id":m["id"],"protocol":body.protocol,"seed":body.seed,"guidance":body.guidance,
+             "molecule_id":m["id"],"input_yaml_sha256":manifest["member_hashes"]["input.yaml"],"protocol":body.protocol,"seed":body.seed,"guidance":body.guidance,
              "qualification":manifest["qualification"],"limits":manifest["limits"],"warnings":manifest["scientific_warnings"],
              "gpu_execution":manifest["gpu_execution"]})[0]
 

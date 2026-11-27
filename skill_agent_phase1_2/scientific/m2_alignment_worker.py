@@ -14,7 +14,8 @@ def main():
     structures, ligands = {}, {}
     for key, contract in job["members"].items():
         structures[key] = prepared((folder / (key + ".src")).read_bytes(), contract)
-        ligands[key] = (folder / (key + ".sdf")).read_bytes()
+        if job["spatial"]:
+            ligands[key] = (folder / (key + ".sdf")).read_bytes()
     result, coordinates = analysis(structures, job["anchor_id"], job["mode"], job["region_source"],
                                    job["spatial"], job["edges"], ligands)
     for key, raw in coordinates.items():

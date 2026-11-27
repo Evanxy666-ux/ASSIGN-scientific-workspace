@@ -49,6 +49,7 @@ class Chunk(StrictModel):
 
 
 class Confirm(StrictModel):
+    native_methods: list[Literal["HEAVY_ATOM_DISTANCE","PLIP_CHEMICAL"]] = Field(default_factory=list,max_length=2)
     preview_id: UUID
     preview_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
 
@@ -212,7 +213,12 @@ def inspect(conn, rid, kind, files):
 def preview(conn, rid, sid):
     doc = get_session(conn, rid, sid)
     files = members(rid, sid, doc)
-    summary = inspect(conn, rid, doc["kind"], files)
+    summary = None
+    if doc["kind"] == "boltz_native":
+        from .m22_input_preflight import input_preview
+        summary = input_preview(conn, rid, files)
+    if summary is None:
+        summary = inspect(conn, rid, doc["kind"], files)
     key = digest([str(rid), str(sid), doc["kind"], doc["files"], summary])
     return ticket(conn, rid, PREVIEW, key, {"session_id": str(sid), "kind": doc["kind"],
                   "preview": summary, "preview_sha256": key})[0]
@@ -228,6 +234,8 @@ def confirm(conn, rid, sid, body):
     checked = owned(conn, rid, body.preview_id, PREVIEW)
     if checked["session_id"] != str(sid) or checked["preview_sha256"] != body.preview_sha256:
         raise ValueError("IMPORT_PREVIEW_MISMATCH")
+    if checked["preview"].get("input_validation_only"):
+        raise HTTPException(409, "INPUT_ONLY_NO_PREDICTION_RESULT")
     files = members(rid, sid, doc, preserve=True)
     current = inspect(conn, rid, doc["kind"], files)
     if digest(current) != digest(checked["preview"]):
@@ -238,6 +246,14 @@ def confirm(conn, rid, sid, body):
     else:
         from . import m2_prediction_results
         result = m2_prediction_results.commit(conn, rid, files, doc["kind"], current)
+    if doc["kind"] == "boltz_native" and body.native_methods:
+        from . import m22_native_analysis
+        eligibility = m22_native_analysis.select(conn, rid, result["run_ids"], requested=body.native_methods)
+        if eligibility.get("id"):
+            result["analysis_job"] = eligibility
+        else:
+            result["analysis_status"] = eligibility["status"]
+            result["analysis_restriction"] = eligibility
     if doc["kind"] == "historical_d2":
         from . import m2_analysis_jobs
         result["analysis_job"] = m2_analysis_jobs.make_job(conn, rid, result["run_ids"], 17)

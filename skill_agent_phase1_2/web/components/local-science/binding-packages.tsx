@@ -94,7 +94,7 @@ function Packages({base,study,t,en,registryRevision=0}:Props){
       <option value="custom">{t('从FASTA登记','Register from FASTA')}</option></select></label></div>
     {selectedConstruct==='custom'&&<div><label>FASTA <input type="file" accept=".fa,.faa,.fasta,.txt" onChange={e=>setFasta(e.target.files?.[0]??null)}/></label>
       <label>{t('构建体类型','Construct type')} <select value={type} onChange={e=>setType(e.target.value)}>{['full length','functional domain','experimental construct','continuous region','custom sequence'].map(v=><option key={v}>{v}</option>)}</select></label>
-      {type!=='full length'&&<label>{t('标准位点区间或逐位映射','Canonical interval or residue map')} <input value={positions} placeholder="473-746" onChange={e=>setPositions(e.target.value)}/></label>}</div>}
+      {type!=='full length'&&<label>{t('标准位点区间或逐位映射','Canonical interval or residue map')} <input value={positions} placeholder={t('起点-终点或逐位编号','Start-end or residue map')} onChange={e=>setPositions(e.target.value)}/></label>}</div>}
     <div><label>{t('预测协议','Prediction protocol')} <select value={protocol} onChange={e=>{setProtocol(e.target.value);if(e.target.value!=='STANDARD')setGuidance('UNCONSTRAINED');}}>
       <option value="STANDARD">Standard Boltz-2</option><option value="D2">{t('历史D2协议','Historical D2 protocol')}</option><option value="RECONSTRUCTED">{t('历史输入重建','Historical input reconstruction')}</option></select></label>{' '}
     <label>{t('引导方式','Guidance')} <select disabled={protocol!=='STANDARD'} value={guidance} onChange={e=>setGuidance(e.target.value)}>

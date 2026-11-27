@@ -192,6 +192,9 @@ def compile_input(study, molecule, construct, config, *, msa=None, template=None
         run["runner_contract"]="d2/RUNNER_CONTRACT.json"
         run["offline_verifier"]="check_d2.py"
     files["input.yaml"]=encoded(schema) # JSON is a valid YAML 1.2 document; no implicit string typing.
+    if protocol == "STANDARD":
+        from .m2_boltz_yaml import load_sequences
+        load_sequences(files["input.yaml"])
     files["prediction_config.json"]=encoded({k:v for k,v in config.items()})
     files["run_manifest.json"]=encoded(run)
     if protocol=="STANDARD":

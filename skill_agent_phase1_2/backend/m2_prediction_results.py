@@ -8,7 +8,7 @@ from zipfile import BadZipFile
 
 from fastapi import HTTPException
 
-from . import cpu_molecule_library, m2_historical_assets, research_management
+from . import cpu_molecule_library, m2_historical_assets, m2_packages, research_management
 from .cpu_pose_evidence import POSE
 from .cpu_references import records
 from .cpu_research import owned, ticket
@@ -46,37 +46,54 @@ def pose(conn, rid, pose_id):
     return owned(conn, rid, UUID(str(pose_id)), POSE)
 
 
-def _bind(run, study, project, chem):
+def _bind(run, study, project, chem, *, specification=None):
     accession, species = study["target_accession"], study["species"]
     require(not run["accession"] or accession==run["accession"],"PREDICTION_RESEARCH_TARGET_MISMATCH")
     require(not run["species"] or species.casefold()==run["species"].casefold(),"PREDICTION_RESEARCH_SPECIES_MISMATCH")
     is_d2=run["adapter"]=="HISTORICAL_D2_V1"
     key=run.get("full_inchikey")
+    identity = None
     if run.get("smiles"):
-        candidate=chem[run["smiles"]]
-        require(candidate["grade"]=="A", "PREDICTION_STEREO_IDENTITY_REQUIRED")
-        observed=candidate["identity"]["full_inchikey"]
-        require(not key or observed==key,"PREDICTION_LIGAND_IDENTITY_CONFLICT")
-        key=observed
-    matches=[m for m in project["molecules"] if m["full_inchikey"]==key]
-    require(len({m["id"] for m in matches})<=1, "AMBIGUOUS_STUDY_MOLECULE")
-    constructs=[c for c in project["constructs"] if c["sequence_sha256"]==run["sequence_sha256"] and c["accession"]==accession]
+        candidate = chem[run["smiles"]]
+        require(candidate["grade"] == "A", "PREDICTION_STEREO_IDENTITY_REQUIRED")
+        identity = candidate["identity"]
+        require(not key or key == identity["full_inchikey"], "PREDICTION_LIGAND_IDENTITY_CONFLICT")
+        key = identity["full_inchikey"]
+    matches = [m for m in project["molecules"] if key and m["full_inchikey"] == key]
+    if specification:
+        require(specification["accession"] == accession and specification["species"].casefold() == species.casefold()
+                and specification["sequence_sha256"] == run["sequence_sha256"] and identity
+                and specification["full_inchikey"] == key and specification["identity_hash"] == identity["identity_hash"],
+                "NATIVE_PACKAGE_IDENTITY_MISMATCH")
+        matches = [m for m in matches if m["id"] == specification["molecule_id"]]
+        require(len(matches) == 1 and matches[0]["role"] == specification["role"], "NATIVE_PACKAGE_ORIGINAL_ROLE_UNAVAILABLE")
+    if matches and identity:
+        compatible = [m for m in matches if m["canonical_isomeric_smiles"] == identity["canonical_isomeric_smiles"]
+                      and m.get("identity_hash") == identity["identity_hash"]]
+        require(compatible, "PREDICTION_REGISTERED_STEREOCHEMISTRY_CONFLICT")
+        matches = compatible
+    require(len({m["id"] for m in matches}) <= 1, "AMBIGUOUS_STUDY_MOLECULE")
+    constructs = [c for c in project["constructs"]
+                  if c["sequence_sha256"] == run["sequence_sha256"] and c["accession"] == accession]
+    if specification:
+        constructs = [c for c in constructs if str(c["id"]) == str(specification["construct_id"])]
+        require(len(constructs) == 1, "NATIVE_PACKAGE_CONSTRUCT_UNAVAILABLE")
     if run.get("canonical_start"):
-        positions=list(range(run["canonical_start"],run["canonical_start"]+len(run["sequence"])))
-        constructs=[c for c in constructs if c.get("canonical_positions")==positions]
+        positions = list(range(run["canonical_start"],run["canonical_start"]+len(run["sequence"])))
+        constructs = [c for c in constructs if c.get("canonical_positions") == positions]
+        if specification:
+            require(constructs, "NATIVE_PACKAGE_MAPPING_CONFLICT")
     require(len(constructs)<=1,"AMBIGUOUS_STUDY_CONSTRUCT")
     if is_d2:
         require(bool(matches and constructs),"REGISTER_HISTORICAL_IDENTITIES_AND_CONSTRUCT_FIRST")
-        # Registry PDB-coordinate ligand and original authority SDF can have different representations.
-        # Their complete, stereospecific chemistry must match the same registered molecule.
-        require(matches[0]["canonical_isomeric_smiles"]==chem[run["smiles"]]["identity"]["canonical_isomeric_smiles"],"PREDICTION_REGISTERED_STEREOCHEMISTRY_CONFLICT")
     elif run.get("provenance")!="ORIGINAL_INPUT_VERIFIED":
         require(not run.get("sequence") or bool(constructs),"NATIVE_RECEPTOR_IDENTITY_UNBOUND")
     run.update(accession=accession,species=species,full_inchikey=key,
                molecule_id=matches[0]["id"] if matches else None, construct_id=constructs[0]["id"] if constructs else None,
-               role=matches[0]["role"] if matches else "IMPORTED_PREDICTION",
+               role=matches[0]["role"] if matches else ("USER_PROVIDED" if key else "IMPORTED_PREDICTION"),
                ligand_name=matches[0]["label"] if matches else (key or run["catalog_alias"]),
-               identity_hash=chem[run["smiles"]]["identity"]["identity_hash"] if run.get("smiles") else None)
+               identity_hash=identity["identity_hash"] if identity else None,
+               ligand_formula=chem[run["smiles"]].get("descriptors",{}).get("Formula") if identity else None)
     if constructs:
         run["canonical_positions"]=list(constructs[0]["canonical_positions"])
     elif run.get("canonical_start") and run.get("sequence") and run["provenance"]=="ORIGINAL_INPUT_VERIFIED":
@@ -115,20 +132,82 @@ def verify_sdf_identities(runs,files):
     require(p.returncode==0 and json.loads(p.stdout)==wanted,"D2_SDF_STEREOCHEMISTRY_CONFLICT")
 
 
+def _registered_manifest(conn, rid, files):
+    if "manifest.json" not in files:
+        return None
+    manifest = json_doc(files["manifest.json"])
+    if not isinstance(manifest, dict) or manifest.get("schema") != m2_packages.builder.VERSION:
+        return None
+    require("input.yaml" in files, "ORIGINAL_PACKAGE_YAML_REQUIRED")
+    return m2_packages.registered_standard_input(
+        conn, rid, sha(files["input.yaml"]), manifest_sha256=sha(files["manifest.json"]))
+
+
+def _native_specification(conn, rid, run, files, context, selected):
+    evidence = run["execution_evidence"]
+    requested_hash = context.get("registered_package_sha256")
+    receipt_hash = evidence.get("package_sha256")
+    require(not requested_hash or not receipt_hash or requested_hash == receipt_hash, "NATIVE_PACKAGE_CLAIM_CONFLICT")
+    package_hash = requested_hash or receipt_hash
+    if selected:
+        require(not package_hash or package_hash == selected["package_sha256"], "NATIVE_PACKAGE_CLAIM_CONFLICT")
+        specification = selected
+    else:
+        specification = m2_packages.registered_standard_input(
+            conn, rid, run["artifacts"].get("input_yaml"), package_sha256=package_hash)
+    if not specification:
+        require(not package_hash, "REGISTERED_PACKAGE_SCOPE_OR_INPUT_MISMATCH")
+        return None
+    for name, expected in specification["member_hashes"].items():
+        if name in files:
+            require(sha(files[name]) == expected,"NATIVE_PACKAGE_MEMBER_MISMATCH")
+    if evidence.get("requested_seed") is not None:
+        require(evidence["requested_seed"] == specification["requested_seed"],"NATIVE_REQUESTED_SEED_CONFLICT")
+    if evidence["status"] == "INDEPENDENTLY_REVIEWED":
+        from ..scientific.m22_native_provenance import scientific_command
+        require(all(evidence.get(k) == specification[k] for k in ("package_sha256","specification_sha256","config_sha256"))
+                and evidence["command_scientific_options"] == scientific_command(specification["native_cli"]),
+                "NATIVE_EXECUTED_SPECIFICATION_MISMATCH")
+    run["requested_seed"] = specification["requested_seed"]
+    run["registered_specification"] = {k:specification[k] for k in (
+        "package_id","package_sha256","specification_sha256","config_sha256","requested_seed",
+        "molecule_id","construct_id","role","manifest_sha256")}
+    # The registered input proves the requested molecule; the runtime evidence proves execution.
+    run["result_binding"] = ("VERIFIED_EXECUTION" if evidence["status"] == "INDEPENDENTLY_REVIEWED"
+                             else "HISTORICAL_SOURCE_RECORDS" if run["provenance"] == "ORIGINAL_INPUT_VERIFIED"
+                             else "INPUT_ONLY_OUTPUT_PROVENANCE_REQUIRED")
+    return specification
+
+
 def prepare(conn,rid,files,kind):
     study=research_management.lookup(conn,rid)
-    p=m2_historical_assets.project(conn,rid)
     context=json_doc(files["prediction-import.json"]) if "prediction-import.json" in files else {}
     require(isinstance(context,dict) and context.get("kind",kind)==kind,"PREDICTION_IMPORT_KIND_MISMATCH")
     if kind not in ("historical_d2","boltz_native"):
         raise ValueError("UNSUPPORTED_PREDICTION_ADAPTER")
     try:
-        runs=(parse_d2 if kind=="historical_d2" else parse_native)(files,context,[512*1024**2])
-        if kind=="historical_d2":verify_sdf_identities(runs,files)
+        if kind == "historical_d2":
+            p=m2_historical_assets.project(conn,rid)
+            runs=parse_d2(files,context,[512*1024**2])
+            verify_sdf_identities(runs,files)
+        else:
+            from ..scientific.m22_native_provenance import trusted_receipt_hashes
+            _, options, constructs=m2_packages.available(conn,rid)
+            p={"constructs":constructs,"molecules":[{**m,"label":m["name"],"canonical_isomeric_smiles":m["smiles"]}
+                                                    for m in options.values()]}
+            selected = _registered_manifest(conn,rid,files)
+            native_files = files
+            if selected and "template.cif" in files:
+                require(selected["member_hashes"].get("template.cif") == sha(files["template.cif"]),
+                        "NATIVE_PACKAGE_MEMBER_MISMATCH")
+                native_files = {name:raw for name,raw in files.items() if name != "template.cif"}
+            runs=parse_native(native_files, context, [512*1024**2], research_id=rid,
+                              reviewed_receipts=trusted_receipt_hashes())
         structures=sorted({r["smiles"] for r in runs if r.get("smiles")})
         chem=cpu_molecule_library.worker({"op":"inspect","smiles":structures},45)["profiles"] if structures else {}
         for r in runs:
-            _bind(r,study,p,chem)
+            specification = _native_specification(conn,rid,r,files,context,selected) if kind == "boltz_native" else None
+            _bind(r,study,p,chem,specification=specification)
             r["research_id"]=str(rid)
             r["import_signature"]=digest([str(rid),r["adapter"],r["external_job_id"],r["sequence_sha256"],r["full_inchikey"],r["artifacts"]])
         return runs,chem
@@ -172,6 +251,12 @@ def _register_poses(conn,rid,r,signature):
                  "selected_index":r["selected_index"],"label":r["ligand_name"],"artifacts":artifacts,
                  "mapping":mapping,"coverage":coverage,"format":"pdb" if d2 else "cif","protein_chain":item.get("receptor_chain"),
                  "external_job_id":r["external_job_id"],"prediction_signature":signature,"provenance":"HISTORICAL_IMPORT"}
+        if not d2:
+            from ..scientific.m22_native_geometry import fields
+            payload.update(fields(r, item))
+            payload["canonical_isomeric_smiles"] = r.get("smiles")
+            if item.get("ligand_sdf_sha256"):
+                artifacts["ligand"] = item["ligand_sdf_sha256"]
         if d2:
             payload["ligand_instance"]={"chain":"B","resname":"LIG","resseq":1,"insertion_code":"","model":1}
         saved=ticket(conn,rid,POSE,digest([signature,item["layer"],item["sample_index"],item["coordinates_sha256"]]),payload)[0]
@@ -193,6 +278,14 @@ def commit(conn,rid,files,kind,preview):
         existing=conn.execute("SELECT metadata FROM input_batches WHERE research_id=%s AND kind=%s AND content_sha256=%s",(rid,RUN,key)).fetchone()
         if existing:
             stored.append(qualified_read(existing["metadata"]));continue
+        require(r.get("result_binding") != "INPUT_ONLY_OUTPUT_PROVENANCE_REQUIRED",
+                "NATIVE_MATCHING_EXECUTION_EVIDENCE_REQUIRED")
+        if r["adapter"] == "BOLTZ_NATIVE_V1":
+            from .m22_validation import reserve
+            amounts = {"run":1, "pose":len(r["poses"]),
+                       "molecule":int(bool(r.get("smiles") and not r["molecule_id"])),
+                       "construct":int(bool(r["sequence"] and not r["construct_id"] and r["canonical_start"]))}
+            reserve(conn,rid,"native_registration",key,{k:v for k,v in amounts.items() if v})
         if r["adapter"]=="BOLTZ_NATIVE_V1" and r.get("smiles") and not r["molecule_id"]:
             r["molecule_id"]=_register_native_identity(conn,rid,r,r["artifacts"]["input_yaml"])
         if r["adapter"]=="BOLTZ_NATIVE_V1" and r["sequence"] and not r["construct_id"] and r["canonical_start"]:

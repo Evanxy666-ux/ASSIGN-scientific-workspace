@@ -7,7 +7,7 @@ import type {BindingRunSource} from './binding-overlay';
 import './binding-viewers.css';
 
 type Entry={id:string;job_id:string;method:string;pose_id:string;left_pose:string;right_pose:string;pose_ids:string[];
-  threshold:number|null;layer?:string;source_selected_pose_id?:string;status:string};
+  threshold:number|null;workflow_version?:string;pose_labels?:Record<string,string>;layer?:string;source_selected_pose_id?:string;status:string};
 type Catalog={jobs:Entry[];pairs:Entry[];groups:Entry[];analyses:Entry[]};
 type Change={parent:string;derivative:string;ratio:number|null;lost:number[];gained:number[]};
 type Side={pose_id:string;label:string;only:number[];retention_ratio:number|null};
@@ -50,8 +50,9 @@ function ContactPanel({base,names,runs,t,en,revision,study}:{study:string}&Props
     get<Catalog>(root,ctrl.signal).then(v=>{if(!ctrl.signal.aborted){setCatalog(v);setError('');}})
       .catch(e=>{if(!ctrl.signal.aborted)setError(explain(e,en));});return ()=>ctrl.abort();
   },[root,revision,en]);
-  const jobs=Array.from(new Set((catalog?.pairs||[]).map(r=>r.job_id))).filter(Boolean);
+  const jobs=Array.from(new Set([...(catalog?.pairs||[]).map(r=>r.job_id),...(catalog?.analyses||[]).filter(r=>r.method==='NEW_PLIP').map(r=>r.job_id)])).filter(Boolean);
   const job=jobs.includes(jobId)?jobId:jobs[0];
+  const selectedJob=catalog?.jobs.find(j=>j.id===job),nativeJob=selectedJob?.workflow_version==='assign.native-method-task.v1';
   const threshold=method===DIST?Number(rawThreshold):null;
   // Use the registered run–pose link, including all imported samples. Ambiguous or unknown Seed has no numeric match.
   const poseSeeds=new Map<string,Set<number|null>>();
@@ -71,7 +72,7 @@ function ContactPanel({base,names,runs,t,en,revision,study}:{study:string}&Props
   const seeds=Array.from(new Set(runs.flatMap(r=>typeof r.seed==='number'&&Number.isInteger(r.seed)?[r.seed]:[]))).sort((a,b)=>a-b);
   const matching=(catalog?.pairs||[]).filter(r=>r.job_id===job&&r.method===method&&r.threshold===threshold);
   const seedMatch=(r:Entry,n:string)=>seedOf(r.left_pose)!==null&&String(seedOf(r.left_pose))===n&&String(seedOf(r.right_pose))===n;
-  const rows=matching.filter(r=>seedMatch(r,seed));
+  const rows=nativeJob?matching:matching.filter(r=>seedMatch(r,seed));
   const savedSeeds=seeds.filter(n=>matching.some(r=>seedMatch(r,String(n))));
   const all=Array.from(new Set(rows.flatMap(r=>[r.left_pose,r.right_pose])));
   const requested=new Set(selection.split(',').filter(Boolean));
@@ -102,7 +103,7 @@ function ContactPanel({base,names,runs,t,en,revision,study}:{study:string}&Props
   },[root,xmlChoice,en]);
   const saved=data?.key===key?data:null;
   const group=saved?.group,layer=group?.layers.find(l=>l.threshold===threshold);
-  const name=(id:string)=>names[id]||id.slice(0,8);
+  const name=(id:string)=>names[id]||selectedJob?.pose_labels?.[id]||id.slice(0,8);
   const record=(a:string,b:string)=>available.find(p=>(p.left_pose===a&&p.right_pose===b)||(p.left_pose===b&&p.right_pose===a));
   const cell=(a:string,b:string)=>{
     if(!layer||!group)return;
@@ -125,13 +126,13 @@ function ContactPanel({base,names,runs,t,en,revision,study}:{study:string}&Props
   const perPage=24,pages=Math.max(1,Math.ceil(visible.length/perPage)),index=Math.min(page,pages-1);
   const left=pair&&(pair.left.pose_id===a?pair.left:pair.right);
   const right=pair&&(pair.right.pose_id===b?pair.right:pair.left);
-  const newPlip=(catalog?.analyses||[]).filter(x=>x.method==='NEW_PLIP'&&x.job_id===job&&String(seedOf(x.source_selected_pose_id||x.pose_id))===seed);
+  const newPlip=(catalog?.analyses||[]).filter(x=>x.method==='NEW_PLIP'&&x.job_id===job&&(nativeJob||String(seedOf(x.source_selected_pose_id||x.pose_id))===seed));
   const currentXml=newPlip.some(r=>r.id===xmlChoice)?xml:null;
   return <section className="bp-contacts" aria-label={t('残基比较','Residue comparison')}>
     <div className="bp-contact-tools">
-      {!!seeds.length&&<label>Seed <select aria-label="Seed" value={seed} onChange={e=>chooseSeed(e.target.value)}>{!seeds.includes(Number(seed))&&<option value={seed}>{seed}</option>}{seeds.map(n=><option key={n} value={n}>{n}</option>)}</select></label>}
+      {!nativeJob&&!!seeds.length&&<label>Seed <select aria-label="Seed" value={seed} onChange={e=>chooseSeed(e.target.value)}>{!seeds.includes(Number(seed))&&<option value={seed}>{seed}</option>}{seeds.map(n=><option key={n} value={n}>{n}</option>)}</select></label>}
       {jobs.length>1&&<label>{t('分析任务','Analysis job')} <select value={job} onChange={e=>{setJobId(e.target.value);setSelection('');setChoice('');}}>{jobs.map(id=><option key={id} value={id}>{t('分析','Analysis')} · {id.slice(0,8)}</option>)}</select></label>}
-      <label>{t('方法','Method')} <select aria-label={t('方法','Method')} value={method} onChange={e=>{setMethod(e.target.value);setChoice('');setXmlChoice('');}}><option value={DIST}>{t('重原子最短距离','Heavy-atom distance')}</option><option value={PLIP}>{t('历史 PLIP','Historical PLIP')}</option></select></label>
+      <label>{t('方法','Method')} <select aria-label={t('方法','Method')} value={method} onChange={e=>{setMethod(e.target.value);setChoice('');setXmlChoice('');}}><option value={DIST}>{t('重原子最短距离','Heavy-atom distance')}</option><option value={PLIP}>{nativeJob?'PLIP':t('历史 PLIP','Historical PLIP')}</option></select></label>
       {method===DIST&&<label>{t('距离阈值','Distance threshold')} <select aria-label={t('距离阈值','Distance threshold')} value={rawThreshold} onChange={e=>setThreshold(e.target.value)}>{[3.5,4,4.5,5].map(n=><option key={n} value={String(n)}>{n.toFixed(1)} Å</option>)}</select></label>}
       <label>{t('比较范围','Comparison scope')} <select aria-label={t('比较范围','Comparison scope')} value={grouped?'group':'pair'} onChange={e=>setScope(e.target.value)}><option value="pair">{t('两两共同范围','Pairwise scope')}</option>{groupRow&&<option value="group">{t('四方共同范围','Four-member common scope')}</option>}</select></label>
       {!!all.length&&<details className="bp-members"><summary>{t('比较对象','Structures')} · {members.length}/{all.length}</summary><div>
@@ -141,10 +142,10 @@ function ContactPanel({base,names,runs,t,en,revision,study}:{study:string}&Props
     </div>
     {error&&<p role="alert">{error}</p>}
     {!saved&&!!available.length&&!error&&<p role="status">{t('读取已保存的比较','Loading saved comparisons')}</p>}
-    {!available.length&&catalog&&<div role="status"><p>{seeds.length?t('当前 Seed 没有已保存的对应比较。','No saved comparison for the selected seed.')+' · Seed '+seed:t('当前选择没有已登记的可比结果。','No registered comparison for this selection.')}</p>
+    {!available.length&&catalog&&<div role="status"><p>{!nativeJob&&seeds.length?t('当前 Seed 没有已保存的对应比较。','No saved comparison for the selected seed.')+' · Seed '+seed:t('当前选择没有已登记的可比结果。','No registered comparison for this selection.')}</p>
       {savedSeeds.filter(n=>String(n)!==seed).map(n=><button type="button" key={n} onClick={()=>chooseSeed(String(n))}>{t('查看已有结果','View saved results')} · Seed {n}</button>)}</div>}
     {!!available.length&&<div className="bp-residue-layout">
-      <div className="bp-heatmap" data-testid="residue-heatmap"><table aria-label={t('Jaccard 热力图','Jaccard heatmap')}><caption>Jaccard · Seed {seed} · {grouped?t('四方共同范围','Four-member common scope'):t('两两共同范围','Pairwise scope')}</caption>
+      <div className="bp-heatmap" data-testid="residue-heatmap"><table aria-label={t('Jaccard 热力图','Jaccard heatmap')}><caption>Jaccard · {nativeJob?t('所选构象','Selected poses'):'Seed '+seed} · {grouped?t('四方共同范围','Four-member common scope'):t('两两共同范围','Pairwise scope')}</caption>
         <thead><tr><th scope="col">{t('构象','Pose')}</th>{members.map(id=><th key={id} scope="col">{name(id)}</th>)}</tr></thead><tbody>
           {members.map(x=><tr key={x}><th scope="row">{name(x)}</th>{members.map(y=>{
             const r=record(x,y),v=grouped?cell(x,y):r?saved?.pairs[r.id]:undefined;

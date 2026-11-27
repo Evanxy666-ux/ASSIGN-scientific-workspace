@@ -1,6 +1,7 @@
 """Execute one fully qualified selected pose after a durable, environment-budgeted claim."""
 import json
 import re
+import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import UUID
@@ -30,7 +31,7 @@ def verify_output(pose, local_map, preflight, directory, raw):
     xml = (directory/"report.xml").read_bytes()
     strict.require(ev["status"]=="PASS" and ev["provenance"]=="REAL_COMPUTED" and ev["scope"]==m1_plip.SCOPE and
                    ev["method_version"]==m1_plip.METHOD and ev["request_sha256"]==preflight["request_sha256"]==strict.sha(raw)
-                   and ev["input_sha256"]["structure"]==pose["artifacts"]["structure"]
+                   and ev["input_sha256"]["structure"]==pose["artifacts"]["coordinates" if pose.get("source_type") == "M2_STANDARD_BOLTZ" else "structure"]
                    and ev["input_sha256"]["ligand_sdf"]==pose["artifacts"]["ligand"]
                    and ev["tool_sha256"]["interpreter"]==preflight["interpreter"]
                    and ev["tool_sha256"]["entrypoint"]==preflight["worker"] and
@@ -64,14 +65,21 @@ def run_one(db, rid, job, poses):
     from . import m2_analysis_jobs as jobs
     base = {"method":METHOD,"status":"RESTRICTED","execution_verified":False}
     with db.transaction() as c:
-        registered_job = owned(c,rid,UUID(str(job["id"])),jobs.JOB)
+        job_kind = jobs.native.KIND if job.get("workflow_version") == jobs.native.VERSION else jobs.JOB
+        registered_job = owned(c, rid, UUID(str(job["id"])), job_kind)
+        native = registered_job.get("workflow_version") == jobs.native.VERSION
         actual = [str(p["id"]) for p in poses]
-        strict.require(sorted(actual)==sorted(registered_job["pose_ids"]),"PLIP_JOB_SCOPE_MISMATCH")
+        if native:
+            strict.require(len(actual) == 1 and set(actual) <= set(registered_job["pose_ids"])
+                           and jobs.science.PLIP in registered_job["methods"], "PLIP_JOB_SCOPE_MISMATCH")
+        else:
+            strict.require(sorted(actual)==sorted(registered_job["pose_ids"]),"PLIP_JOB_SCOPE_MISMATCH")
         inputs = [predictions.pose(c,rid,p) for p in actual]
-        strict.require(all(p["research_id"]==str(rid) and p.get("seed")==registered_job["seed"] for p in inputs),
+        strict.require(all(p["research_id"]==str(rid) and (native or p.get("seed")==registered_job["seed"]) for p in inputs),
                        "PLIP_JOB_SCOPE_MISMATCH")
         identities = {m["id"]:m for m in history.project(c,rid)["molecules"]}
-        runs={r["pose_id"]:r for r in (owned(c,rid,UUID(str(i)),predictions.RUN) for i in registered_job.get("run_ids",[]))}
+        registered_runs = [owned(c,rid,UUID(str(i)),predictions.RUN) for i in registered_job.get("run_ids",[])]
+        runs = {p["pose_id"]: r for r in registered_runs for p in r["poses"] if p.get("pose_id")}
         ordered=sorted(inputs,key=lambda p:(p.get("role")!="PREDICTED_REFERENCE",len(p.get("mapping",[])),str(p.get("molecule_id")),p["id"]))
 
     assessments = []
@@ -104,14 +112,23 @@ def run_one(db, rid, job, poses):
         started=False
         try:
             molecule=identities.get(pose["molecule_id"],{})
+            if native:
+                strict.require(pose.get("qualifications", {}).get("plip") == "REQUIRES_STRICT_REVIEW", "POSED_SDF_REQUIRED")
             strict.resource_preflight(PLATFORM_ROOT)
             derived_sdf=None
             if structure_stage:
                 pose,payload,positions,derived_sdf=stage.from_selected(pose,molecule,get_blob)
                 pose.update(source_run_id=parent_run,parent_run_id=parent_run)
             else:
-                payload,positions=strict.prepare(pose,molecule,get_blob(pose["artifacts"]["structure"]),
-                                                get_blob(pose["artifacts"]["ligand"]))
+                if native:
+                    from .cpu_molecule_library import catalog
+                    strict.require(pose.get("qualifications", {}).get("plip") == "REQUIRES_STRICT_REVIEW",
+                                   "POSED_SDF_REQUIRED")
+                    with db.transaction() as conn:
+                        item = catalog(conn, rid).get(pose["molecule_id"], {})
+                    molecule = {**item, "canonical_isomeric_smiles": item.get("smiles")}
+                coords = pose["artifacts"]["coordinates" if native else "structure"]
+                payload,positions=strict.prepare(pose,molecule,get_blob(coords),get_blob(pose["artifacts"]["ligand"]))
             raw=json.dumps(payload,ensure_ascii=False).encode()
             strict.require(len(raw)<=5_000_000,"PLIP_INPUT_TOO_LARGE")
             with TemporaryDirectory(dir=PLATFORM_ROOT,prefix="m2-plip-") as work:
@@ -145,7 +162,7 @@ def run_one(db, rid, job, poses):
                     "pose_id":pose["id"],"source_run_id":parent_run,"parent_run_id":parent_run,"layer":level,
                     "source_selected_pose_id":original["id"] if structure_stage else None,"affinity_association":pose.get("affinity_association"),
                     "started":True,"execution_verified":True,"xml_sha256":doc["xml_sha256"],"input_reviews":assessments}
-        except (ValueError,KeyError,TypeError,OSError,RuntimeError,HTTPException) as exc:
+        except (ValueError,KeyError,TypeError,OSError,RuntimeError,HTTPException,subprocess.TimeoutExpired) as exc:
             code=reason(exc)
             assessments.append({"pose":pose.get("id",original["id"]),"source_selected_pose_id":original["id"],"layer":level,"reason":code,"started":started})
             if started:

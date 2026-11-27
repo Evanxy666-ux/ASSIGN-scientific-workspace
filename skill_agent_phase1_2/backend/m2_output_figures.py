@@ -29,6 +29,7 @@ def fig(title, caption, columns, rows, mode="bars"):
 def build(snapshot, pairs, groups):
     runs=snapshot["runs"]
     labels={p["pose_id"]:r["ligand_name"] for r in runs for p in r["poses"] if p.get("pose_id")}
+    labels.update({p["pose_id"]:p["label"] for p in snapshot.get("experimental_references",[])})
     molecules={r["full_inchikey"]:r["ligand_name"] for r in runs}
     roles={r["ligand_name"]:r["role"] for r in runs}
     figures={}

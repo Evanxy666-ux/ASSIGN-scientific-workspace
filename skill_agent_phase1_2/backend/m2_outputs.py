@@ -31,6 +31,8 @@ MIME={"pdf":"application/pdf","html":"text/html; charset=utf-8","json":"applicat
 
 class Select(StrictModel):
     run_ids:list[UUID]|None=Field(default=None,min_length=1,max_length=24)
+    experimental_pose_id:UUID|None=None
+    frame_id:UUID|None=None
 
 
 def encode(value):
@@ -41,7 +43,7 @@ def public(meta):
     return {k:meta[k] for k in ("id","snapshot_sha256","run_count","figure_count","figures","reports","study","version")}
 
 
-def capture(c,rid,selection):
+def capture(c,rid,selection,experimental_pose_id=None,frame_id=None):
     study=lookup(c,rid)
     if selection:
         ids=[str(i) for i in selection]
@@ -51,10 +53,31 @@ def capture(c,rid,selection):
     if not runs or len(runs)>24:raise HTTPException(422,"SELECT_ONE_TO_24_REGISTERED_PREDICTION_RUNS")
     runs=sorted((predictions.qualified_read(r) for r in runs),key=lambda r:r["id"])
     poses={p["pose_id"] for r in runs for p in r["poses"]}
+    reference = None
+    if bool(experimental_pose_id) != bool(frame_id):
+        raise HTTPException(422, "EXPERIMENTAL_REFERENCE_AND_SAVED_FRAME_REQUIRED")
+    if experimental_pose_id:
+        if not selection or any(r["adapter"] != "BOLTZ_NATIVE_V1" for r in runs):
+            raise HTTPException(422, "EXPLICIT_NATIVE_RUN_SELECTION_REQUIRED")
+        pid = str(experimental_pose_id)
+        pose = owned(c, rid, experimental_pose_id, m2_alignment.contact.POSE)
+        if pose.get("source_type") != "EXPERIMENTAL_COMPLEX":
+            raise HTTPException(422, "EXPERIMENTAL_REFERENCE_REQUIRED")
+        member = m2_alignment.source(c, rid, pid, study)
+        reference = {"pose_id": pid, "source_type": "EXPERIMENTAL_COMPLEX", **{k:member[k] for k in (
+            "label", "accession", "species", "ligand_inchikey", "source_sha256", "ligand_sha256", "mapping_evidence")}}
+        poses.add(pid)
     molecules={r.get("molecule_id") for r in runs if r.get("molecule_id")}
     constructs={r.get("construct_id") for r in runs if r.get("construct_id")}
     a=m2_historical_assets.project(c,rid)
     frames=[v for v in m2_alignment.snapshots(c,rid) if v.get("coordinates") and set(v["coordinates"])<=poses]
+    if reference:
+        frames = [f for f in frames if f["id"] == str(frame_id) and reference["pose_id"] in f["coordinates"]
+                  and len(f["coordinates"]) >= 2 and any(f["inputs"][p].get("source_type") == "M2_STANDARD_BOLTZ" for p in f["coordinates"])]
+        if len(frames) != 1:
+            raise HTTPException(422, "EXACT_NATIVE_EXPERIMENTAL_FRAME_REQUIRED")
+        for h in [frames[0]["metrics_sha256"], *frames[0]["coordinates"].values()]:
+            get_blob(h)
     frames=sorted(frames,key=lambda v:v["id"])
     by_frame={v["id"]:v for v in frames}
     captures=[]
@@ -77,15 +100,37 @@ def capture(c,rid,selection):
                      and v.get('source_run_id') in {r['id'] for r in runs} and v.get('source_selected_pose_id') in poses)],
           "pairs":[v for v in records(c,rid,"M2_CONTACT_PAIR") if {v["left_pose"],v["right_pose"]}<=poses],
           "groups":[v for v in records(c,rid,"M2_CONTACT_GROUP") if v["pose_ids"] and set(v["pose_ids"])<=poses]}
+    if reference:
+        from . import m22_native_analysis as native
+        pid = reference["pose_id"]
+        pair_rows = [p for p in snap["pairs"] if pid in (p["left_pose"], p["right_pose"])
+                     and {p["left_pose"],p["right_pose"]} <= set(frames[0]["coordinates"])]
+        if not pair_rows:
+            raise HTTPException(422, "SAVED_NATIVE_EXPERIMENTAL_COMPARISON_REQUIRED")
+        evidence = {}
+        for row in pair_rows:
+            doc = json.loads(get_blob(row["artifact_hash"]))
+            side = next((doc[k] for k in ("left","right") if doc[k]["pose_id"] == pid), None)
+            method = row["method"]
+            if method not in evidence:
+                result = native.experimental_result(c, rid, pid, method)
+                evidence[method] = {"id": result["id"], "method": method, "artifact_hash": result["result_sha256"],
+                                    "source_review": result["source_review"]}
+            if not side or side["analysis_id"] != evidence[method]["id"] or evidence[method]["artifact_hash"] not in doc["input_hashes"]:
+                raise HTTPException(409, "EXPERIMENTAL_COMPARISON_BINDING_CHANGED")
+        snap["pairs"] = [p for p in snap["pairs"] if pid not in (p["left_pose"],p["right_pose"]) or p in pair_rows]
+        snap["experimental_references"] = [reference]
+        snap["experimental_results"] = sorted(evidence.values(), key=lambda a:a["id"])
+        snap["version"] = "assign.m2.2.mixed-outputs.v1"
     for k in ("evidence","lineage","results","pairs","groups","constructs","molecules"):snap[k].sort(key=lambda v:v["id"])
     return snap
 
 
-def freeze(c,rid,selection):
+def freeze(c,rid,selection,experimental_pose_id=None,frame_id=None):
     grant=os.environ.get("ASSIGN_M2_VALIDATION_PROFILE","product")
     if grant=="production":grant="formal"
     c.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",("m2:report/"+grant,))
-    snap=capture(c,rid,selection)
+    snap=capture(c,rid,selection,experimental_pose_id,frame_id)
     data=encode(snap);key=sha(data)
     hit=c.execute("SELECT metadata FROM input_batches WHERE research_id=%s AND kind=%s AND content_sha256=%s LIMIT 1",
                   (rid,KIND,key)).fetchone()
@@ -99,6 +144,8 @@ def freeze(c,rid,selection):
                         "FROM input_batches WHERE kind=%s AND metadata->>'validation_grant'=%s",(KIND,grant)).fetchone()
         if prior["figs"]+count>10 or prior["snaps"]+1>1:
             raise HTTPException(409,"M2_VALIDATION_REPORT_BUDGET_EXHAUSTED")
+    from .m22_validation import reserve
+    reserve(c, rid, "report", key, {"snapshot": 1, "report_files": 8, "figures": count}, durable=True)
     started=time.monotonic();stored={};images=[]
     for name,spec in specs.items():
         if time.monotonic()-started>270:raise HTTPException(409,"FIGURE_PACKAGE_TIME_BUDGET")
@@ -125,7 +172,7 @@ def freeze(c,rid,selection):
             files[lang][kind]={"html":put_blob(reports.html_doc(title,note,tables,display,lang,key)),
                         "pdf":put_blob(report_pdf(title,note,tables,lang,"Snapshot SHA-256 · "+key,display,snapshot_footer=True))}
     put_blob(data)
-    row=ticket(c,rid,KIND,key,{"version":VERSION,"study":snap["study"],"snapshot_sha256":key,
+    row=ticket(c,rid,KIND,key,{"version":snap["version"],"study":snap["study"],"snapshot_sha256":key,
                      "run_count":len(snap["runs"]),"figures":stored,"reports":files,"figure_count":count,
                      "validation_grant":grant})[0]
     return public(row)
@@ -147,6 +194,8 @@ def package(meta):
         for lang,types in meta["reports"].items():
             for kind,formats in types.items():
                 for fmt,h in formats.items():archive.writestr("reports/"+lang+"/"+kind+"."+fmt,get_blob(h))
+        for row in snap.get("experimental_results", []):
+            archive.writestr("evidence/experimental-results/"+row["id"]+".json", get_blob(row["artifact_hash"]))
         for kind in ("results","pairs","groups","alignments"):
             for obj in snap[kind]:
                 h=obj.get("artifact_hash") or obj["metrics_sha256"]
@@ -163,7 +212,7 @@ def router(db,mutate):
 
     @api.post("")
     async def create(rid:UUID,body:Select,request:Request):
-        return await mutate(request,lambda c:freeze(c,rid,body.run_ids))
+        return await mutate(request,lambda c:freeze(c,rid,body.run_ids,body.experimental_pose_id,body.frame_id))
 
     @api.get("")
     def index(rid:UUID):

@@ -54,7 +54,10 @@ def run_card(row):
             iptm = metrics.get("iptm")
     return dict(fields(row, "id", "molecule_id", "construct_id", "full_inchikey", "ligand_name", "role",
                        "sequence_sha256", "comparison_protocol", "seed", "selected_index", "pose_id",
-                       "adapter", "confidence_scope", "unit_qualification"),
+                       "adapter", "confidence_scope", "unit_qualification", "requested_seed", "executed_seed",
+                       "verified_result_seed", "version_evidence"),
+                execution_source=(row.get("execution_evidence") or {}).get("status"),
+                execution_receipt_sha256=(row.get("execution_evidence") or {}).get("receipt_sha256"),
                 concentration=row["affinity"].get("ic50_like_nm"), raw_value=raw.get("affinity_pred_value"),
                 probability=raw.get("affinity_probability_binary"), iptm=iptm,
                 comparison=(row.get("qualifications") or {}).get("comparison"))

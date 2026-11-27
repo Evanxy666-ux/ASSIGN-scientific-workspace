@@ -139,7 +139,7 @@ def file_ref(files, name):
     return files[name]
 
 
-def parse_native(files, context, budget):
+def parse_native(files, context, budget, *, research_id=None, reviewed_receipts=()):
     docs = context.get("source_records", {})
     job = context.get("job_id")
     yaml_names = [k for k in files if k.lower().endswith((".yaml",".yml"))]
@@ -189,6 +189,13 @@ def parse_native(files, context, budget):
                 require(bool(atoms) and all(all(math.isfinite(float(a["cartn_"+c])) for c in "xyz") for a in atoms),"INVALID_NATIVE_COORDINATES")
                 models[idx]={"sample_index":idx,"coordinates_sha256":sha(blob),"atom_count":len(atoms)}
                 if yaml:
+                    from .m22_native_geometry import capture
+                    try:
+                        models[idx]["coordinate_binding"] = capture(atoms, yaml)
+                    except (TypeError, KeyError, ValueError) as exc:
+                        code = str(exc)
+                        models[idx]["coordinate_binding"] = {"restriction": code if re.fullmatch("[A-Z0-9_]{1,96}", code)
+                                                             else "NATIVE_MAPPING_EVIDENCE_INCOMPLETE"}
                     from .m1_plip import AA
                     receptor={}
                     for atom in atoms:
@@ -206,23 +213,21 @@ def parse_native(files, context, budget):
             read_arrays(blob,budget);hashes["pre_affinity"]=sha(blob)
         elif base.endswith((".cif",".npz")) or (base.startswith(("affinity_","confidence_")) and base.endswith(".json")):
             raise ValueError("UNBOUND_NATIVE_RESULT_MEMBER")
+    from .m22_native_geometry import bound_sdfs
+    bound_sdfs(files, context, models)
     require(models or raw_affinity or scores,"NATIVE_RESULT_REQUIRED")
     if yaml_names:hashes["input_yaml"]=sha(files[yaml_names[0]])
-    runtime=context.get('runtime_receipt_member')
-    if runtime:
-        raw=file_ref(files,runtime)
-        receipt=json_doc(raw)
-        require(receipt.get('schema')=='assign.external-runtime-receipt.v1' and receipt.get('external_job_id')==job
-                and receipt.get('status')=='COMPLETED' and isinstance(receipt.get('loaded_boltz_version'),str)
-                and hashes.get('input_yaml') and hashes.get('affinity')
-                and receipt.get('input_yaml_sha256')==hashes['input_yaml'] and receipt.get('affinity_output_sha256')==hashes['affinity'],
-                'RUNTIME_RECEIPT_NOT_BOUND_TO_RESULT')
-        version=receipt['loaded_boltz_version']
-        hashes['runtime_receipt']=sha(raw)
+    from .m22_native_provenance import read_evidence
+    evidence = read_evidence(files, context, job, hashes, research_id=research_id, reviewed=reviewed_receipts)
+    version = evidence["verified_model_version"]
+    if evidence.get("receipt_sha256"):
+        hashes["runtime_receipt"] = evidence["receipt_sha256"]
     return [{"external_job_id":job,"catalog_alias":job,"adapter":"BOLTZ_NATIVE_V1","accession":accession,"species":species,
-             "model_version":version,"requested_model_version":requested_version,"version_evidence":"SOURCE_RUNTIME_RECEIPT" if runtime else "SOURCE_REQUESTED" if docs else "UNKNOWN",
+             "model_version":version,"requested_model_version":requested_version,"version_evidence":"SOURCE_RUNTIME_RECEIPT" if version else "SOURCE_REQUESTED" if docs else "UNKNOWN",
              "canonical_start": start,"sequence_sha256":seq_hash,"sequence":sequence,"full_inchikey":key,
-             "smiles":yaml["smiles"] if yaml else None,"seed":None,"selected_index":None,
+             "smiles":yaml["smiles"] if yaml else None,"seed":evidence["verified_result_seed"],"selected_index":None,
+             "requested_seed":evidence["requested_seed"],"executed_seed":evidence["executed_seed"],
+             "verified_result_seed":evidence["verified_result_seed"],"execution_evidence":evidence,
              "affinity":affinity(raw_affinity,version),"confidence":{str(k):v for k,v in scores.items()},"confidence_scope":"STRUCTURE_STAGE_SAMPLE","array_schema":arrays,
              "poses":[dict(v,layer="STRUCTURE_STAGE",affinity_association="RUN_ONLY") for _,v in sorted(models.items())],
              "artifacts":hashes,"provenance":"ORIGINAL_INPUT_VERIFIED" if yaml and docs else "PARTIAL_RUN_PROVENANCE",

@@ -82,9 +82,16 @@ def source(c,rid,pid,study):
     checked(pose.get("accession")==study["target_accession"] and pose.get("ligand_inchikey"),"ALIGNMENT_TARGET_OR_IDENTITY_MISMATCH")
     fmt="mmcif" if art.get("coordinates") else "pdb"
     structure_sha=art.get("coordinates") or art["structure"]
+    native = pose.get("source_type") == "M2_STANDARD_BOLTZ"
     if pose.get("scope_type")=="M2_PREDICTION":
-        checked(pose.get("source_type")=="M2_HISTORICAL_D2" and pose.get("layer")=="SELECTED_AFFINITY_SAMPLE_RECONSTRUCTED_COMPLEX"
-                and pose.get("mapping") and pose.get("species","").casefold()==study["species"].casefold(),"ALIGNMENT_POSE_NOT_QUALIFIED")
+        if native:
+            checked(pose.get("geometry_qualification") == "QUALIFIED" and pose.get("layer") == "STRUCTURE_STAGE"
+                    and pose.get("native_review_version") == "assign.native-input-instance.v1",
+                    "NATIVE_ALIGNMENT_MAPPING_UNVERIFIED")
+        else:
+            checked(pose.get("source_type")=="M2_HISTORICAL_D2" and pose.get("layer")=="SELECTED_AFFINITY_SAMPLE_RECONSTRUCTED_COMPLEX",
+                    "ALIGNMENT_POSE_NOT_QUALIFIED")
+        checked(pose.get("mapping") and pose.get("species","").casefold()==study["species"].casefold(),"ALIGNMENT_POSE_NOT_QUALIFIED")
         li=pose["ligand_instance"]
         spec={"model":li["model"],"ligand":{"chain":li["chain"],"auth_seq_id":li["resseq"],"insertion_code":li.get("insertion_code",""),"resname":li["resname"]},
               "mapping":pose["mapping"],"receptor_chain":pose["protein_chain"]}
@@ -102,7 +109,8 @@ def source(c,rid,pid,study):
         mapping_evidence=review["manifest_sha256"]
     label=pose.get("label") or pose.get("ligand_name") or str(pid)
     return {"id":str(pid),"label":label,"role":role,"format":fmt,"source_sha256":structure_sha,
-            "scope_sha256":art["structure"],"ligand_sha256":art["ligand"],"ligand_inchikey":pose["ligand_inchikey"],
+            "scope_sha256":structure_sha if native else art["structure"],"ligand_sha256":art.get("ligand"),"ligand_inchikey":pose["ligand_inchikey"],
+            **({"source_type":pose["source_type"], "layer":pose["layer"]} if native else {}),
             "molecule_id":pose.get("molecule_id"),"construct_id":pose.get("construct_id"),"accession":pose["accession"],
             "species":study["species"],"seed":pose.get("seed"),"mapping_evidence":mapping_evidence,
             "receptor_chain":spec["receptor_chain"],"mapping":spec["mapping"],"model":spec["model"],"ligand":spec["ligand"]}
@@ -117,7 +125,7 @@ def inputs(c,rid):
     items=[]
     for row in records(c,rid,contact.POSE):
         try:
-            items.append(display_input(source(c,rid,row["id"],study)))
+            items.append({**display_input(source(c,rid,row["id"],study)), "source_type": row.get("source_type")})
         except HTTPException as exc:
             if exc.status_code!=422:
                 raise
@@ -133,7 +141,10 @@ def reserve(c,rid,request):
     checked((request.mode=="POCKET" and region in ids) or (request.mode!="POCKET" and region is None),"FROZEN_POCKET_SOURCE_REQUIRED")
     members={k:source(c,rid,k,study) for k in ids}
     d2=all(m["construct_id"] for m in members.values())
-    if d2:
+    native = any(m.get("source_type") == "M2_STANDARD_BOLTZ" for m in members.values())
+    if native:
+        checked(not request.spatial, "NATIVE_SPATIAL_METRICS_NOT_AUTHORIZED")
+    elif d2:
         checked(len({m["seed"] for m in members.values()})==1 and len({m["construct_id"] for m in members.values()})==1,"MATCHED_SEED_AND_CONSTRUCT_REQUIRED")
     proj=history.project(c,rid)
     mode=request.mode
@@ -193,7 +204,8 @@ def calculate(claim,members):
             raw=get_blob(m["source_sha256"])
             if len(raw)>16*1024**2:raise ValueError("ALIGNMENT_SOURCE_LIMIT")
             (folder/(key+".src")).write_bytes(raw)
-            (folder/(key+".sdf")).write_bytes(get_blob(m["ligand_sha256"]))
+            if m["ligand_sha256"]:
+                (folder/(key+".sdf")).write_bytes(get_blob(m["ligand_sha256"]))
         proc=subprocess.run(rdkit_command("skill_agent_phase1_2.scientific.m2_alignment_worker",tmp),cwd=PROJECT,
                             capture_output=True,timeout=300,env={**os.environ,"OPENBLAS_NUM_THREADS":"1","OMP_NUM_THREADS":"1","MKL_NUM_THREADS":"1"},
                             creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
@@ -233,7 +245,12 @@ def dispatch(db,rid,claim):
             if cached(c,rid,START,key):return {"status":"UNKNOWN","reason":"START_WITHOUT_TERMINAL_RECEIPT"}
             try:preflight()
             except ValueError as exc:raise HTTPException(409,str(exc)) from None
-            ticket(c,rid,START,key,dict(quota(c,claim),key=key,claim_id=claim["id"]))
+            quota_info = quota(c, claim)
+            if os.environ.get("ASSIGN_M22_ACCEPTANCE") and claim["spatial"]:
+                raise HTTPException(409, "M22_NEW_SPATIAL_METRICS_NOT_AUTHORIZED")
+            from .m22_validation import reserve as reserve_budget
+            reserve_budget(c, rid, "alignment", key, {claim["mode"].lower(): len(current)-1}, durable=True)
+            ticket(c,rid,START,key,dict(quota_info,key=key,claim_id=claim["id"]))
         try:
             doc=calculate(claim,current)
         except Exception as exc:

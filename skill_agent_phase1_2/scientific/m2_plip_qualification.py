@@ -20,16 +20,23 @@ def sha(raw):
 def prepare(pose, molecule, coordinates, sdf):
     from . import m2_contact_methods as methods, geometry_contacts as geometry
 
-    require(pose.get("scope_type") == "M2_PREDICTION" and pose.get("format") == "pdb" and
-            pose.get("source_type") == "M2_HISTORICAL_D2" and
-            pose.get("layer") == "SELECTED_AFFINITY_SAMPLE_RECONSTRUCTED_COMPLEX",
-            "PLIP_SELECTED_AFFINITY_COMPLEX_REQUIRED")
+    native = pose.get("source_type") == "M2_STANDARD_BOLTZ"
+    fmt = "mmcif" if native else "pdb"
+    if native:
+        require(pose.get("geometry_qualification") == "QUALIFIED" and pose.get("layer") == "STRUCTURE_STAGE"
+                and pose.get("qualifications", {}).get("plip") == "REQUIRES_STRICT_REVIEW",
+                "PLIP_NATIVE_EVIDENCE_REQUIRED")
+    else:
+        require(pose.get("source_type") == "M2_HISTORICAL_D2" and pose.get("format") == "pdb" and
+                pose.get("layer") == "SELECTED_AFFINITY_SAMPLE_RECONSTRUCTED_COMPLEX",
+                "PLIP_SELECTED_AFFINITY_COMPLEX_REQUIRED")
+    require(pose.get("scope_type") == "M2_PREDICTION", "PLIP_REGISTERED_IDENTITY_MISMATCH")
     require(molecule.get("id") == pose.get("molecule_id") and molecule.get("full_inchikey") and
             molecule["full_inchikey"] == pose.get("ligand_inchikey") and
             molecule.get("identity_hash") == pose.get("identity_hash") and
             molecule.get("canonical_isomeric_smiles"), "PLIP_REGISTERED_IDENTITY_MISMATCH")
     source = pose["artifacts"]
-    require(sha(coordinates) == source["structure"] == pose["coordinates_sha256"] and
+    require(sha(coordinates) == source["coordinates" if native else "structure"] == pose["coordinates_sha256"] and
             sha(sdf) == source["ligand"], "PLIP_SELECTED_COORDINATE_BINDING_FAILED")
     require(len(coordinates) <= 3_000_000 and len(sdf) <= 1_000_000, "PLIP_INPUT_TOO_LARGE")
     mapping = pose["mapping"]
@@ -47,7 +54,7 @@ def prepare(pose, molecule, coordinates, sdf):
     require(ordered == list(range(ordered[0], ordered[-1] + 1)), "PLIP_DISCONTIGUOUS_RECEPTOR")
     require(all(s["chain"] == pose["protein_chain"] for s in rows), "PLIP_RECEPTOR_CHAIN_MISMATCH")
     observed = list(dict.fromkeys((chain, n, ins) for model, kind, chain, n, ins, res, a
-                                  in geometry.atom_rows(coordinates, "pdb")
+                                  in geometry.atom_rows(coordinates, fmt)
                                   if kind == "ATOM" and chain == pose["protein_chain"] and model == 1))
     require(observed == [(s["chain"],s["auth_seq_id"],s["insertion_code"]) for s in rows],
             "PLIP_COORDINATE_COVERAGE_MISMATCH")
@@ -56,7 +63,7 @@ def prepare(pose, molecule, coordinates, sdf):
     require(li["model"] == 1 and not li.get("insertion_code"), "PLIP_LIGAND_INSTANCE_UNSUPPORTED")
     # The legacy worker indexes into a complete sequence. Index the genuine construct
     # locally, then convert proven author residue identities back to canonical positions.
-    payload = {"structure_format":"pdb","structure_text":coordinates.decode("ascii"),
+    payload = {"structure_format":fmt,"structure_text":coordinates.decode("utf-8"),
                "ligand_sdf":sdf.decode("utf-8"),"ligand_smiles":molecule["canonical_isomeric_smiles"],
                "protein_chain":review["receptor_chain"],"ligand_chain":li["chain"],
                "ligand_resname":li["resname"],"ligand_resseq":li["resseq"],

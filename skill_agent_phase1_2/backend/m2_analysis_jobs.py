@@ -12,7 +12,7 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response
 from pydantic import Field
 
 from . import cpu_contact_analyses as engine, m2_historical_assets as assets
-from . import m2_prediction_results as predictions
+from . import m2_prediction_results as predictions, m22_native_analysis as native
 from .config import PLATFORM_ROOT
 from .cpu_references import records
 from .cpu_research import owned, ticket
@@ -37,6 +37,17 @@ METHOD_VERSION = "assign.m2.contact-workflow.v1"
 class Select(StrictModel):
     run_ids: list[UUID] = Field(min_length=1, max_length=12)
     seed: int = Field(default=17, ge=0, le=2147483647, strict=True)
+    pose_ids: list[UUID] | None = Field(default=None, min_length=1, max_length=2)
+    reference_pose_id: UUID | None = None
+    methods: list[Literal["HEAVY_ATOM_DISTANCE","PLIP_CHEMICAL"]] | None = Field(default=None, min_length=1, max_length=2)
+
+
+def owned_job(c, rid, jid):
+    row = c.execute("SELECT metadata FROM input_batches WHERE research_id=%s AND id=%s AND kind=ANY(%s)",
+                    (rid, jid, [JOB, native.KIND])).fetchone()
+    if not row:
+        raise HTTPException(404, "RESEARCH_RECORD_NOT_FOUND")
+    return row["metadata"]
 
 
 def cached(c, rid, kind, key):
@@ -86,6 +97,9 @@ def claim(c, rid, job, pose, method, key):
                           "AND metadata->>'profile'=%s", (START, method, profile)).fetchone()["n"]
         if count >= (4 if method == science.DISTANCE else 1):
             raise ValueError("M2_VALIDATION_BUDGET_EXHAUSTED")
+    from .m22_validation import reserve
+    if method in (science.DISTANCE, "NEW_PLIP"):
+        reserve(c, rid, "contact-analysis", key, {"distance" if method == science.DISTANCE else "plip": 1}, durable=True)
     ticket(c, rid, START, key, {"method":method, "profile":profile, "job_id":job["id"], "pose_id":pose["id"]})
 
 
@@ -101,7 +115,7 @@ def cancelled(c,rid,job):
 
 
 def control(c,rid,jid,kind):
-    job = owned(c,rid,jid,JOB)
+    job = owned_job(c, rid, jid)
     c.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("m2:control/"+str(jid),))
     latest = latest_event(c,rid,job,(STOP,RESUME,END))
     metadata = latest.get("metadata", {})
@@ -115,7 +129,8 @@ def control(c,rid,jid,kind):
 
 def analysis(db,rid,job,pose,method):
     source=pose["artifacts"]
-    key=digest([METHOD_VERSION, str(rid), pose["id"], pose["prediction_signature"],source,method])
+    from .m22_native_preflight import contact_key
+    key = contact_key(METHOD_VERSION, rid, pose, method)
     with db.transaction() as c:
         hit=cached(c, rid, RESULT, key)
         if hit:
@@ -126,10 +141,13 @@ def analysis(db,rid,job,pose,method):
     if method==science.DISTANCE:
         from .m2_alignment import preflight
         preflight()
-        q=science.review_geometry(pose,get_blob(source["structure"]))
+        is_native = pose.get("source_type") == "M2_STANDARD_BOLTZ"
+        q=science.review_geometry(pose,get_blob(source["coordinates" if is_native else "structure"]))
         with db.transaction() as c:
             claim(c,rid,job,pose,method,key)
-        output=engine.calculate(q,"pdb",PLATFORM_ROOT)
+        output=engine.calculate(q,"mmcif" if is_native else "pdb",PLATFORM_ROOT)
+        if is_native:
+            output["source_review"] = digest([pose["prediction_signature"], pose["mapping"], pose["ligand_instance"], source])
         output["method_version"]=geometry.PROTOCOL
     else:
         if not source.get("contacts_xml") or not source.get("plip_receipt"):
@@ -159,6 +177,10 @@ def compare_outputs(db,rid,job,analyses,method,lineage):
                 row=cached(c,rid,PAIR,key)
                 if not row:
                     check_scope_budget(c,PAIR,method,24 if method==science.DISTANCE else 6)
+                    science.qualify([l, r], threshold)
+                    from .m22_validation import reserve
+                    reserve(c, rid, "contact-comparison", key, {"threshold" if threshold is not None else "plip_pair": 1},
+                            pair=[l["pose_id"], r["pose_id"]], durable=True)
                     doc=science.compare_pair(l,r,threshold,lineage)
                     row=store_json(c,rid,PAIR,key,doc,job_id=job["id"],method=method,
                                    threshold=threshold,left_pose=l["pose_id"],right_pose=r["pose_id"])
@@ -172,6 +194,8 @@ def compare_outputs(db,rid,job,analyses,method,lineage):
             row=cached(c,rid,GROUP,key)
             if not row:
                 check_scope_budget(c,GROUP,method,1)
+                if os.environ.get("ASSIGN_M22_ACCEPTANCE"):
+                    raise ValueError("M22_NEW_GROUP_NOT_AUTHORIZED")
                 doc=science.group(analyses,lineage)
                 row=store_json(c,rid,GROUP,key,doc,job_id=job["id"],method=method,
                                pose_ids=doc["members"],layer_count=len(doc["layers"]))
@@ -198,15 +222,30 @@ def failure(exc):
 def run(db,rid,jid):
     with psycopg.connect(db.settings.dsn,autocommit=True,connect_timeout=5) as lock:
         if not lock.execute("SELECT pg_try_advisory_lock(hashtextextended(%s,0))",("m2:local-science",)).fetchone()[0]:
+            with db.transaction() as c:
+                job = owned_job(c, rid, jid)
+                previous = latest_event(c, rid, job, (STOP, RESUME, END))
+                if job.get("workflow_version") == native.VERSION and previous.get("kind") not in (STOP, END):
+                    # A second request for the same active job must not publish an interruption.
+                    ticket(c, rid, "M22_LOCAL_BUSY", digest([job["id"], previous.get("metadata", {}).get("id")]),
+                           {"job_id": job["id"], "status": "WAITING_CPU", "reason": "LOCAL_CPU_IN_USE"})
             return
         with db.transaction() as c:
-            job=owned(c,rid,jid,JOB)
+            job=owned_job(c,rid,jid)
             last = latest_event(c,rid,job,(STOP,RESUME,END))
             if last.get("kind") in (END,STOP):
                 return
             attempt = last.get("metadata",{}).get("id",job["id"])
             poses=[predictions.pose(c,rid,pid) for pid in job["pose_ids"]]
             lineage={(e["parent_id"],e["child_id"]) for e in assets.project(c,rid)["lineage"]}
+        if job.get("workflow_version") == native.VERSION:
+            stages = native.execute(db, rid, job, poses, lineage)
+            with db.transaction() as c:
+                status = ("CANCELLED" if cancelled(c, rid, job) else "PARTIAL" if any(
+                    s.get("status") == "RESTRICTED" for s in stages) else "COMPLETED")
+                ticket(c, rid, END, digest([job["id"], END, attempt]), {"job_id": job["id"], "attempt_id": attempt,
+                       "status": status, "stages": stages, "alignment": "AWAITING_ANCHOR_SELECTION"})
+            return
         stages=[]
         for method in (science.DISTANCE,science.PLIP):
             successes=[]
@@ -238,7 +277,9 @@ def router(db,mutate):
 
     @api.post("/analysis-jobs")
     async def start(rid:UUID,body:Select,request:Request,background:BackgroundTasks):
-        job=await mutate(request,lambda c:make_job(c,rid,body.run_ids,body.seed) or
+        job=await mutate(request,lambda c:(native.select(c, rid, body.run_ids, body.pose_ids, body.reference_pose_id, body.methods)
+                         if body.methods is not None or body.pose_ids is not None or body.reference_pose_id is not None
+                         else make_job(c,rid,body.run_ids,body.seed)) or
                          {"status":"NOT_APPLICABLE","reason":"NO_QUALIFIED_SELECTED_POSES"})
         if job.get("id"):
             background.add_task(run,db,rid,UUID(job["id"]))
@@ -258,9 +299,9 @@ def router(db,mutate):
     def list_jobs(rid:UUID):
         with db.transaction() as c:
             lookup(c,rid)
-            jobs = records(c,rid,JOB)
+            jobs = records(c,rid,JOB) + records(c,rid,native.KIND)
             for job in jobs:
-                latest = latest_event(c,rid,job,(STOP,RESUME,END))
+                latest = latest_event(c,rid,job,(STOP,RESUME,END,"M22_LOCAL_BUSY"))
                 job["status"] = latest.get("metadata",{}).get("status","QUEUED")
             return {"jobs":jobs,"receipts":records(c,rid,END),"cancellations":records(c,rid,STOP),
                 "analyses":records(c,rid,RESULT),"pairs":records(c,rid,PAIR),"groups":records(c,rid,GROUP)}

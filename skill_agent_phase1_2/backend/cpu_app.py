@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 
-from . import research_management
+from . import m22_release_controls, research_management
 from .config import Settings
 from .db import Database, DatabaseBusy, json_value, serializable
 from .models import ResearchCreate
@@ -100,7 +100,7 @@ def create_app(settings=None):
             import logging
             logging.getLogger(__name__).warning("Discovery recovery waiting for local database")
         timer = asyncio.create_task(expire_keys())
-        recovery = asyncio.create_task(recover_discoveries()) if os.environ.get("ASSIGN_DISCOVERY_RECOVER_ON_START", "1") == "1" else None
+        recovery = asyncio.create_task(recover_discoveries()) if m22_release_controls.may_resume_discovery() else None
         try:
             yield
         finally:
@@ -290,6 +290,8 @@ def create_app(settings=None):
             result = research_management.create(conn, body)
             if result.get("action") == "CREATED":
                 from ..scientific.contracts import digest
+                from . import m22_validation
+                m22_validation.reserve(conn, result["id"], "create_study", str(result["id"]), {"study": 1})
                 cpu_research.ticket(conn, result["id"], "CPU_STUDY_PURPOSE", digest("purpose-v1"),
                                     {"purpose": body.study_purpose, "source": "RESEARCH_CREATION"})
             return result
@@ -306,6 +308,8 @@ def create_app(settings=None):
     app.include_router(cpu_public_structures.router(db,mutate))
     app.include_router(cpu_discovery_reports.router(db))
     from . import cpu_contact_analyses, m2_intake, m2_analysis_jobs
+    from . import m22_native_preflight
+    app.include_router(m22_native_preflight.router(db))
     app.include_router(m2_analysis_jobs.router(db, mutate))
     from . import m2_packages, m2_alignment, m2_outputs
     app.include_router(m2_outputs.router(db, mutate))

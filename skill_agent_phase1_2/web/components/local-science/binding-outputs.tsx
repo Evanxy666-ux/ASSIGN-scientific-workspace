@@ -7,7 +7,8 @@ import {useBindingPreference} from './binding-preferences';
 
 type Figure={title:string;caption:string;hashes:Record<string,string>};
 type Snapshot={id:string;run_count:number;figure_count:number;snapshot_sha256:string;figures:Record<string,Figure>};
-type Run={id:string;ligand_name:string;seed:number|null;external_job_id:string};
+type Run={id:string;ligand_name:string;seed:number|null;external_job_id:string;adapter:string;poses?:{pose_id:string}[]};
+type Frame={id:string;mode:string;inputs:Record<string,{label:string}>;coordinates:Record<string,string>};
 type Props={base:string;study:string;t:Translate;en:boolean};
 
 export function BindingOutputs({base,study,t,en}:Props){
@@ -15,6 +16,7 @@ export function BindingOutputs({base,study,t,en}:Props){
   const [items,setItems]=useState<Snapshot[]>([]),[choice,setSelected]=useBindingPreference(study,'bpSnapshot','');
   const [ready,setReady]=useState(false),[opened,setOpened]=useState('');
   const [runs,setRuns]=useState<Run[]>([]),[members,setMembers]=useState<string[]>([]);
+  const [frames,setFrames]=useState<Frame[]>([]),[refs,setRefs]=useState<string[]>([]),[mixedFrame,setMixedFrame]=useState('');
   const [error,setError]=useState<unknown>(null),[busy,setBusy]=useState(false);
   const action=useRef<AbortController|null>(null);
   const refresh=useCallback(async(signal:AbortSignal)=>{
@@ -22,20 +24,33 @@ export function BindingOutputs({base,study,t,en}:Props){
       get<{predictions:{runs:Run[]}}>(base+'/binding-predictions/workspace',signal)]);
     if(signal.aborted)return;
     setItems(saved.snapshots);setRuns(data.predictions.runs);
+    if(data.predictions.runs.some(r=>r.adapter==='BOLTZ_NATIVE_V1')){
+      const choices=await get<{inputs:{id:string;source_type:string}[];frames:Frame[]}>(base+'/binding-predictions/alignment-inputs',signal);
+      if(signal.aborted)return;
+      setRefs(choices.inputs.filter(p=>p.source_type==='EXPERIMENTAL_COMPLEX').map(p=>p.id));
+      setFrames(choices.frames);
+    }
     setReady(true);
     setMembers(old=>old.filter(id=>data.predictions.runs.some(r=>r.id===id)));
   },[root,base]);
   useEffect(()=>{
     const controller=new AbortController();
-    setItems([]);setRuns([]);setMembers([]);setOpened('');setReady(false);setError(null);setBusy(false);
+    setItems([]);setRuns([]);setMembers([]);setMixedFrame('');setFrames([]);setRefs([]);setOpened('');setReady(false);setError(null);setBusy(false);
     refresh(controller.signal).catch(e=>{if(!controller.signal.aborted)setError(e);});
     return ()=>{controller.abort();action.current?.abort();};
   },[study,refresh]);
+  const chosen=runs.filter(r=>members.includes(r.id));
+  const nativePoses=new Set(chosen.flatMap(r=>r.poses?.map(p=>p.pose_id)||[]));
+  const mixedFrames=chosen.length&&chosen.every(r=>r.adapter==='BOLTZ_NATIVE_V1')?frames.filter(f=>{
+    const ids=Object.keys(f.coordinates);
+    return ids.filter(id=>refs.includes(id)).length===1&&ids.some(id=>nativePoses.has(id))&&ids.every(id=>nativePoses.has(id)||refs.includes(id));
+  }):[];
+  const reference=mixedFrames.find(f=>f.id===mixedFrame);
   async function create(){
     if(action.current)return;
     const controller=new AbortController();action.current=controller;setBusy(true);setError(null);
     try{
-      const s=await post<Snapshot>(root,{run_ids:members.length?members:null},crypto.randomUUID(),controller.signal);
+      const s=await post<Snapshot>(root,{run_ids:members.length?members:null,...(reference?{experimental_pose_id:Object.keys(reference.coordinates).find(id=>refs.includes(id)),frame_id:reference.id}:{})},crypto.randomUUID(),controller.signal);
       if(!controller.signal.aborted){
         setItems(old=>[s,...old.filter(v=>v.id!==s.id)]);setSelected(s.id);
       }
@@ -66,6 +81,9 @@ export function BindingOutputs({base,study,t,en}:Props){
       <div className="bp-run-picks">{runs.map(r=><label key={r.id}><input type="checkbox" checked={members.includes(r.id)}
         onChange={e=>setMembers(old=>e.target.checked?[...old,r.id]:old.filter(id=>id!==r.id))}/>{r.ligand_name} · Seed {r.seed??'—'}</label>)}</div>
       {members.length>0&&<button onClick={()=>setMembers([])}>{t('使用全部任务','Use all runs')}</button>}
+      {!!mixedFrames.length&&<label>{t('实验参考结构及已保存框架','Experimental reference and saved frame')}
+        <select value={reference?.id||''} onChange={e=>setMixedFrame(e.target.value)}><option value="">{t('仅预测结果','Prediction results only')}</option>
+        {mixedFrames.map(f=><option key={f.id} value={f.id}>{f.mode} · {Object.values(f.inputs).map(p=>p.label).join(' / ')}</option>)}</select></label>}
       <button disabled={busy||(!members.length&&runs.length>24)||!runs.length} onClick={create}>{busy?t('正在生成…','Generating…'):t('生成科研图件和双语报告','Generate figures and bilingual reports')}</button>
     </details></aside>
     {view&&<section className="bp-gallery"><h2>{t('科研图件','Scientific figures')} · {Object.keys(view.figures).length}</h2>

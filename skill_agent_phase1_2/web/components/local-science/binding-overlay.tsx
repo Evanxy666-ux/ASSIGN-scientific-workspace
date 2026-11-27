@@ -10,14 +10,14 @@ import './binding-viewers.css';
 import molstar from 'molstar/package.json';
 
 type Pose={id:string;label:string;role:string;format:string;seed:number|null;scope_sha256:string;source_sha256:string;
-  molecule_id?:string;ligand_inchikey?:string;layer?:string;model:number;ligand:{chain:string;resname:string;auth_seq_id:number;insertion_code:string};construct_id:string|null};
+  source_type?:string;molecule_id?:string;ligand_inchikey?:string;layer?:string;model:number;ligand:{chain:string;resname:string;auth_seq_id:number;insertion_code:string};construct_id:string|null};
 type Fit={rmsd_angstrom:number|null;fit_count:number;coverage:number};
 type Pair={left:string;right:string;centroid_distance_angstrom:number;mapped_rmsd_angstrom:number|null;occupancy:Record<string,{value:number|null;status:string}>};
 type Frame={domain_equivalence?:{frame_id:string;new_fits:number};id:string;mode:'GLOBAL'|'POCKET';anchor_id:string;inputs:Record<string,Pose>;common_ca_count:number;fit_sets_differ:boolean;
   common_framespace_status:string;fit_summary:Record<string,Fit>;coordinates:Record<string,string>;metrics_sha256:string;spatial_metrics:Pair[]};
 type Details={members:Record<string,{display_sites:[string,number,string,number][]}>;common_ca_positions:number[]};
 export type BindingRunSource={pose_id?:string|null;seed?:number|null;adapter?:string;ligand_name?:string;label?:string;molecule_id?:string|null;poses?:{pose_id:string;sample_index:number;coordinates_sha256:string;layer:string}[]};
-type NativePose={id:string;label:string;seed:number|null;sample:number;source_sha256:string;layer:string};
+type NativePose={id:string;label:string;seed:number|null;sample:number|null;source_sha256:string;layer:string};
 type Props={base:string;study:string;t:Translate;en:boolean;registryRevision:number;runs:BindingRunSource[]};
 const errorText=(e:unknown)=>e instanceof Error?e.message:'Operation failed';
 async function verified(path:string,hash:string){
@@ -126,7 +126,7 @@ function NativeViewer({base,pose,t}:{base:string;pose:NativePose;t:Translate}){
   return <section className="mol-pane">
     <div className="mol-viewport" ref={host}><canvas ref={canvas} aria-label={t('原生结构阶段坐标','Original structure-stage coordinates')} data-state={status}/>
       {status!=='ready'&&<p role={fault?'alert':'status'}>{fault||t('正在读取原始坐标','Loading original coordinates')}</p>}</div>
-    <p>{pose.label} · {t('结构阶段','Structure stage')} · {t('样本','Sample')} {pose.sample} · {pose.seed==null?t('Seed 未记录','Seed unrecorded'):'Seed '+pose.seed} · <a download href={'/api/v1'+path}>{t('下载原始结构','Download original structure')}</a></p>
+    <p>{pose.label} · {t('结构阶段','Structure stage')} · {t('样本','Sample')} {pose.sample??'—'} · {pose.seed==null?t('Seed 未记录','Seed unrecorded'):'Seed '+pose.seed} · <a download href={'/api/v1'+path}>{t('下载原始结构','Download original structure')}</a></p>
   </section>;
 }
 export function BindingOverlay(props:Props){return <Workspace key={props.study} {...props}/>;}
@@ -200,7 +200,7 @@ function Workspace({base,study,t,registryRevision,runs}:Props){
     try{
       const poses=available.filter(p=>selectedIds.includes(p.id));
       const answer=await post<Frame&{status:string;reason?:string}>(root+'/alignments',{member_ids:selectedIds,anchor_id:anchor,mode:newMode,
-        region_source:newMode==='POCKET'?region:null,spatial:poses.length===4&&poses.every(p=>!!p.construct_id)},crypto.randomUUID());
+        region_source:newMode==='POCKET'?region:null,spatial:poses.length===4&&poses.every(p=>!!p.construct_id&&p.source_type!=='M2_STANDARD_BOLTZ')},crypto.randomUUID());
       if(!mounted.current)return;
       if(answer.status!=='COMPLETED')throw Error(answer.reason||answer.status);
       chooseFrame(answer.id,newMode);reload(n=>n+1);
@@ -212,8 +212,10 @@ function Workspace({base,study,t,registryRevision,runs}:Props){
     <div className="bp-side-head"><label>{side==='left'?t('左侧','Left'):t('右侧','Right')} <select value={p.id} onChange={e=>{
       const id=e.target.value;if(side==='left'){switchPose(byId(id));}else{pickRight(id);if(id===left?.id)pickLeft(available.find(v=>v.id!==id)?.id||'');}
     }}>{available.map(option)}</select></label><button type="button" onClick={()=>expandSide(expandedSide===side?'':side)}>{expandedSide===side?t('恢复并排','Restore pair'):t('单侧放大','Expand view')}</button></div>
+    {p.source_type==='M2_STANDARD_BOLTZ'?<NativeViewer key={p.id} base={base} t={t} pose={{id:p.id,label:p.label,seed:p.seed,
+      sample:runs.flatMap(r=>r.poses||[]).find(q=>q.pose_id===p.id)?.sample_index??null,source_sha256:p.source_sha256,layer:p.layer||'STRUCTURE_STAGE'}}/>:
     <CoordinateView t={t} auto compact cameraKey={study+'/'+p.id+'/'+p.source_sha256} path={base+'/poses/'+p.id+'/structure'} expected={p.scope_sha256}
-      evidence={{label:p.label,pose:p.id,research:study}} coordinates={p.format==='mmcif'?{path:base+'/poses/'+p.id+'/coordinates',sha:p.source_sha256}:undefined}/>
+      evidence={{label:p.label,pose:p.id,research:study}} coordinates={p.format==='mmcif'?{path:base+'/poses/'+p.id+'/coordinates',sha:p.source_sha256}:undefined}/>}
     <a download href={'/api/v1'+base+'/poses/'+p.id+'/'+(p.format==='mmcif'?'coordinates':'structure')}>{t('下载原始结构','Download original structure')}</a>
   </section>;
   return <section className="bp-structure" ref={work} aria-label={t('三维结构工作区','3D structure workspace')} data-testid="binding-structure">
