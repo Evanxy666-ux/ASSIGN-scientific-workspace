@@ -22,7 +22,7 @@ class BrowserRegressions(unittest.TestCase):
         conn = Mock()
         prior = {"kind": jobs.END, "metadata": {"id":"first", "status":"PARTIAL"}}
         queued = {"kind": jobs.RESUME, "metadata":{"id":"second", "status":"QUEUED"}}
-        with patch.object(jobs,"owned",return_value={"id":"job"}), \
+        with patch.object(jobs,"owned_job",return_value={"id":"job"}), \
              patch.object(jobs,"latest_event",side_effect=[prior,queued]), \
              patch.object(jobs,"ticket",return_value=(queued["metadata"],True)) as save:
             first = jobs.control(conn,"r","job",jobs.RESUME)
