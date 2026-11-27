@@ -166,6 +166,7 @@ def _native_specification(conn, rid, run, files, context, selected):
     if evidence["status"] == "INDEPENDENTLY_REVIEWED":
         from ..scientific.m22_native_provenance import scientific_command
         require(all(evidence.get(k) == specification[k] for k in ("package_sha256","specification_sha256","config_sha256"))
+                and specification.get("expected_model_version") == evidence.get("verified_model_version")
                 and evidence["command_scientific_options"] == scientific_command(specification["native_cli"]),
                 "NATIVE_EXECUTED_SPECIFICATION_MISMATCH")
     run["requested_seed"] = specification["requested_seed"]
@@ -173,8 +174,8 @@ def _native_specification(conn, rid, run, files, context, selected):
         "package_id","package_sha256","specification_sha256","config_sha256","requested_seed",
         "molecule_id","construct_id","role","manifest_sha256")}
     # The registered input proves the requested molecule; the runtime evidence proves execution.
+    # Historical input CSVs establish the input, construct and chemistry, but contain no output hashes.
     run["result_binding"] = ("VERIFIED_EXECUTION" if evidence["status"] == "INDEPENDENTLY_REVIEWED"
-                             else "HISTORICAL_SOURCE_RECORDS" if run["provenance"] == "ORIGINAL_INPUT_VERIFIED"
                              else "INPUT_ONLY_OUTPUT_PROVENANCE_REQUIRED")
     return specification
 
@@ -264,6 +265,35 @@ def _register_poses(conn,rid,r,signature):
     return out
 
 
+def _existing_native(conn, rid, run):
+    """Serialize same result imports, even if one uploader adds new evidence to it."""
+    core = {name: value for name,value in run["artifacts"].items() if name != "runtime_receipt"}
+    identity = [str(rid), run["adapter"], run["external_job_id"], run["full_inchikey"], run["sequence_sha256"], core]
+    conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("native-result/"+digest(identity),))
+    rows = conn.execute("SELECT metadata FROM input_batches WHERE research_id=%s AND kind=%s "
+                        "AND metadata->>'external_job_id'=%s", (rid,RUN,run["external_job_id"]))
+    for row in rows:
+        saved = row["metadata"]
+        if (saved.get("adapter") != run["adapter"] or saved.get("sequence_sha256") != run["sequence_sha256"]
+                or saved.get("full_inchikey") != run["full_inchikey"]):
+            continue
+        other = {name:value for name,value in saved["artifacts"].items() if name != "runtime_receipt"}
+        if core != other:
+            continue
+        old_evidence = {p["sample_index"]:p.get("ligand_sdf_sha256") for p in saved.get("poses",[])}
+        for pose in run.get("poses",[]):
+            sdf = pose.get("ligand_sdf_sha256")
+            require(not sdf or sdf == old_evidence.get(pose["sample_index"]),
+                    "NATIVE_POSE_EVIDENCE_CHANGE_REQUIRES_REVIEW")
+        receipt = run["artifacts"].get("runtime_receipt")
+        require(not receipt or receipt == saved["artifacts"].get("runtime_receipt"),
+                "NATIVE_RUNTIME_EVIDENCE_CHANGE_REQUIRES_REVIEW")
+        require(not run.get("molecule_id") or run["molecule_id"] == saved.get("molecule_id"),
+                "NATIVE_REGISTERED_MOLECULE_CONFLICT")
+        return saved
+    return None
+
+
 def commit(conn,rid,files,kind,preview):
     """Called inside the locked, revalidated intake transaction. Preserve source files once."""
     study=research_management.lookup(conn,rid)
@@ -275,9 +305,13 @@ def commit(conn,rid,files,kind,preview):
     for source_run in preview["runs"]:
         r=dict(source_run)
         key=r["import_signature"]
-        existing=conn.execute("SELECT metadata FROM input_batches WHERE research_id=%s AND kind=%s AND content_sha256=%s",(rid,RUN,key)).fetchone()
+        if r["adapter"] == "BOLTZ_NATIVE_V1":
+            existing = _existing_native(conn,rid,r)
+        else:
+            row=conn.execute("SELECT metadata FROM input_batches WHERE research_id=%s AND kind=%s AND content_sha256=%s",(rid,RUN,key)).fetchone()
+            existing = row["metadata"] if row else None
         if existing:
-            stored.append(qualified_read(existing["metadata"]));continue
+            stored.append(qualified_read(existing));continue
         require(r.get("result_binding") != "INPUT_ONLY_OUTPUT_PROVENANCE_REQUIRED",
                 "NATIVE_MATCHING_EXECUTION_EVIDENCE_REQUIRED")
         if r["adapter"] == "BOLTZ_NATIVE_V1":

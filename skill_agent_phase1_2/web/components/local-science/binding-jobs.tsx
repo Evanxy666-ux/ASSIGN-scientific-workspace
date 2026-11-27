@@ -30,7 +30,7 @@ export function BindingJobs({base,t,en,runs}:{base:string;t:Translate;en:boolean
       if(r.jobs.some(j=>['RUNNING','QUEUED'].includes(j.status)))timer=setTimeout(update,2500);
     }catch(e){if(!c.signal.aborted)setError(explain(e,en));}}
     void update();return ()=>{c.abort();clearTimeout(timer);};
-  },[endpoint,en,revision]);
+  },[endpoint,en,revision,nativeRuns.length]);
   useEffect(()=>()=>{pending.current?.abort();},[]);
   const action=useCallback(async(id:string,operation:'cancel'|'resume')=>{
     if(pending.current)return;const c=new AbortController();pending.current=c;setBusy(id);

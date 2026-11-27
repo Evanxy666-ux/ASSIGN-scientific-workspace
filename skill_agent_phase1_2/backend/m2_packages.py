@@ -112,6 +112,7 @@ def registered_standard_input(conn, rid, input_sha256, *, package_sha256=None, m
             "manifest_sha256": builder.fingerprint(raw_manifest), "member_hashes": hashes,
             "specification_sha256": handoff["specification_sha256"],
             "config_sha256": hashes["prediction_config.json"], "native_cli": json.loads(run_raw)["native_cli"],
+            "expected_model_version": json.loads(run_raw).get("expected_boltz_version"),
             "molecule_id": molecule["id"], "role": molecule["role"], "full_inchikey": molecule["full_inchikey"],
             "identity_hash": molecule["identity_hash"], "smiles": molecule["smiles"],
             "construct_id": record["construct_id"], "sequence_sha256": construct["sequence_sha256"],
@@ -186,7 +187,11 @@ def compile_registered(c,rid,body):
         raise HTTPException(422,message if re.fullmatch("[A-Z0-9_]{3,90}",message) else "PREDICTION_INPUT_INVALID") from None
     if body.custom_construct:
         put_blob(raw)
-        construct=ticket(c,rid,history.CONSTRUCT,digest(construct),construct)[0]
+        construct_key=digest(construct)
+        construct,created=ticket(c,rid,history.CONSTRUCT,construct_key,construct)
+        if created:
+            from .m22_validation import reserve
+            reserve(c,rid,"prediction_input_construct",construct_key,{"construct":1})
     sha=put_blob(raw_pkg)
     return ticket(c,rid,PACKAGE,sha,{"package_sha256":sha,"contract":builder.VERSION,"construct_id":construct["id"],
              "molecule_id":m["id"],"input_yaml_sha256":manifest["member_hashes"]["input.yaml"],"protocol":body.protocol,"seed":body.seed,"guidance":body.guidance,

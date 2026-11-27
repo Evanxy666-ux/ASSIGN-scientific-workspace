@@ -39,16 +39,27 @@ def scientific_command(argv):
                      "--sampling_steps_affinity", "--diffusion_samples_affinity"}
     flags = {"--use_potentials", "--affinity_mw_correction"}
     options = {}
-    for i, token in enumerate(argv[3:], 3):
-        name, sep, attached = token.partition("=")
-        if name in value_options:
-            require(name not in options and (sep or i + 1 < len(argv)), "INVALID_NATIVE_EXECUTION_COMMAND")
-            val = attached if sep else argv[i+1]
-            require(re.fullmatch(r"[a-zA-Z0-9._-]{1,32}", val), "INVALID_NATIVE_EXECUTION_COMMAND")
-            options[name] = val
+    i = 3
+    while i < len(argv):
+        name, sep, attached = argv[i].partition("=")
+        i += 1
+        if name in value_options or name == "--out_dir":
+            require(sep or i < len(argv), "INVALID_NATIVE_EXECUTION_COMMAND")
+            value = attached if sep else argv[i]
+            if not sep:
+                i += 1
+            require(bool(value) and not value.startswith("--"), "INVALID_NATIVE_EXECUTION_COMMAND")
+            if name == "--out_dir":
+                continue
+            require(name not in options and re.fullmatch(r"[a-zA-Z0-9._-]{1,32}",value),
+                    "INVALID_NATIVE_EXECUTION_COMMAND")
+            options[name] = value
         elif name in flags:
             require(not sep and name not in options, "INVALID_NATIVE_EXECUTION_COMMAND")
             options[name] = True
+        else:
+            # An unrecognized switch could change scientific behavior. Never silently match it.
+            raise ValueError("UNREVIEWED_NATIVE_EXECUTION_OPTION")
     return options
 
 

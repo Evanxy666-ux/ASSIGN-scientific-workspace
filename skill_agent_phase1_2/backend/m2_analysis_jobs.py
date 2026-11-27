@@ -144,6 +144,8 @@ def analysis(db,rid,job,pose,method):
         is_native = pose.get("source_type") == "M2_STANDARD_BOLTZ"
         q=science.review_geometry(pose,get_blob(source["coordinates" if is_native else "structure"]))
         with db.transaction() as c:
+            if cancelled(c,rid,job):
+                raise ValueError("CANCELLED")
             claim(c,rid,job,pose,method,key)
         output=engine.calculate(q,"mmcif" if is_native else "pdb",PLATFORM_ROOT)
         if is_native:

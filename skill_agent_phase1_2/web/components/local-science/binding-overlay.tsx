@@ -239,7 +239,7 @@ function Workspace({base,study,t,registryRevision,runs}:Props){
               {seeds.map(n=><option key={n}>{n}</option>)}</select></label>
             <label>{t('分子与构象','Molecule and pose')} <select aria-label={t('分子与构象','Molecule and pose')} value={isRaw?native.id:selectedPose?.id||''} onChange={e=>{const id=e.target.value;if(nativeChoices.some(p=>p.id===id)){pickPose(id);setShow('separate');}else switchPose(byId(id));}}>
               {!selectedPose&&!native&&<option>—</option>}{available.map(option)}{nativeChoices.map(p=><option key={p.id} value={p.id}>{p.label} · {t('结构阶段','Structure stage')} {p.sample}</option>)}</select></label>
-            {!isRaw&&selectedPose&&<p>{selectedPose.construct_id&&selectedPose.seed!=null?t('选中亲和力样本 · 重建复合物','Selected affinity sample · reconstructed complex'):t('登记的原始复合物','Registered original complex')}</p>}
+            {!isRaw&&selectedPose&&<p>{selectedPose.source_type==='M2_STANDARD_BOLTZ'?t('原生结构阶段构象','Native structure-stage pose'):selectedPose.construct_id&&selectedPose.seed!=null?t('选中亲和力样本 · 重建复合物','Selected affinity sample · reconstructed complex'):t('登记的原始复合物','Registered original complex')}</p>}
             {frame&&<p>{t('锚点','Anchor')} · {frame.inputs[frame.anchor_id].label}<br/>{t('群组共同 Cα','Group-common Cα')} {frame.common_ca_count}</p>}
             {mode==='DOMAIN'&&frame?.domain_equivalence&&<p>{t('已登记功能域复用全局拟合。','Registered domain uses the saved global fit.')}</p>}
           </div>

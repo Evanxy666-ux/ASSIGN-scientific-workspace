@@ -3,7 +3,7 @@ import io
 import json
 import unittest
 import zipfile
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from skill_agent_phase1_2.backend import m2_packages, m2_prediction_results as registry
 from skill_agent_phase1_2.scientific.m2_prediction_results import parse_native, sha
@@ -62,6 +62,28 @@ class NativeSource(unittest.TestCase):
         files["runtime.json"]=encoded(receipt)
         with self.assertRaisesRegex(ValueError,"NATIVE_EXECUTION_SEED_CONFLICT"):
             self.read(files, reviewed={sha(files["runtime.json"])})
+
+    def test_unreviewed_cli_switch_is_not_silently_dropped(self):
+        files, receipt = sample()
+        receipt["actual_command"].extend(["--different_scientific_protocol","on"])
+        files["runtime.json"] = encoded(receipt)
+        with self.assertRaisesRegex(ValueError,"UNREVIEWED_NATIVE_EXECUTION_OPTION"):
+            self.read(files, reviewed={sha(files["runtime.json"])})
+
+    def test_same_outputs_remain_one_run_and_changed_proof_requires_review(self):
+        files, _ = sample()
+        row = self.read(files)
+        row["molecule_id"] = "original"
+        row["poses"] = [{"sample_index":0}]
+        db = Mock()
+        db.execute.return_value = [{"metadata":row}]
+        self.assertIs(registry._existing_native(db,"alpha",row),row)
+        supplemental = {**row,"poses":[{"sample_index":0,"ligand_sdf_sha256":"a"*64}]}
+        with self.assertRaisesRegex(ValueError,"POSE_EVIDENCE_CHANGE_REQUIRES_REVIEW"):
+            registry._existing_native(db,"alpha",supplemental)
+        altered = {**row,"artifacts":{**row["artifacts"],"runtime_receipt":"b"*64}}
+        with self.assertRaisesRegex(ValueError,"RUNTIME_EVIDENCE_CHANGE_REQUIRES_REVIEW"):
+            registry._existing_native(db,"alpha",altered)
 
     def test_unattested_v1_preserves_raw_fields_without_qualified_seed_or_units(self):
         files, v2 = sample()
@@ -126,6 +148,18 @@ class RequestedSpecification(unittest.TestCase):
         record={"id":str(seed),"protocol":"STANDARD","package_sha256":sha(raw),"molecule_id":"original-id",
                 "construct_id":"actual-construct","seed":seed}
         return record,raw
+
+    def test_original_input_and_csv_alone_cannot_prove_outputs_from_web_spec(self):
+        record, raw = self.package(17)
+        files, _ = sample()
+        run = parse_native(files,{"runtime_receipt_member":"runtime.json"},[4096],research_id="alpha")[0]
+        run["provenance"] = "ORIGINAL_INPUT_VERIFIED"
+        with patch.object(m2_packages.history.cpu_references,"records",return_value=[record]), \
+                patch.object(m2_packages,"get_blob",return_value=raw):
+            registry._native_specification(None,"alpha",run,{}, {},None)
+        self.assertEqual(run["result_binding"],"INPUT_ONLY_OUTPUT_PROVENANCE_REQUIRED")
+        self.assertEqual(run["requested_seed"],17)
+        self.assertIsNone(run["verified_result_seed"])
 
     def test_same_yaml_multiple_settings_disambiguated_by_registered_content(self):
         records=[self.package(seed) for seed in (17,43)]

@@ -1,8 +1,12 @@
 """Engineering fixtures for M2.2 pose eligibility, source scope and mixed outputs."""
 import unittest
+from contextlib import ExitStack
+from unittest.mock import patch
+from uuid import uuid4
 
 from skill_agent_phase1_2.scientific import m22_native_geometry as geometry, m2_contact_methods as contacts
-from skill_agent_phase1_2.backend import m2_output_reports, m2_output_figures
+from skill_agent_phase1_2.backend import m2_output_reports, m2_output_figures, m2_outputs, m22_native_analysis
+from fastapi import HTTPException
 
 
 class NativeEligibility(unittest.TestCase):
@@ -51,6 +55,46 @@ class NativeEligibility(unittest.TestCase):
                             ({"rows":[{"canonical_position":12,"aa":"G"}]},"CONFLICT")]:
             with self.subTest(change=change),self.assertRaisesRegex(ValueError,code):
                 contacts.qualify([one,{**two,**change}],4.0)
+
+    def test_snapshot_requires_its_own_frame_and_contact_evidence(self):
+        study={"display_name":"study","target_accession":"T","species":"Homo sapiens","objective":"test","revision":1}
+        rid, run_id, native, exp, frame_id = [str(uuid4()) for _ in range(5)]
+        run={"id":run_id,"adapter":"BOLTZ_NATIVE_V1","poses":[{"pose_id":native}]}
+        frame={"id":frame_id,"coordinates":{native:"nc",exp:"ec"},"inputs":{native:{"source_type":"M2_STANDARD_BOLTZ"},exp:{}},
+               "metrics_sha256":"transform"}
+        source={"label":"experimental","accession":"T","species":study["species"],"ligand_inchikey":"chem",
+                "source_sha256":"sc","ligand_sha256":"sdf","mapping_evidence":"mapping"}
+        pair={"id":"pair","left_pose":native,"right_pose":exp,"method":contacts.DISTANCE,"artifact_hash":"pair-data"}
+        raw=b'{"left":{"pose_id":"native"},"right":{"pose_id":"EXPID","analysis_id":"reviewed"},"input_hashes":["x","frozen"]}'
+        raw=raw.replace(b'EXPID',exp.encode())
+        with ExitStack() as ctx:
+            def mock(module, name, **kwargs):
+                return ctx.enter_context(patch.object(module,name,**kwargs))
+            mock(m2_outputs,"lookup",return_value=study)
+            mock(m2_outputs,"owned",side_effect=lambda c,r,i,k:run if k==m2_outputs.predictions.RUN else {"source_type":"EXPERIMENTAL_COMPLEX"})
+            mock(m2_outputs.predictions,"qualified_read",side_effect=lambda row:row)
+            mock(m2_outputs,"summarizes",return_value=[])
+            mock(m2_outputs.m2_alignment,"source",return_value=source)
+            mock(m2_outputs.m2_historical_assets,"project",return_value={k:[] for k in ("molecules","constructs","lineage","evidence")})
+            frames=mock(m2_outputs.m2_alignment,"snapshots",return_value=[frame])
+            records=mock(m2_outputs,"records",side_effect=lambda c,r,k:[pair] if k=="M2_CONTACT_PAIR" else [])
+            mock(m2_outputs,"get_blob",side_effect=lambda h:raw if h=="pair-data" else b"verified bytes")
+            exp_result=mock(m22_native_analysis,"experimental_result",return_value={"id":"reviewed","result_sha256":"frozen","source_review":"review"})
+            out=m2_outputs.capture(None,rid,[run_id],exp,frame_id)
+            self.assertEqual(out["experimental_references"][0]["source_sha256"],"sc")
+            self.assertEqual(out["experimental_results"][0]["artifact_hash"],"frozen")
+            exp_result.return_value={"id":"wrong","result_sha256":"frozen","source_review":"review"}
+            with self.assertRaises(HTTPException) as error:
+                m2_outputs.capture(None,rid,[run_id],exp,frame_id)
+            self.assertEqual(error.exception.detail,"EXPERIMENTAL_COMPARISON_BINDING_CHANGED")
+            records.side_effect=lambda c,r,k:[]
+            with self.assertRaises(HTTPException) as error:
+                m2_outputs.capture(None,rid,[run_id],exp,frame_id)
+            self.assertEqual(error.exception.detail,"SAVED_NATIVE_EXPERIMENTAL_COMPARISON_REQUIRED")
+            frames.return_value=[{**frame,"coordinates":{exp:"ec","another-pose":"bad"}}]
+            with self.assertRaises(HTTPException) as error:
+                m2_outputs.capture(None,rid,[run_id],exp,frame_id)
+            self.assertEqual(error.exception.detail,"EXACT_NATIVE_EXPERIMENTAL_FRAME_REQUIRED")
 
     def test_report_and_figure_bind_experimental_name(self):
         r={"id":"run","full_inchikey":"k","role":"PARENT","ligand_name":"Parent","poses":[{"pose_id":"native"}],
