@@ -22,6 +22,32 @@ def snap(runs):
 
 
 class OutputContracts(unittest.TestCase):
+    def test_native_report_uses_only_the_bound_structure_sample(self):
+        native = run("run", "parent", 1.5)
+        native.update(adapter="BOLTZ_NATIVE_V1", confidence_scope="STRUCTURE_STAGE_SAMPLE",
+                      pose_id="second", selected_index=None, confidence={"0":{"iptm":0.92},"1":{"iptm":0.0}},
+                      poses=[{"pose_id":"first","layer":"STRUCTURE_STAGE","sample_index":0},
+                             {"pose_id":"second","layer":"STRUCTURE_STAGE","sample_index":1}],
+                      requested_seed=17, executed_seed=17, verified_result_seed=17, result_binding="VERIFIED_EXECUTION",
+                      execution_evidence={"status":"INDEPENDENTLY_REVIEWED","receipt_sha256":"1"*64})
+        for lang in ("en","zh"):
+            for kind in ("summary","archive"):
+                tables = reports.report(snap([native]), [], lang, kind)[2]
+                row = next(rows[0] for header, rows in tables if "iPTM" in header)
+                self.assertEqual(row[3:6], ["—", "1.5", "0"])
+                self.assertTrue(any("1"*64 in cell for _, rows in tables for line in rows for cell in line))
+        native["pose_id"] = "absent"
+        self.assertIsNone(reports.bound_iptm(native))
+        native["confidence"]["selected_iptm"] = 0.71
+        self.assertIsNone(reports.bound_iptm(native))
+        native["poses"] = [{"layer":"STRUCTURE_STAGE", "sample_index":0}]
+        native.pop("pose_id")
+        self.assertIsNone(reports.bound_iptm(native))
+        self.assertEqual(reports.bound_iptm(native, preview=True), 0.92)
+        native["confidence"]["0"] = {}
+        self.assertIsNone(reports.bound_iptm(native, preview=True))
+        self.assertEqual(reports.bound_iptm(run("d2", "parent", 1.5)), 0.8)
+
     def test_ratio_requires_shared_protocol(self):
         mismatched=snap([run("1","a",2,"p"),run("2","b",6,"q")])
         self.assertNotIn("derivative-affinity",f.build(mismatched,[],[]))

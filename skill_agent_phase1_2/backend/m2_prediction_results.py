@@ -132,6 +132,60 @@ def verify_sdf_identities(runs,files):
     require(p.returncode==0 and json.loads(p.stdout)==wanted,"D2_SDF_STEREOCHEMISTRY_CONFLICT")
 
 
+
+def verify_native_pose_chemistry(run, files, context):
+    """Use only receipt-endorsed evidence and the candidate's existing isolated RDKit worker."""
+    from ..scientific.m22_native_pose_chemistry import MAP
+    evidence = run["execution_evidence"]
+    parsed = {p["sample_index"]:p for p in run["poses"]}
+    bindings = context.get("native_pose_ligands", [])
+    enhanced = [b for b in bindings if any(k in b for k in ("map_member","map_sha256","graph_member","capture_member"))]
+    if not enhanced and not evidence.get("pose_chemistry_sha256"):
+        return
+    require(evidence.get("status") == "INDEPENDENTLY_REVIEWED" and evidence.get("verified_model_version") == "2.2.1"
+            and evidence.get("pose_chemistry_sha256") == {str(b["sample_index"]): b.get("map_sha256") for b in enhanced}
+            and enhanced, "NATIVE_CHEM_REVIEWED_MAP_REQUIRED")
+    from time import monotonic
+    deadline = monotonic() + 45
+    by_hash = {sha(value): value for value in files.values()}
+    for binding in enhanced:
+        rank = binding["sample_index"]
+        item = parsed[rank]
+        refs = {k:binding.get(k + "_member") for k in ("graph","map","capture")}
+        require(all(isinstance(path,str) and path in files for path in refs.values())
+                and len(set([*refs.values(),binding["member"]])) == 4, "NATIVE_CHEM_SOURCE_MISSING")
+        material = {k:files[path] for k,path in refs.items()}
+        material.update(posed=files[binding["member"]],cif=by_hash[item["coordinates_sha256"]])
+        require(all(0 < len(material[k]) <= limit for k,limit in (
+                ("capture",128000),("map",256000),("graph",1000000),("posed",1000000),("cif",3000000)))
+                and sha(material["map"]) == binding["map_sha256"], "NATIVE_CHEM_SOURCE_HASH_OR_SIZE")
+        observed = item.get("coordinate_binding", {})
+        require(observed.get("label_ligand_chain") and run.get("full_inchikey"), "NATIVE_CHEM_REQUIRES_BOUND_INSTANCE")
+        request = {"scope":{"job": run["external_job_id"], "rank":rank, "input_sha256":run["artifacts"]["input_yaml"],
+                   "smiles":run["smiles"],"ligand_chain": observed["label_ligand_chain"]},
+                   "expected_key":run["full_inchikey"],"run_id":evidence["run_id"],"attempt_id":evidence["attempt_id"],
+                   "raw":{k:base64.b64encode(raw).decode("ascii") for k,raw in material.items()}}
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise HTTPException(409,"NATIVE_CHEM_VERIFICATION_TIMEOUT")
+        if not cpu_molecule_library._CPU_SLOT.acquire(timeout=min(5, remaining)):
+            raise HTTPException(409,"LOCAL_CPU_WORKER_BUSY")
+        try:
+            command = rdkit_command("skill_agent_phase1_2.scientific.m22_native_pose_chemistry","verify")
+            check = subprocess.run(command, cwd=PROJECT, input=json.dumps(request).encode(), capture_output=True,
+                                   timeout=max(0, deadline - monotonic()), env={**os.environ,"OMP_NUM_THREADS":"1","OPENBLAS_NUM_THREADS":"1"},
+                                   creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+        except (OSError,subprocess.TimeoutExpired):
+            raise HTTPException(409,"NATIVE_CHEM_WORKER_UNAVAILABLE") from None
+        finally:
+            cpu_molecule_library._CPU_SLOT.release()
+        reply = json_doc(check.stdout) if check.stdout else {}
+        require(check.returncode == 0 and reply.get("schema") == MAP, reply.get("error","NATIVE_CHEM_WORKER_FAILED"))
+        require(reply.get("map_sha256") == binding["map_sha256"]
+                and reply.get("posed_sdf_sha256") == item["ligand_sdf_sha256"], "NATIVE_CHEM_WORKER_RECEIPT_MISMATCH")
+        item["native_chemistry"] = {**reply, "runtime_receipt_sha256":evidence["receipt_sha256"]}
+
+
 def _registered_manifest(conn, rid, files):
     if "manifest.json" not in files:
         return None
@@ -169,6 +223,9 @@ def _native_specification(conn, rid, run, files, context, selected):
                 and specification.get("expected_model_version") == evidence.get("verified_model_version")
                 and evidence["command_scientific_options"] == scientific_command(specification["native_cli"]),
                 "NATIVE_EXECUTED_SPECIFICATION_MISMATCH")
+    if evidence["status"] == "INDEPENDENTLY_REVIEWED":
+        run["provenance"] = "ORIGINAL_INPUT_VERIFIED"
+        run["input_provenance"] = "REGISTERED_PACKAGE_AND_REVIEWED_EXECUTION"
     run["requested_seed"] = specification["requested_seed"]
     run["registered_specification"] = {k:specification[k] for k in (
         "package_id","package_sha256","specification_sha256","config_sha256","requested_seed",
@@ -209,6 +266,8 @@ def prepare(conn,rid,files,kind):
         for r in runs:
             specification = _native_specification(conn,rid,r,files,context,selected) if kind == "boltz_native" else None
             _bind(r,study,p,chem,specification=specification)
+            if kind == "boltz_native":
+                verify_native_pose_chemistry(r, files, context)
             r["research_id"]=str(rid)
             r["import_signature"]=digest([str(rid),r["adapter"],r["external_job_id"],r["sequence_sha256"],r["full_inchikey"],r["artifacts"]])
         return runs,chem
@@ -258,6 +317,10 @@ def _register_poses(conn,rid,r,signature):
             payload["canonical_isomeric_smiles"] = r.get("smiles")
             if item.get("ligand_sdf_sha256"):
                 artifacts["ligand"] = item["ligand_sdf_sha256"]
+            if item.get("native_chemistry"):
+                proof = item["native_chemistry"]
+                artifacts.update(ligand_atom_map=proof["map_sha256"], ligand_capture=proof["capture_sha256"],
+                                 ligand_graph=proof["graph_sha256"], runtime_receipt=proof["runtime_receipt_sha256"])
         if d2:
             payload["ligand_instance"]={"chain":"B","resname":"LIG","resseq":1,"insertion_code":"","model":1}
         saved=ticket(conn,rid,POSE,digest([signature,item["layer"],item["sample_index"],item["coordinates_sha256"]]),payload)[0]
@@ -281,7 +344,11 @@ def _existing_native(conn, rid, run):
         if core != other:
             continue
         old_evidence = {p["sample_index"]:p.get("ligand_sdf_sha256") for p in saved.get("poses",[])}
+        old_maps = {p["sample_index"]:(p.get("native_chemistry") or {}).get("map_sha256") for p in saved.get("poses",[])}
         for pose in run.get("poses",[]):
+            new_map = (pose.get("native_chemistry") or {}).get("map_sha256")
+            require(not new_map or new_map == old_maps.get(pose["sample_index"]),
+                    "NATIVE_POSE_EVIDENCE_CHANGE_REQUIRES_REVIEW")
             sdf = pose.get("ligand_sdf_sha256")
             require(not sdf or sdf == old_evidence.get(pose["sample_index"]),
                     "NATIVE_POSE_EVIDENCE_CHANGE_REQUIRES_REVIEW")
@@ -299,6 +366,11 @@ def commit(conn,rid,files,kind,preview):
     study=research_management.lookup(conn,rid)
     require(str(rid)==preview["research_id"] and kind==preview["kind"] and
             preview["source_hashes"]=={k:sha(v) for k,v in files.items()}, "PREDICTION_PREVIEW_MISMATCH")
+    from . import m22_fresh_grant as fresh
+    grant = fresh.current(conn, rid, result=True)
+    if grant:
+        require(kind == "boltz_native" and len(preview["runs"]) == 1, "FRESH_SINGLE_NATIVE_RESULT_REQUIRED")
+        fresh.method_scope(conn, grant, rid, "native_registration", preview["runs"][0])
     for value in files.values():
         put_blob(value)
     stored=[]
@@ -319,7 +391,7 @@ def commit(conn,rid,files,kind,preview):
             amounts = {"run":1, "pose":len(r["poses"]),
                        "molecule":int(bool(r.get("smiles") and not r["molecule_id"])),
                        "construct":int(bool(r["sequence"] and not r["construct_id"] and r["canonical_start"]))}
-            reserve(conn,rid,"native_registration",key,{k:v for k,v in amounts.items() if v})
+            reserve(conn,rid,"native_registration",key,{k:v for k,v in amounts.items() if v},context=r)
         if r["adapter"]=="BOLTZ_NATIVE_V1" and r.get("smiles") and not r["molecule_id"]:
             r["molecule_id"]=_register_native_identity(conn,rid,r,r["artifacts"]["input_yaml"])
         if r["adapter"]=="BOLTZ_NATIVE_V1" and r["sequence"] and not r["construct_id"] and r["canonical_start"]:

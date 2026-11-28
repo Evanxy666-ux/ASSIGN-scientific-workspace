@@ -6,6 +6,7 @@ from uuid import UUID
 from fastapi import HTTPException
 
 from . import cpu_contact_analyses as legacy, m2_prediction_results as predictions
+from . import m22_fresh_grant as fresh
 from .cpu_research import owned, ticket
 from .cpu_storage import get_blob
 from ..scientific import m2_contact_methods as methods, geometry_contacts
@@ -51,6 +52,7 @@ def select(conn, rid, run_ids, pose_ids=None, reference_id=None, requested=None)
             raise HTTPException(422, "SAME_TARGET_EXPERIMENTAL_REFERENCE_REQUIRED")
         if not any(legacy.records(conn, rid, legacy.REVIEW, "pose_id", reference)):
             raise HTTPException(422, "REVIEWED_EXPERIMENTAL_REFERENCE_REQUIRED")
+    fresh.select_job(conn, rid, ids, selected, reference, task_methods)
     doc = {"research_id": str(rid), "run_ids": ids, "pose_ids": selected, "reference_pose_id": reference,
            "methods": task_methods, "seed": None, "workflow_version": VERSION}
     return ticket(conn, rid, KIND, digest(doc), {**doc, "status": "QUEUED", "pose_labels": {

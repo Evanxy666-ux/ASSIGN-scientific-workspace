@@ -3,6 +3,8 @@ import base64
 import math
 from html import escape
 
+from ..scientific.selected_pose import bound_iptm
+
 
 def fmt(value):
     if value is None:return "—"
@@ -23,7 +25,7 @@ def report(snapshot,pairs,lang,kind):
     section([t("分子","Molecule"),t("有效种子数","Seeds with valid results"),"IC50-like (nM), "+t("中位数","median"),t("最小值","Min. (nM)"),t("最大值","Max. (nM)")],
             [[by_key.get(row["full_inchikey"]),row["valid_seed_count"],row["median_ic50_like_nm"],row["minimum_ic50_like_nm"],row["maximum_ic50_like_nm"]] for row in snapshot["summaries"]])
     section([t("分子","Molecule"),"Seed",t("样本层级","Sample level"),t("选中索引","Selected index"),"IC50-like (nM)","iPTM",t("结合概率","Binder probability")],
-            [[r["ligand_name"],r["seed"],r["confidence_scope"],r["selected_index"],r["affinity"]["ic50_like_nm"],r["confidence"].get("selected_iptm"),r["affinity"]["raw"].get("affinity_probability_binary")] for r in runs])
+            [[r["ligand_name"],r["seed"],r["confidence_scope"],r["selected_index"],r["affinity"]["ic50_like_nm"],bound_iptm(r),r["affinity"]["raw"].get("affinity_probability_binary")] for r in runs])
     section([t("实验参考结构","Experimental reference"),t("靶点","Target"),t("配体身份","Ligand identity"),t("坐标来源","Coordinate SHA-256")],
             [[p["label"],p["accession"],p["ligand_inchikey"],p["source_sha256"]] for p in snapshot.get("experimental_references",[])])
     selected_controls=[row for row in snapshot.get('results',[]) if row.get('method')=='NEW_PLIP']
@@ -83,6 +85,13 @@ def report(snapshot,pairs,lang,kind):
         if limitation in terms:limits.append([t("科学限制","Limitation"),terms[limitation]])
     if any(r["provenance"]=="PARTIAL_RUN_PROVENANCE" for r in runs):
         limits.append([t("历史输入","Historical inputs"),t("部分任务缺少字节匹配的原始输入。","Some historical runs lack a byte-matched original input.")])
+    reviewed = [r for r in runs if r.get("result_binding") == "VERIFIED_EXECUTION"
+                and (r.get("execution_evidence") or {}).get("status") == "INDEPENDENTLY_REVIEWED"]
+    if reviewed:
+        section([t("外部任务","External run"),t("申请 Seed","Requested seed"),t("执行 Seed","Executed seed"),
+                 t("结果 Seed","Verified result seed"),t("执行回执","Execution receipt SHA-256")],
+                [[r["external_job_id"],r.get("requested_seed"),r.get("executed_seed"),r.get("verified_result_seed"),
+                  r["execution_evidence"].get("receipt_sha256")] for r in reviewed])
     if not frames:limits.append([t("空间对齐","Alignment"),t("当前快照尚无合格的共同坐标系。","No qualified common frame is registered in this snapshot.")])
     section([t("适用范围","Scope"),t("解释","Interpretation")],limits)
     if kind=="archive":

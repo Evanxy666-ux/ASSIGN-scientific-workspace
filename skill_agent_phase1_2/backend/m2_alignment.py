@@ -19,6 +19,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import Field
 
 from . import cpu_contact_analyses as contact, m2_historical_assets as history
+from . import m22_fresh_grant as fresh
 from .config import PROJECT, PLATFORM_ROOT, rdkit_command
 from .cpu_references import records
 from .cpu_research import owned, ticket
@@ -139,6 +140,10 @@ def reserve(c,rid,request):
     region=str(request.region_source) if request.region_source else None
     checked(len(set(ids))==len(ids) and anchor in ids,"DISTINCT_FRAME_MEMBERS_REQUIRED")
     checked((request.mode=="POCKET" and region in ids) or (request.mode!="POCKET" and region is None),"FROZEN_POCKET_SOURCE_REQUIRED")
+    grant = fresh.current(c, rid, result=True)
+    if grant:
+        fresh.method_scope(c, grant, rid, "alignment", {"method":request.mode.lower(), "poses":ids, "anchor":anchor,
+                           "region":region, "spatial":request.spatial})
     members={k:source(c,rid,k,study) for k in ids}
     d2=all(m["construct_id"] for m in members.values())
     native = any(m.get("source_type") == "M2_STANDARD_BOLTZ" for m in members.values())
@@ -171,12 +176,13 @@ def quota(c,claim):
     pairs=n*(n-1)//2 if claim["spatial"] else 0
     counts={"global_fits":n-1 if claim["mode"]=="GLOBAL" else 0,"pocket_fits":n-1 if claim["mode"]=="POCKET" else 0,
             "occupancy":pairs*2,"centroids":pairs,"mapped_rmsd":len(claim["edges"]) if pairs else 0}
-    if profile!="product":
+    grant = fresh.active()
+    if not grant and profile!="product":
         for field,limit in LIMITS.items():
             used=c.execute("SELECT coalesce(sum((metadata->'counts'->>%s)::integer),0) AS n FROM input_batches WHERE kind=%s AND metadata->>'profile'=%s",
                            (field,START,profile)).fetchone()["n"]
             checked(used+counts[field]<=limit,"M2_FRAME_BUDGET_EXHAUSTED")
-    return {"counts":counts,"profile":profile}
+    return {"counts":counts,"profile":"fresh-"+profile if grant else profile}
 
 
 def preflight():
@@ -249,7 +255,9 @@ def dispatch(db,rid,claim):
             if os.environ.get("ASSIGN_M22_ACCEPTANCE") and claim["spatial"]:
                 raise HTTPException(409, "M22_NEW_SPATIAL_METRICS_NOT_AUTHORIZED")
             from .m22_validation import reserve as reserve_budget
-            reserve_budget(c, rid, "alignment", key, {claim["mode"].lower(): len(current)-1}, durable=True)
+            reserve_budget(c, rid, "alignment", key, {claim["mode"].lower(): len(current)-1}, durable=True,
+                           context={"method":claim["mode"].lower(), "poses":claim["member_ids"],
+                                    "anchor":claim["anchor_id"], "region":claim["region_source"], "spatial":claim["spatial"]})
             ticket(c,rid,START,key,dict(quota_info,key=key,claim_id=claim["id"]))
         try:
             doc=calculate(claim,current)
@@ -276,6 +284,10 @@ class Capture(StrictModel):
 def save_capture(c,rid,aid,body):
     from .cpu_storage import sha
     frame=owned(c,rid,aid,FRAME)
+    grant = fresh.current(c, rid, result=True)
+    scope = {"method":"capture", "frame":frame, "frame_id":str(aid), "coordinates":body.coordinates, "view":body.view}
+    if grant:
+        fresh.method_scope(c, grant, rid, "capture", scope)
     checked(body.coordinates==frame["coordinates"] and set(body.visibility)==set(frame["coordinates"]),"CAPTURE_SCOPE_MISMATCH")
     for item in body.visibility.values():
         checked(isinstance(item,dict) and set(item)=={"protein","ligand","surface"} and all(type(v) is bool for v in item.values()),"CAPTURE_VISIBILITY_REQUIRED")
@@ -298,10 +310,16 @@ def save_capture(c,rid,aid,body):
     if hit:return hit
     profile=os.environ.get("ASSIGN_M2_VALIDATION_PROFILE","product")
     if profile=="production":profile="formal"
-    if profile in ("candidate","formal"):
+    if grant:
+        profile = "fresh-"+profile
+    if grant or profile in ("candidate","formal"):
         c.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",("m2:figure-budget",))
         n=c.execute("SELECT count(*) AS n FROM input_batches WHERE kind='M2_ALIGNMENT_FIGURE' AND metadata->>'profile'=%s",(profile,)).fetchone()["n"]
         checked(n<2,"M2_FRAME_FIGURE_BUDGET_EXHAUSTED")
+    if grant:
+        from .m22_validation import reserve as reserve_budget
+        reserve_budget(c, rid, "capture", key, {"figures":1}, context=scope)
+        doc = {**doc, "fresh_capture_key":key}
     put_blob(raw)
     return ticket(c,rid,"M2_ALIGNMENT_FIGURE",key,dict(doc,frame_id=str(aid),research_id=str(rid),pose_ids=sorted(body.coordinates),width=3200,height=2500,
                  source="CHROME_MOLSTAR_CAPTURE",metrics_sha256=frame["metrics_sha256"],profile=profile))[0]

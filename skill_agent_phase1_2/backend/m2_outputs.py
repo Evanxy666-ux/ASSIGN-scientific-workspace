@@ -13,6 +13,7 @@ from pydantic import Field
 
 from . import m2_alignment, m2_historical_assets, m2_prediction_results as predictions
 from . import m2_output_figures as figures, m2_output_reports as reports
+from . import m22_fresh_grant as fresh
 from .comparison_graphics import render_png
 from .cpu_references import records
 from .cpu_research import owned, ticket
@@ -89,7 +90,7 @@ def capture(c,rid,selection,experimental_pose_id=None,frame_id=None):
     selected_images={}
     for f in captures:selected_images.setdefault(f["view"],f)
     release=os.environ.get("ASSIGN_RELEASE_SHA") or ""
-    snap={"runtime_commit":release if re.fullmatch(r"[0-9a-f]{40}",release) else None,"version":VERSION,"figure_version":figures.VERSION,"pdf_layout_version":"assign.m2.snapshot-footer.v2","research_id":str(rid),
+    snap={"runtime_commit":release if re.fullmatch(r"[0-9a-f]{40}",release) else None,"version":VERSION,"figure_version":figures.VERSION,"pdf_layout_version":"assign.m2.snapshot-footer.v3","research_id":str(rid),
           "study":{k:study[k] for k in ("display_name","target_accession","species","objective","revision")},
           "runs":runs,"summaries":summarizes(runs),"alignments":frames,"molstar":selected_images,
           "constructs":[v for v in a["constructs"] if v["id"] in constructs],
@@ -131,6 +132,13 @@ def freeze(c,rid,selection,experimental_pose_id=None,frame_id=None):
     if grant=="production":grant="formal"
     c.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",("m2:report/"+grant,))
     snap=capture(c,rid,selection,experimental_pose_id,frame_id)
+    fresh_grant = fresh.current(c, rid, result=True)
+    scope = {"method":"report", "runs":[r["id"] for r in snap["runs"]],
+             "references":[r["pose_id"] for r in snap.get("experimental_references",[])],
+             "frames":[list(f["coordinates"]) for f in snap["alignments"]]}
+    if fresh_grant:
+        fresh.method_scope(c, fresh_grant, rid, "report", scope)
+        grant = "fresh-"+grant
     data=encode(snap);key=sha(data)
     hit=c.execute("SELECT metadata FROM input_batches WHERE research_id=%s AND kind=%s AND content_sha256=%s LIMIT 1",
                   (rid,KIND,key)).fetchone()
@@ -145,7 +153,8 @@ def freeze(c,rid,selection,experimental_pose_id=None,frame_id=None):
         if prior["figs"]+count>10 or prior["snaps"]+1>1:
             raise HTTPException(409,"M2_VALIDATION_REPORT_BUDGET_EXHAUSTED")
     from .m22_validation import reserve
-    reserve(c, rid, "report", key, {"snapshot": 1, "report_files": 8, "figures": count}, durable=True)
+    new_count = count - fresh.prepaid_captures(c, fresh_grant, snap["molstar"]) if fresh_grant else count
+    reserve(c, rid, "report", key, {"snapshot": 1, "report_files": 8, "figures": new_count}, durable=True, context=scope)
     started=time.monotonic();stored={};images=[]
     for name,spec in specs.items():
         if time.monotonic()-started>270:raise HTTPException(409,"FIGURE_PACKAGE_TIME_BUDGET")

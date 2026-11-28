@@ -4,6 +4,7 @@ import secrets
 import re
 import time
 from urllib.parse import urlparse
+from fastapi import HTTPException
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 
@@ -74,6 +75,11 @@ class LocalBoundary(BaseHTTPMiddleware):
                     )
                     if not allowed:
                         return JSONResponse({'detail':'LOCAL_CPU_REVIEW_ACTION_UNAVAILABLE'}, status_code=403)
+                from . import m22_fresh_grant
+                try:
+                    m22_fresh_grant.http_write(request.url.path, request.method)
+                except HTTPException as exc:
+                    return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
                 size = request.headers.get('content-length', '0')
                 scientific_source=re.fullmatch(r'/api/v1/researches/[0-9a-f-]{36}/prospective-protocols/sources',request.url.path)
                 size_limit=(8 if scientific_source else 4)*1024*1024

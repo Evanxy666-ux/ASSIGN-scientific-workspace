@@ -139,6 +139,44 @@ def file_ref(files, name):
     return files[name]
 
 
+
+def native_device_and_chemistry(files, context, evidence):
+    """Verify optional fields of an existing reviewed v2 receipt, without granting trust to assertions."""
+    if evidence.get("status") != "INDEPENDENTLY_REVIEWED":
+        return
+    receipt = json_doc(files[context["runtime_receipt_member"]])
+    chemical = receipt.get("pose_chemistry_sha256")
+    if chemical is not None:
+        require(isinstance(chemical, dict) and 0 < len(chemical) <= 128 and all(
+                re.fullmatch(r"0|[1-9][0-9]{0,2}", k) and int(k) < 128 and isinstance(v, str)
+                and re.fullmatch("[0-9a-f]{64}",v) for k,v in chemical.items()), "NATIVE_CHEM_REVIEWED_MAP_INVALID")
+        evidence["pose_chemistry_sha256"] = chemical
+    device = receipt.get("execution_device")
+    witness = receipt.get("device_evidence")
+    if device is None and witness is None:
+        return
+    require(device in ("CPU", "GPU") and isinstance(witness, dict), "NATIVE_DEVICE_EVIDENCE_REQUIRED")
+    member = witness.get("member")
+    require(isinstance(member,str) and member in files and 0 < len(files[member]) <= 128*1024
+            and sha(files[member]) == witness.get("sha256") and member != context["runtime_receipt_member"],
+            "NATIVE_DEVICE_EVIDENCE_REQUIRED")
+    observed = json_doc(files[member])
+    require(isinstance(observed,dict) and observed.get("schema") == "assign.native-device-witness.v1"
+            and observed.get("execution_device") == device and observed.get("run_id") == evidence["run_id"]
+            and observed.get("attempt_id") == evidence["attempt_id"]
+            and observed.get("input_yaml_sha256") == evidence["input_yaml_sha256"]
+            and observed.get("output_hashes") == evidence["output_hashes"], "NATIVE_DEVICE_WITNESS_SCOPE_MISMATCH")
+    # An allocation or a self-declared device name cannot establish where inference actually ran.
+    log = observed.get("process_log_member")
+    require(observed.get("observation") == "MODEL_EXECUTION_DEVICE" and isinstance(log, str)
+            and log not in {member,context["runtime_receipt_member"]} and log in files
+            and 0 < len(files[log]) <= 2*1024*1024 and observed.get("process_log_sha256") == sha(files[log])
+            and type(observed.get("pid")) is int and observed["pid"] > 0,
+            "NATIVE_DEVICE_PROCESS_EVIDENCE_REQUIRED")
+    evidence.update(execution_device=device, device_evidence_sha256=witness["sha256"],
+                    device_process_log_sha256=observed["process_log_sha256"])
+
+
 def parse_native(files, context, budget, *, research_id=None, reviewed_receipts=()):
     docs = context.get("source_records", {})
     job = context.get("job_id")
@@ -219,6 +257,7 @@ def parse_native(files, context, budget, *, research_id=None, reviewed_receipts=
     if yaml_names:hashes["input_yaml"]=sha(files[yaml_names[0]])
     from .m22_native_provenance import read_evidence
     evidence = read_evidence(files, context, job, hashes, research_id=research_id, reviewed=reviewed_receipts)
+    native_device_and_chemistry(files, context, evidence)
     version = evidence["verified_model_version"]
     if evidence.get("receipt_sha256"):
         hashes["runtime_receipt"] = evidence["receipt_sha256"]
@@ -232,5 +271,6 @@ def parse_native(files, context, budget, *, research_id=None, reviewed_receipts=
              "poses":[dict(v,layer="STRUCTURE_STAGE",affinity_association="RUN_ONLY") for _,v in sorted(models.items())],
              "artifacts":hashes,"provenance":"ORIGINAL_INPUT_VERIFIED" if yaml and docs else "PARTIAL_RUN_PROVENANCE",
              "comparison_protocol":sha(json.dumps(["NATIVE",job,version,seq_hash],sort_keys=True).encode()),
-             "limitations":["GPU_EXECUTION_NOT_TESTED","AFFINITY_POSE_BINDING_NOT_ESTABLISHED"]}]
+             "limitations":([] if evidence.get("execution_device") == "GPU" else ["GPU_EXECUTION_NOT_TESTED"])
+                          + ["AFFINITY_POSE_BINDING_NOT_ESTABLISHED"]}]
 

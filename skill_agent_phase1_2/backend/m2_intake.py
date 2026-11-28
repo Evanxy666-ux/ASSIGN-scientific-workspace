@@ -14,6 +14,7 @@ from uuid import UUID
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from pydantic import Field
 
+from . import m22_fresh_grant as fresh
 from .config import PLATFORM_ROOT
 from .cpu_research import owned, ticket
 from .cpu_storage import put_blob
@@ -87,6 +88,7 @@ def clean_stage(rid, sid):
 def get_session(conn, rid, sid, *, active=True):
     lookup(conn, rid)
     data = owned(conn, rid, sid, SESSION)
+    fresh.upload(c=conn, rid=rid, kind=data["kind"], files=data["files"])
     if active:
         if by_session(conn, rid, DONE, sid) or by_session(conn, rid, CANCEL, sid):
             raise HTTPException(409, "UPLOAD_CLOSED")
@@ -99,6 +101,7 @@ def get_session(conn, rid, sid, *, active=True):
 def new_session(conn, rid, body, operation_key):
     lookup(conn, rid)
     files = [m.model_dump() for m in body.files]
+    fresh.upload(c=conn, rid=rid, kind=body.kind, files=files)
     names = set()
     for member in files:
         name = limits.safe_name(member["name"]).casefold()
@@ -176,21 +179,21 @@ def parts_status(rid, sid, doc):
             "kind": doc["kind"], "part_bytes": limits.PART_BYTES, "expires_at": doc["expires_at"]}
 
 
-def members(rid, sid, doc, *, preserve=False):
+def originals(rid, sid, doc):
     path = staging(rid, sid)
-    def assembled():
-        for index, member in enumerate(doc["files"]):
-            chunks = (member["size"] + limits.PART_BYTES - 1) // limits.PART_BYTES
-            try:
-                data = b"".join((path / f"{index}-{p}.part").read_bytes() for p in range(chunks))
-            except FileNotFoundError:
-                raise ValueError("UPLOAD_INCOMPLETE") from None
-            if len(data) != member["size"] or hashlib.sha256(data).hexdigest() != member["sha256"]:
-                raise ValueError("UPLOAD_CONTENT_MISMATCH")
-            if preserve:
-                put_blob(data)
-            yield member["name"], data
-    files = limits.validate_inputs(assembled())
+    for index, member in enumerate(doc["files"]):
+        chunks = (member["size"] + limits.PART_BYTES - 1) // limits.PART_BYTES
+        try:
+            data = b"".join((path / f"{index}-{p}.part").read_bytes() for p in range(chunks))
+        except FileNotFoundError:
+            raise ValueError("UPLOAD_INCOMPLETE") from None
+        if len(data) != member["size"] or hashlib.sha256(data).hexdigest() != member["sha256"]:
+            raise ValueError("UPLOAD_CONTENT_MISMATCH")
+        yield member["name"], data
+
+
+def members(rid, sid, doc):
+    files = limits.validate_inputs(originals(rid, sid, doc))
     # A directory selection includes its containing folder. Resolve the exchange root
     # only for a single, unambiguous manifest. Preserve original member names in the receipt.
     manifest_names = {'prediction-import.json','manifest.json'}
@@ -210,25 +213,49 @@ def inspect(conn, rid, kind, files):
     return m2_prediction_results.validate(conn, rid, files, kind)
 
 
+def confidence_view(summary, *, preview=False):
+    from ..scientific.selected_pose import bound_iptm
+    if "runs" not in summary:
+        return summary
+    return {**summary, "runs": [{**r, "display_iptm": bound_iptm(r, preview=preview)}
+                                for r in summary["runs"]]}
+
+
 def preview(conn, rid, sid):
     doc = get_session(conn, rid, sid)
     files = members(rid, sid, doc)
+    grant = fresh.current(conn, rid)
+    original = grant and fresh.original_zip(conn, rid, grant, doc["files"])
+    if grant and not original:
+        fresh.result_members(grant, files)
     summary = None
     if doc["kind"] == "boltz_native":
         from .m22_input_preflight import input_preview
         summary = input_preview(conn, rid, files)
     if summary is None:
+        fresh.require(not original, "FRESH_INPUT_VALIDATION_ONLY_REQUIRED")
+        fresh.current(conn, rid, result=True)
         summary = inspect(conn, rid, doc["kind"], files)
+        fresh.reviewed_summary(conn, rid, grant, summary)
+    elif grant:
+        spec = summary.get("specification") or {}
+        fresh.require(original and summary.get("input_validation_only") and summary.get("run_count") == 0
+                      and summary.get("research_id") == str(rid) and spec.get("molecule_id") == grant["molecule_id"]
+                      and spec.get("package_sha256") == doc["files"][0]["sha256"], "FRESH_ORIGINAL_ZIP_REQUIRED")
     key = digest([str(rid), str(sid), doc["kind"], doc["files"], summary])
     return ticket(conn, rid, PREVIEW, key, {"session_id": str(sid), "kind": doc["kind"],
                   "preview": summary, "preview_sha256": key})[0]
 
 
 def confirm(conn, rid, sid, body):
+    grant = fresh.current(conn, rid, result=True)
     old = by_session(conn, rid, DONE, sid)
     if old:
         if old["preview_id"] != str(body.preview_id) or old["preview_sha256"] != body.preview_sha256:
             raise HTTPException(409, "IMPORT_PREVIEW_CHANGED")
+        if grant:
+            reviewed = owned(conn, rid, body.preview_id, PREVIEW)
+            fresh.reviewed_summary(conn, rid, grant, reviewed["preview"])
         return old
     doc = get_session(conn, rid, sid)
     checked = owned(conn, rid, body.preview_id, PREVIEW)
@@ -236,10 +263,15 @@ def confirm(conn, rid, sid, body):
         raise ValueError("IMPORT_PREVIEW_MISMATCH")
     if checked["preview"].get("input_validation_only"):
         raise HTTPException(409, "INPUT_ONLY_NO_PREDICTION_RESULT")
-    files = members(rid, sid, doc, preserve=True)
+    files = members(rid, sid, doc)
+    fresh.result_members(grant, files)
     current = inspect(conn, rid, doc["kind"], files)
+    fresh.reviewed_summary(conn, rid, grant, current)
     if digest(current) != digest(checked["preview"]):
         raise HTTPException(409, "IMPORT_PREVIEW_CHANGED")
+    # Re-read each bounded transfer one at a time and recheck its declared hash before persistence.
+    for _, raw in originals(rid, sid, doc):
+        put_blob(raw)
     if doc["kind"] == "historical_research_assets":
         from . import m2_historical_assets
         result = m2_historical_assets.commit(conn, rid, files, current)
@@ -302,7 +334,8 @@ def router(db, mutate):
 
     @api.post("/imports/{sid}/validate")
     async def validate(rid: UUID, sid: UUID, request: Request):
-        return await mutate(request, lambda c: guarded(preview, c, rid, sid))
+        receipt = await mutate(request, lambda c: guarded(preview, c, rid, sid))
+        return {**receipt, "preview": confidence_view(receipt["preview"], preview=True)}
 
     @api.post("/imports/{sid}/commit")
     async def save(rid: UUID, sid: UUID, body: Confirm, request: Request, background: BackgroundTasks):
@@ -320,5 +353,5 @@ def router(db, mutate):
         with db.transaction() as c:
             lookup(c, rid)
             return {"research_id": str(rid), "assets": m2_historical_assets.project(c, rid),
-                    "predictions": m2_prediction_results.results(c, rid)}
+                    "predictions": confidence_view(m2_prediction_results.results(c, rid))}
     return api

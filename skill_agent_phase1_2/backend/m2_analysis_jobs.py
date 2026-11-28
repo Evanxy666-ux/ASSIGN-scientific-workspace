@@ -13,6 +13,7 @@ from pydantic import Field
 
 from . import cpu_contact_analyses as engine, m2_historical_assets as assets
 from . import m2_prediction_results as predictions, m22_native_analysis as native
+from . import m22_fresh_grant as fresh
 from .config import PLATFORM_ROOT
 from .cpu_references import records
 from .cpu_research import owned, ticket
@@ -57,6 +58,7 @@ def cached(c, rid, kind, key):
 
 
 def make_job(c, rid, run_ids, seed):
+    fresh.require(not fresh.active(), "FRESH_EXPLICIT_NATIVE_JOB_REQUIRED")
     lookup(c, rid)
     ids = sorted({str(value) for value in run_ids})
     if len(ids) != len(run_ids) or len(ids) > 12:
@@ -77,7 +79,8 @@ def make_job(c, rid, run_ids, seed):
 def store_json(c, rid, kind, key, doc, **metadata):
     raw = json.dumps(doc, ensure_ascii=False, sort_keys=True, separators=(",",":"), allow_nan=False).encode()
     sha = put_blob(raw)
-    return ticket(c, rid, kind, key, {**metadata, "artifact_hash":sha, "validation_grant":profile_name()})[0]
+    tag = ("fresh-" if fresh.active() else "") + profile_name()
+    return ticket(c, rid, kind, key, {**metadata, "artifact_hash":sha, "validation_grant":tag})[0]
 
 
 def profile_name():
@@ -92,15 +95,19 @@ def claim(c, rid, job, pose, method, key):
     c.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("m2:quota/"+method,))
     if cached(c, rid, START, key):
         raise ValueError("START_WITHOUT_QUALIFIED_RESULT")
-    if profile != "product" and method in (science.DISTANCE, "NEW_PLIP"):
+    grant = fresh.active()
+    if not grant and profile != "product" and method in (science.DISTANCE, "NEW_PLIP"):
         count = c.execute("SELECT count(*) AS n FROM input_batches WHERE kind=%s AND metadata->>'method'=%s "
                           "AND metadata->>'profile'=%s", (START, method, profile)).fetchone()["n"]
         if count >= (4 if method == science.DISTANCE else 1):
             raise ValueError("M2_VALIDATION_BUDGET_EXHAUSTED")
     from .m22_validation import reserve
     if method in (science.DISTANCE, "NEW_PLIP"):
-        reserve(c, rid, "contact-analysis", key, {"distance" if method == science.DISTANCE else "plip": 1}, durable=True)
-    ticket(c, rid, START, key, {"method":method, "profile":profile, "job_id":job["id"], "pose_id":pose["id"]})
+        unit = "distance" if method == science.DISTANCE else "plip"
+        reserve(c, rid, "contact-analysis", key, {unit: 1}, durable=True,
+                context={"method":unit, "pose_id":str(pose["id"]), "chemistry":pose.get("native_chemistry"),
+                         "ligand_sha256":pose.get("artifacts",{}).get("ligand")})
+    ticket(c, rid, START, key, {"method":method, "profile":("fresh-"+profile if grant else profile), "job_id":job["id"], "pose_id":pose["id"]})
 
 
 def latest_event(c, rid, job, kinds):
@@ -116,6 +123,8 @@ def cancelled(c,rid,job):
 
 def control(c,rid,jid,kind):
     job = owned_job(c, rid, jid)
+    if fresh.active():
+        fresh.select_job(c, rid, job["run_ids"], job["pose_ids"], job.get("reference_pose_id"), job.get("methods"))
     c.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("m2:control/"+str(jid),))
     latest = latest_event(c,rid,job,(STOP,RESUME,END))
     metadata = latest.get("metadata", {})
@@ -182,7 +191,8 @@ def compare_outputs(db,rid,job,analyses,method,lineage):
                     science.qualify([l, r], threshold)
                     from .m22_validation import reserve
                     reserve(c, rid, "contact-comparison", key, {"threshold" if threshold is not None else "plip_pair": 1},
-                            pair=[l["pose_id"], r["pose_id"]], durable=True)
+                            pair=[l["pose_id"], r["pose_id"]], durable=True, context={"method":"comparison",
+                            "threshold":threshold,"poses":[l["pose_id"],r["pose_id"]]})
                     doc=science.compare_pair(l,r,threshold,lineage)
                     row=store_json(c,rid,PAIR,key,doc,job_id=job["id"],method=method,
                                    threshold=threshold,left_pose=l["pose_id"],right_pose=r["pose_id"])
@@ -207,7 +217,7 @@ def compare_outputs(db,rid,job,analyses,method,lineage):
 
 def check_scope_budget(c,kind,method,maximum):
     profile=os.environ.get("ASSIGN_M2_VALIDATION_PROFILE","product")
-    if profile in {"candidate","formal","production"}:
+    if not fresh.active() and profile in {"candidate","formal","production"}:
         # Product work uses a separately certified database and bounded jobs.
         grant=profile if profile!="production" else "formal"
         count=c.execute("SELECT count(*) AS n FROM input_batches WHERE kind=%s AND metadata->>'method'=%s "
@@ -234,6 +244,8 @@ def run(db,rid,jid):
             return
         with db.transaction() as c:
             job=owned_job(c,rid,jid)
+            if fresh.active():
+                fresh.select_job(c, rid, job["run_ids"], job["pose_ids"], job.get("reference_pose_id"), job.get("methods"))
             last = latest_event(c,rid,job,(STOP,RESUME,END))
             if last.get("kind") in (END,STOP):
                 return

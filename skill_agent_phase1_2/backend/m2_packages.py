@@ -17,6 +17,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import Field
 from . import cpu_molecule_library as library, m2_historical_assets as history
+from . import m22_fresh_grant as fresh
 from .cpu_research import owned,ticket
 from .cpu_storage import get_blob,put_blob
 from .models import StrictModel
@@ -148,6 +149,8 @@ def compile_registered(c,rid,body):
         construct=next((x for x in constructs if x["id"]==str(body.construct_id)),None)
         if construct is None:
             raise HTTPException(404,"CONSTRUCT_NOT_IN_STUDY")
+    msa = decode_file(body.msa_data)
+    fresh.input_package(c, rid, m, construct, body, msa)
     if not s.get("species"):
         raise HTTPException(422,"RESEARCH_SPECIES_REQUIRED")
     profile=library.worker({"op":"inspect","smiles":[m["smiles"]]},30)["profiles"][m["smiles"]]
@@ -181,17 +184,18 @@ def compile_registered(c,rid,body):
             raise HTTPException(422,"D2_AUTHORITY_SDF_IDENTITY_CONFLICT")
         d2_inputs={"processed":decode_file(body.processed_msa_data),"sdf":sdf,"stereo":json.loads(done.stdout),"provider":provider}
     try:
-        raw_pkg,manifest=builder.compile_input(s,m,construct,config,msa=decode_file(body.msa_data),template=decode_file(body.template_data),d2_inputs=d2_inputs)
+        raw_pkg,manifest=builder.compile_input(s,m,construct,config,msa=msa,template=decode_file(body.template_data),d2_inputs=d2_inputs)
     except (ValueError,TypeError,KeyError,UnicodeError,csv.Error) as exc:
         message=str(exc)
         raise HTTPException(422,message if re.fullmatch("[A-Z0-9_]{3,90}",message) else "PREDICTION_INPUT_INVALID") from None
+    fresh.record_package(c, rid, builder.fingerprint(raw_pkg))
     if body.custom_construct:
         put_blob(raw)
         construct_key=digest(construct)
         construct,created=ticket(c,rid,history.CONSTRUCT,construct_key,construct)
         if created:
             from .m22_validation import reserve
-            reserve(c,rid,"prediction_input_construct",construct_key,{"construct":1})
+            reserve(c,rid,"prediction_input_construct",construct_key,{"construct":1}, context={"sequence_sha256":construct["sequence_sha256"]})
     sha=put_blob(raw_pkg)
     return ticket(c,rid,PACKAGE,sha,{"package_sha256":sha,"contract":builder.VERSION,"construct_id":construct["id"],
              "molecule_id":m["id"],"input_yaml_sha256":manifest["member_hashes"]["input.yaml"],"protocol":body.protocol,"seed":body.seed,"guidance":body.guidance,

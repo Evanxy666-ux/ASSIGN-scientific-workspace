@@ -84,6 +84,8 @@ def create_app(settings=None):
     db = Database(settings)
     @asynccontextmanager
     async def lifespan(application):
+        from . import m22_fresh_grant
+        await asyncio.to_thread(m22_fresh_grant.activate, db)
         async def expire_keys():
             while True:
                 await asyncio.sleep(30)
@@ -154,7 +156,8 @@ def create_app(settings=None):
         if not re.fullmatch(r"[A-Za-z0-9_-]{8,120}", key):
             raise HTTPException(422, "IDEMPOTENCY_KEY_REQUIRED")
         body_hash = hashlib.sha256(await request.body()).hexdigest()
-        endpoint = request.method + ":" + request.url.path
+        from .m22_fresh_grant import idempotency_endpoint
+        endpoint = idempotency_endpoint(request.method, request.url.path)
 
         def transaction():
             with db.transaction() as conn:

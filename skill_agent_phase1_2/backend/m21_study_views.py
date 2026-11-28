@@ -10,6 +10,7 @@ from .cpu_references import records
 from .cpu_research import owned
 from .cpu_storage import get_blob
 from .research_management import lookup
+from ..scientific.selected_pose import bound_iptm
 
 
 def fields(row, *names):
@@ -44,14 +45,6 @@ def identities(entries, roles):
 def run_card(row):
     row = predictions.qualified_read(row)
     raw = row["affinity"].get("raw") or {}
-    confidence = row.get("confidence") or {}
-    iptm = confidence.get("selected_iptm")
-    if row.get("confidence_scope") == "STRUCTURE_STAGE_SAMPLE" and row.get("pose_id"):
-        bound = [p for p in row.get("poses", [])
-                 if p.get("pose_id") == row["pose_id"] and p.get("layer") == "STRUCTURE_STAGE"]
-        if len(bound) == 1:
-            metrics = confidence.get(str(bound[0].get("sample_index"))) or {}
-            iptm = metrics.get("iptm")
     return dict(fields(row, "id", "molecule_id", "construct_id", "full_inchikey", "ligand_name", "role",
                        "sequence_sha256", "comparison_protocol", "seed", "selected_index", "pose_id",
                        "adapter", "confidence_scope", "unit_qualification", "requested_seed", "executed_seed",
@@ -59,7 +52,7 @@ def run_card(row):
                 execution_source=(row.get("execution_evidence") or {}).get("status"),
                 execution_receipt_sha256=(row.get("execution_evidence") or {}).get("receipt_sha256"),
                 concentration=row["affinity"].get("ic50_like_nm"), raw_value=raw.get("affinity_pred_value"),
-                probability=raw.get("affinity_probability_binary"), iptm=iptm,
+                probability=raw.get("affinity_probability_binary"), iptm=bound_iptm(row),
                 comparison=(row.get("qualifications") or {}).get("comparison"))
 
 
