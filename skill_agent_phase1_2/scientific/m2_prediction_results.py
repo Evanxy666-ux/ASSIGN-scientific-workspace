@@ -173,6 +173,18 @@ def native_device_and_chemistry(files, context, evidence):
             and 0 < len(files[log]) <= 2*1024*1024 and observed.get("process_log_sha256") == sha(files[log])
             and type(observed.get("pid")) is int and observed["pid"] > 0,
             "NATIVE_DEVICE_PROCESS_EVIDENCE_REQUIRED")
+    if "standard_observation_version" in observed:
+        from .m22_standard_witness_validation import verify_standard_observations
+        completion_member = observed.get("completion_member")
+        require(observed["standard_observation_version"] == 2 and device == "GPU"
+                and isinstance(completion_member, str) and completion_member in files
+                and completion_member not in {member, log, receipt["trace_member"], context["runtime_receipt_member"]}
+                and 0 < len(files[completion_member]) <= 16000
+                and sha(files[completion_member]) == observed.get("completion_sha256"),
+                "STANDARD_COMPLETION_EVIDENCE_REQUIRED")
+        verify_standard_observations(receipt, json_doc(files[receipt["trace_member"]]), observed,
+                                     json_doc(files[log]), json_doc(files[completion_member]))
+        evidence["standard_witness_verified"] = True
     evidence.update(execution_device=device, device_evidence_sha256=witness["sha256"],
                     device_process_log_sha256=observed["process_log_sha256"])
 

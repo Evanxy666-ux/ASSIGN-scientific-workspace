@@ -6,7 +6,7 @@ import gzip
 import json
 from io import BytesIO
 from zipfile import ZipFile
-from ..scientific.m2_external_handoff import pending
+from ..scientific.m2_external_handoff import pending, validate_standard_contract
 import re
 import subprocess
 import json
@@ -102,7 +102,10 @@ def registered_standard_input(conn, rid, input_sha256, *, package_sha256=None, m
                     or hashes["run_manifest.json"] != builder.fingerprint(run_raw)
                     or builder.fingerprint(archive.read("input.yaml")) != input_sha256):
                 raise ValueError("REGISTERED_PACKAGE_CONTENT_CONFLICT")
-        handoff = pending(rid, record["id"], archive_hash, manifest)
+        config,run = json.loads(config_raw),json.loads(run_raw)
+        if manifest.get("specification_version") == 2:
+            validate_standard_contract(manifest, config, run)
+        handoff = pending(rid, record["id"], archive_hash, manifest, registered_construct_id=record["construct_id"])
         molecule = manifest["molecule"]
         construct = manifest["construct"]
         if (manifest["protocol"] != "STANDARD" or molecule["id"] != record["molecule_id"]
@@ -112,7 +115,8 @@ def registered_standard_input(conn, rid, input_sha256, *, package_sha256=None, m
             "package_id": record["id"], "package_sha256": archive_hash,
             "manifest_sha256": builder.fingerprint(raw_manifest), "member_hashes": hashes,
             "specification_sha256": handoff["specification_sha256"],
-            "config_sha256": hashes["prediction_config.json"], "native_cli": json.loads(run_raw)["native_cli"],
+            "config_sha256": hashes["prediction_config.json"], "native_cli": run["native_cli"],
+            "specification_version": manifest.get("specification_version", 1), "potentials": config.get("potentials"),
             "expected_model_version": json.loads(run_raw).get("expected_boltz_version"),
             "molecule_id": molecule["id"], "role": molecule["role"], "full_inchikey": molecule["full_inchikey"],
             "identity_hash": molecule["identity_hash"], "smiles": molecule["smiles"],
@@ -150,7 +154,7 @@ def compile_registered(c,rid,body):
         if construct is None:
             raise HTTPException(404,"CONSTRUCT_NOT_IN_STUDY")
     msa = decode_file(body.msa_data)
-    fresh.input_package(c, rid, m, construct, body, msa)
+    grant = fresh.input_package(c, rid, m, construct, body, msa)
     if not s.get("species"):
         raise HTTPException(422,"RESEARCH_SPECIES_REQUIRED")
     profile=library.worker({"op":"inspect","smiles":[m["smiles"]]},30)["profiles"][m["smiles"]]
@@ -184,11 +188,13 @@ def compile_registered(c,rid,body):
             raise HTTPException(422,"D2_AUTHORITY_SDF_IDENTITY_CONFLICT")
         d2_inputs={"processed":decode_file(body.processed_msa_data),"sdf":sdf,"stereo":json.loads(done.stdout),"provider":provider}
     try:
-        raw_pkg,manifest=builder.compile_input(s,m,construct,config,msa=msa,template=decode_file(body.template_data),d2_inputs=d2_inputs)
+        raw_pkg,manifest=builder.compile_input(s,m,construct,config,msa=msa,template=decode_file(body.template_data),d2_inputs=d2_inputs,
+              standard_version=1 if grant and not grant.get("input_revision") else 2)
     except (ValueError,TypeError,KeyError,UnicodeError,csv.Error) as exc:
         message=str(exc)
         raise HTTPException(422,message if re.fullmatch("[A-Z0-9_]{3,90}",message) else "PREDICTION_INPUT_INVALID") from None
-    fresh.record_package(c, rid, builder.fingerprint(raw_pkg))
+    fresh.record_package(c, rid, builder.fingerprint(raw_pkg), manifest=manifest, config=config,
+                         registered_construct_id=construct.get("id"))
     if body.custom_construct:
         put_blob(raw)
         construct_key=digest(construct)
@@ -200,7 +206,22 @@ def compile_registered(c,rid,body):
     return ticket(c,rid,PACKAGE,sha,{"package_sha256":sha,"contract":builder.VERSION,"construct_id":construct["id"],
              "molecule_id":m["id"],"input_yaml_sha256":manifest["member_hashes"]["input.yaml"],"protocol":body.protocol,"seed":body.seed,"guidance":body.guidance,
              "qualification":manifest["qualification"],"limits":manifest["limits"],"warnings":manifest["scientific_warnings"],
+             "potentials":body.potentials, "specification_version":manifest.get("specification_version",1),
              "gpu_execution":manifest["gpu_execution"]})[0]
+
+def package_summaries(c, rid):
+    rows = history.cpu_references.records(c, rid, PACKAGE)
+    for row in rows:
+        if row["protocol"] == "STANDARD" and "potentials" not in row:
+            # Legacy records predate the list-field. Read their immutable configuration.
+            with ZipFile(BytesIO(get_blob(row["package_sha256"]))) as archive:
+                raw = archive.read("prediction_config.json")
+                manifest = json.loads(archive.read("manifest.json"))
+                if manifest["member_hashes"].get("prediction_config.json") != builder.fingerprint(raw):
+                    raise ValueError("REGISTERED_PACKAGE_CONTENT_CONFLICT")
+                row["potentials"] = json.loads(raw).get("potentials")
+    return rows
+
 
 def router(db,mutate):
     api=APIRouter(prefix="/api/v1/researches/{rid}/cpu/binding-predictions")
@@ -210,7 +231,7 @@ def router(db,mutate):
             _,molecules,constructs=available(c,rid)
             return {"molecules":[{k:m.get(k) for k in ("id","name","role","grade","full_inchikey","identity_hash","version_id")} for m in molecules.values()],
                     "constructs":[{k:o[k] for k in ("id","accession","type","sequence_sha256","canonical_positions")} for o in constructs],
-                    "packages":history.cpu_references.records(c,rid,PACKAGE)}
+                    "packages":package_summaries(c,rid)}
     @api.post("/packages")
     async def create(rid:UUID,body:Package,request:Request):
         return await mutate(request,lambda c:compile_registered(c,rid,body))
@@ -222,7 +243,7 @@ def router(db,mutate):
             hash_=record["package_sha256"]
             with ZipFile(BytesIO(get_blob(hash_))) as archive:
                 manifest=json.loads(archive.read("manifest.json"))
-            return pending(rid,pid,hash_,manifest)
+            return pending(rid,pid,hash_,manifest,registered_construct_id=record["construct_id"])
 
     @api.get("/packages/{pid}/download")
     def download(rid:UUID,pid:UUID):

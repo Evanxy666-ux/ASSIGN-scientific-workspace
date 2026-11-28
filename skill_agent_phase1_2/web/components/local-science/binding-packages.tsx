@@ -11,7 +11,7 @@ type Inputs={
   constructs:{id:string;type:string;accession:string;canonical_positions:(number|null)[]}[];
   packages:Result[];
 };
-type Result={id:string;protocol:string;guidance:string;seed:number;qualification:string;limits:string[];warnings:string[]};
+type Result={id:string;protocol:string;potentials?:boolean|null;guidance:string;seed:number;qualification:string;limits:string[];warnings:string[]};
 type Props={base:string;study:string;registryRevision?:number;t:Translate;en:boolean};
 
 async function attachment(file:File|null){
@@ -115,7 +115,7 @@ function Packages({base,study,t,en,registryRevision=0}:Props){
     <button disabled={busy||!selected||!selectedConstruct} onClick={create}>{t('生成预测输入包','Generate prediction package')}</button>
     {!ids.length&&data&&<p>{t('请先登记完整化学身份。','Register a fully specified molecule first.')}</p>}
     {(err||readError)&&<p role="alert">{err||readError}</p>}
-    {!!rows.length&&<ul>{rows.map(p=><li key={p.id}>{p.protocol} · {p.guidance} · Seed {p.seed} · {p.qualification==='DEPENDENCY_REQUIRED'?t('外部D2运行条件待核验','External D2 runtime prerequisites outstanding'):p.qualification==='D2_EXTERNAL_INPUT_VERIFIED'?t('D2 外部输入已核验','D2 external input verified'):p.qualification==='RECONSTRUCTED_INPUT'?t('重建输入','Reconstructed input'):t('版本合同已验证','Version contract checked')}{' '}
+    {!!rows.length&&<ul>{rows.map(p=><li key={p.id}>{p.protocol} · {p.guidance} · Seed {p.seed}{p.protocol==='STANDARD'&&typeof p.potentials==='boolean'&&<>{' · '}Structure potentials {p.potentials?'On':'Off'}</>} · {p.qualification==='DEPENDENCY_REQUIRED'?t('外部D2运行条件待核验','External D2 runtime prerequisites outstanding'):p.qualification==='D2_EXTERNAL_INPUT_VERIFIED'?t('D2 外部输入已核验','D2 external input verified'):p.qualification==='RECONSTRUCTED_INPUT'?t('重建输入','Reconstructed input'):t('版本合同已验证','Version contract checked')}{' '}
       <a href={'/api/v1'+endpoint+'/packages/'+p.id+'/download'} download>{t('下载预测包','Download prediction package')}</a> · <a href={'/api/v1'+endpoint+'/packages/'+p.id+'/external-handoff'} download="external-handoff.json">{t('外部执行交接','External execution handoff')}</a></li>)}</ul>}
     </section>;
 }

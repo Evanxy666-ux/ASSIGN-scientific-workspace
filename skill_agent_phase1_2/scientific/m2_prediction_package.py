@@ -95,7 +95,7 @@ def validate_template(raw, chain, sequence):
     need(len(positions)>=3, "TEMPLATE_OBSERVED_REGION_INSUFFICIENT")
     return sorted(positions)
 
-def compile_input(study, molecule, construct, config, *, msa=None, template=None, d2_inputs=None):
+def compile_input(study, molecule, construct, config, *, msa=None, template=None, d2_inputs=None, standard_version=2):
     sequence=construct["sequence"]
     mapping=construct["canonical_positions"]
     need(construct["accession"]==study["target_accession"] and construct["species"].casefold()==study["species"].casefold(),
@@ -197,6 +197,10 @@ def compile_input(study, molecule, construct, config, *, msa=None, template=None
         load_sequences(files["input.yaml"])
     files["prediction_config.json"]=encoded({k:v for k,v in config.items()})
     files["run_manifest.json"]=encoded(run)
+    if protocol == "STANDARD" and standard_version == 2:
+        from .m2_external_handoff import execution_settings
+        manifest["specification_version"] = 2
+        manifest["native_execution"] = execution_settings(config, run)
     if protocol=="STANDARD":
         guide="From the extracted package root, provision the listed runtime and weights, verify checksums, then run after external authorization:\n\n"+" ".join(argv)+"\n"
     elif manifest["qualification"]=="D2_EXTERNAL_INPUT_VERIFIED":

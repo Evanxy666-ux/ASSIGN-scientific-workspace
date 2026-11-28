@@ -10,6 +10,8 @@ import re
 
 from .experimental_cif import read_categories
 from .m2_uploads import strict_json
+from .m22_native_stereo import (StereoReviewError, capture_indices, coordinate_stereo,
+                                replay_coverage, sdf_declarations)
 
 CAPTURE = "assign.boltz.named-ligand-capture.v1"
 MAP = "assign.native-pose-atom-map.v1"
@@ -44,7 +46,7 @@ def installed_source():
     return result
 
 
-def capture_target(target, input_bytes, *, run_id, attempt_id):
+def capture_target(target, input_bytes, *, run_id, attempt_id, stage3b=False):
     """Call with the actual Target returned by the trusted, original native parse_yaml."""
     from rdkit import Chem, rdBase
     source = installed_source()
@@ -56,6 +58,8 @@ def capture_target(target, input_bytes, *, run_id, attempt_id):
     component = str(residue["name"])
     mol = (target.extra_mols or {}).get(component)
     require(mol is not None and 0 < mol.GetNumAtoms() <= 500, "NATIVE_CAPTURE_AUTHORITY_MISSING")
+    # RDKit may set computed properties during serialization and stereo assignment.
+    mol = Chem.Mol(mol)
     names = [a.GetProp("name") if a.HasProp("name") else "" for a in mol.GetAtoms()]
     offset, size = int(residue["atom_idx"]), int(residue["atom_num"])
     actual = [str(a["name"]) for a in target.structure.atoms[offset:offset + size]]
@@ -69,12 +73,24 @@ def capture_target(target, input_bytes, *, run_id, attempt_id):
             and all(str(s.specified) == "Specified" for s in Chem.FindPotentialStereo(mol)),
             "NATIVE_CAPTURE_STEREO_OR_STANDARDIZATION_CHANGED_IDENTITY")
     graph = (Chem.MolToMolBlock(mol, forceV3000=True) + "$$$$\n").encode()
-    return encoded({"schema": CAPTURE, **source, "rdkit_version": rdBase.rdkitVersion,
+    captured = {"schema": CAPTURE, **source, "rdkit_version": rdBase.rdkitVersion,
                     "run_id": run_id, "attempt_id": attempt_id, "job_id": str(target.record.id),
                     "input_yaml_sha256": sha(input_bytes), "ligand_chain": chain_name, "component": component,
                     "full_inchikey": Chem.MolToInchiKey(mol), "graph_sha256": sha(graph),
                     "named_atoms": [{"index": a.GetIdx() + 1, "name": names[a.GetIdx()],
-                                     "element": a.GetSymbol().upper()} for a in mol.GetAtoms()]}), graph
+                                     "element": a.GetSymbol().upper()} for a in mol.GetAtoms()]}
+    if stage3b:
+        require(0 <= offset and offset + size <= len(target.structure.atoms)
+                and int(chains[0]["atom_idx"]) == offset and int(chains[0]["atom_num"]) == size,
+                "NATIVE_CAPTURE_INSTANCE_ROWS")
+        indices, topology, coverage = capture_indices(target, mol, names, offset)
+        for atom, row, structure_index in zip(mol.GetAtoms(), captured["named_atoms"], indices):
+            row.update(rdkit_index=atom.GetIdx(), residue_atom_index=structure_index - offset,
+                       structure_index=structure_index, formal_charge=atom.GetFormalCharge())
+        captured.update(evidence_version=2, structure_atom_offset=offset, preprocessed_bonds=topology,
+                        constraint_coverage=coverage, residue_row=int(chains[0]["res_idx"]),
+                        asym_id=int(chains[0]["asym_id"]))
+    return encoded(captured), graph
 
 
 def _single_sdf(raw):
@@ -101,6 +117,8 @@ def pose_material(capture_bytes, graph, cif, *, job, rank, input_sha256, smiles,
             and all(isinstance(cap.get(k), str) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,160}", cap[k])
                     for k in ("rdkit_version", "run_id", "attempt_id")),
             "NATIVE_CHEM_CAPTURE_SCOPE_MISMATCH")
+    version = cap.get("evidence_version", 1)
+    require(type(version) is int and version in (1, 2), "NATIVE_CHEM_VERSION_UNREVIEWED")
     component = cap.get("component")
     require(isinstance(component, str) and re.fullmatch(r"[A-Za-z0-9]{1,5}", component),
             "NATIVE_CHEM_COMPONENT_INVALID")
@@ -110,10 +128,33 @@ def pose_material(capture_bytes, graph, cif, *, job, rank, input_sha256, smiles,
             and all(str(s.specified) == "Specified" for s in Chem.FindPotentialStereo(expected))
             and cap.get("full_inchikey") == Chem.MolToInchiKey(expected), "NATIVE_CHEM_IDENTITY_CONFLICT")
     rows = cap.get("named_atoms")
-    require(isinstance(rows, list) and len(rows) == mol.GetNumAtoms(), "NATIVE_CHEM_MAP_CARDINALITY")
+    require(isinstance(rows, list) and len(rows) == mol.GetNumAtoms() and all(isinstance(r, dict) for r in rows),
+            "NATIVE_CHEM_MAP_CARDINALITY")
+    if version == 2:
+        offset = cap.get("structure_atom_offset")
+        global_rows = [r.get("structure_index") for r in rows]
+        require(type(offset) is int and offset >= 0 and all(type(i) is int for i in global_rows)
+                and set(global_rows) == set(range(offset, offset + len(rows)))
+                and all(type(r.get("rdkit_index")) is int and r["rdkit_index"] == i
+                        and type(r.get("residue_atom_index")) is int and r["residue_atom_index"] == global_rows[i]-offset
+                        and type(r.get("formal_charge")) is int
+                        and r["formal_charge"] == mol.GetAtomWithIdx(i).GetFormalCharge()
+                        for i,r in enumerate(rows)), "NATIVE_CHEM_CAPTURE_ROW_INVALID")
+        topology = [{"rdkit_bond_index": b.GetIdx(), "structure_indices":sorted((global_rows[b.GetBeginAtomIdx()],
+                     global_rows[b.GetEndAtomIdx()])), "bond_type":str(b.GetBondType())} for b in mol.GetBonds()]
+        require(encoded(cap.get("preprocessed_bonds")) == encoded(topology) and isinstance(cap.get("constraint_coverage"), dict),
+                "NATIVE_CHEM_CAPTURE_TOPOLOGY_INVALID")
+        coverage = cap["constraint_coverage"]
+        require(encoded(replay_coverage(mol, global_rows, coverage)) == encoded(coverage), "NATIVE_CHEM_COVERAGE_CONFLICT")
     atoms = {}
+    site_ids = set()
     instances = set()
     for row in read_categories(cif, {"atom_site"}).get("atom_site", []):
+        site_id = row.get("id")
+        if version == 2:
+            require(isinstance(site_id,str) and 0 < len(site_id) <= 64 and site_id not in site_ids,
+                    "NATIVE_CHEM_CIF_ATOM_SITE_ID_AMBIGUOUS")
+            site_ids.add(site_id)
         if row.get("label_asym_id") != ligand_chain:
             continue
         require(row.get("group_pdb") == "HETATM" and row.get("label_comp_id") == component
@@ -127,7 +168,7 @@ def pose_material(capture_bytes, graph, cif, *, job, rank, input_sha256, smiles,
         name = row["label_atom_id"]
         xyz = tuple(float(row["cartn_" + axis]) for axis in "xyz")
         require(name not in atoms and all(math.isfinite(v) for v in xyz), "NATIVE_CHEM_CIF_ATOM_AMBIGUOUS")
-        atoms[name] = (element, xyz)
+        atoms[name] = (element, xyz, site_id)
     require(len(instances) == 1 and all(next(iter(instances))) and len(atoms) == len(rows),
             "NATIVE_CHEM_INSTANCE_CARDINALITY")
     conformer = Chem.Conformer(len(rows))
@@ -141,18 +182,31 @@ def pose_material(capture_bytes, graph, cif, *, job, rank, input_sha256, smiles,
         name = row["name"]
         used.add(name)
         conformer.SetAtomPosition(index - 1, atoms[name][1])
+        if version == 2:
+            row["cif_atom_site_id"] = atoms[name][2]
     mol.RemoveAllConformers()
     mol.AddConformer(conformer)
-    Chem.AssignStereochemistryFrom3D(mol, confId=0, replaceExistingTags=True)
+    audit = {}
+    if version == 2:
+        mol, review = coordinate_stereo(mol)
+        audit = {"evidence_version": 2, "stereo_review": review, "constraint_coverage": cap["constraint_coverage"]}
+        if review["status"] != "MATCH":
+            raise StereoReviewError({**review, "run_id":cap["run_id"], "attempt_id":cap["attempt_id"],
+                                    "sample_index":rank, "capture_sha256":sha(capture_bytes),
+                                    "graph_sha256":sha(graph), "coordinates_sha256":sha(cif)})
+    else:
+        Chem.AssignStereochemistryFrom3D(mol, confId=0, replaceExistingTags=True)
     require(Chem.MolToSmiles(mol) == Chem.MolToSmiles(expected), "NATIVE_CHEM_POSE_STEREOCHEMISTRY_MISMATCH")
     posed = (Chem.MolToMolBlock(mol, forceV3000=True) + "$$$$\n").encode()
+    if version == 2:
+        audit["sdf_stereo_declarations"] = sdf_declarations(posed)
     author, number = next(iter(instances))
     return {"schema": MAP, "source": "BOLTZ_2_2_1_PREPROCESSED_NAMED_GRAPH", "job_id": job,
             "sample_index": rank, "layer": "STRUCTURE_STAGE", "run_id": cap["run_id"],
             "attempt_id": cap["attempt_id"], "input_yaml_sha256": input_sha256, "coordinates_sha256": sha(cif),
             "graph_sha256": sha(graph), "capture_sha256": sha(capture_bytes), "full_inchikey": cap["full_inchikey"],
             "instance": {"label_chain": ligand_chain, "author_chain": author, "author_seq_id": number,
-                         "component": component, "model": 1}, "atoms": rows}, posed
+                         "component": component, "model": 1}, "atoms": rows, **audit}, posed
 
 
 def verify_posed_sdf(expected_sdf, supplied):
@@ -200,15 +254,29 @@ def verify_material(args):
     require(args["expected_key"] == expected["full_inchikey"] and args["run_id"] == expected["run_id"]
             and args["attempt_id"] == expected["attempt_id"], "NATIVE_CHEM_REVIEWED_IDENTITY_CONFLICT")
     doc = strict_json(raw["map"])
-    require(doc == {**expected, "posed_sdf_sha256": sha(raw["posed"])} and type(doc["sample_index"]) is int
+    require(encoded(doc) == encoded({**expected, "posed_sdf_sha256": sha(raw["posed"])})
+            and type(doc["sample_index"]) is int
             and type(doc["instance"]["model"]) is int
             and all(type(row["index"]) is int for row in doc["atoms"]), "NATIVE_CHEM_POSE_MAP_CONFLICT")
     verify_posed_sdf(derived, raw["posed"])
+    if expected.get("evidence_version") == 2:
+        # Compare what the supplied SDF actually encodes against the independent original graph.
+        # Rereading a 3D molblock can itself replace stereo tags based on geometry, so the CIF
+        # and its independently reviewed map remain the authority for the predicted pose.
+        require(sdf_declarations(raw["posed"]) == expected["sdf_stereo_declarations"], "NATIVE_CHEM_POSED_DECLARATION_CONFLICT")
+        imported = _single_sdf(raw["graph"])
+        imported.RemoveAllConformers()
+        from rdkit import Chem
+        imported.AddConformer(Chem.Conformer(_single_sdf(raw["posed"]).GetConformer()))
+        _, review = coordinate_stereo(imported)
+        require(review["status"] == "MATCH", "NATIVE_CHEM_POSED_STEREO_MISMATCH")
     return {"schema": MAP, "source": expected["source"], "status": "REVIEWED_INPUT_GRAPH_AND_POSE_BINDING",
             **{k:expected[k] for k in ("sample_index", "coordinates_sha256", "input_yaml_sha256",
                "run_id", "attempt_id", "full_inchikey", "instance", "capture_sha256", "graph_sha256")},
             "map_sha256": sha(raw["map"]), "posed_sdf_sha256": sha(raw["posed"]),
-            "named_heavy_atoms": len(expected["atoms"])}
+            "named_heavy_atoms": len(expected["atoms"]),
+            **({"evidence_version":2, "coordinate_stereo_status":expected["stereo_review"]["status"],
+                "constraint_coverage":expected["constraint_coverage"]} if expected.get("evidence_version") == 2 else {})}
 
 
 def export_pose(directory, *, input_path, capture_path, graph_path, cif_path, rank):
@@ -220,10 +288,16 @@ def export_pose(directory, *, input_path, capture_path, graph_path, cif_path, ra
     input_raw, capture, graph, cif = (p.read_bytes() for p in paths)
     job = strict_json(capture)["job_id"]
     require(paths[3].name == f"{job}_model_{rank}.cif", "NATIVE_CHEM_CIF_FILENAME_MISMATCH")
-    doc, posed = pose_material(capture, graph, cif, job=job, rank=rank, input_sha256=sha(input_raw),
-                               **input_ligand(input_raw))
-    mapped = encoded({**doc, "posed_sdf_sha256": sha(posed)})
     directory = Path(directory)
+    try:
+        doc, posed = pose_material(capture, graph, cif, job=job, rank=rank, input_sha256=sha(input_raw),
+                                   **input_ligand(input_raw))
+    except StereoReviewError as exc:
+        directory.mkdir(exist_ok=False)
+        with (directory / "stereo-review.json").open("xb") as out:
+            out.write(encoded(exc.report))
+        raise
+    mapped = encoded({**doc, "posed_sdf_sha256": sha(posed)})
     directory.mkdir(exist_ok=False)
     for name, raw in (("capture",capture), ("graph",graph), ("posed",posed), ("map",mapped)):
         (directory / MEMBERS[name]).write_bytes(raw)

@@ -2,6 +2,8 @@
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
+from io import BytesIO
+from zipfile import ZipFile
 import os
 from pathlib import Path
 import re
@@ -11,6 +13,8 @@ from uuid import UUID
 from fastapi import HTTPException
 
 from .cpu_research import ticket
+from .cpu_storage import get_blob
+from ..scientific.m2_external_handoff import specification
 from ..scientific.contracts import digest
 
 CAMPAIGN = "p2y14r-fresh-01"
@@ -32,12 +36,33 @@ def require(ok, reason="FRESH_SCOPE_NOT_AUTHORIZED"):
         raise HTTPException(403, reason)
 
 
+REVISION_KEYS = {"number", "change", "original_grant_sha256", "original_package_sha256",
+                 "original_specification_sha256", "construct_id"}
+
+
+def checked_revision(data, expected):
+    if data.get("schema") == "assign.m22.fresh-grant.v1":
+        return None
+    revision = data.get("input_revision")
+    require(data.get("schema") == "assign.m22.fresh-grant.v2" and expected == "candidate"
+            and isinstance(revision, dict) and set(revision) == REVISION_KEYS
+            and type(revision["number"]) is int and revision["number"] == 1
+            and revision["change"] == "STANDARD_STRUCTURE_POTENTIALS_OFF_TO_ON"
+            and all(isinstance(revision[k], str) and SHA.fullmatch(revision[k])
+                    for k in REVISION_KEYS if k.endswith("sha256"))
+            and str(UUID(revision["construct_id"])) == revision["construct_id"], "FRESH_INPUT_REVISION_SCHEMA")
+    return revision
+
+
 def validate(data, expected):
     require(isinstance(data, dict), "FRESH_GRANT_SCHEMA")
     extra = {"CLOSED":{"reconciliation_sha256"}, "REVIEWED_RESULT":{"result_members_sha256","result_transfer_sha256"}}.get(data.get("phase"), set())
+    revision = checked_revision(data, expected)
+    if revision:
+        extra = extra | {"input_revision"}
     require(isinstance(data, dict) and set(data) == extra | set(IDENTITY) | {
         "schema", "phase", "expires_at", "methods", "execution", "previous_grant_sha256"}, "FRESH_GRANT_SCHEMA")
-    require(data["schema"] == "assign.m22.fresh-grant.v1" and data["campaign"] == CAMPAIGN
+    require(data["campaign"] == CAMPAIGN
             and data["environment"] == expected and expected in PORTS, "FRESH_ENVIRONMENT_MISMATCH")
     require(all(isinstance(data[k], str) and SHA.fullmatch(data[k])
                 for k in ("sequence_sha256", "msa_sha256")), "FRESH_SCOPE_DIGEST_REQUIRED")
@@ -50,7 +75,8 @@ def validate(data, expected):
     require(isinstance(methods, list) and len(methods) == len(set(methods)) and set(methods) <= METHODS)
     if data["phase"] == "INPUT_ONLY":
         prev = data["previous_grant_sha256"]
-        require(not methods and data["execution"] is None and (prev is None or SHA.fullmatch(prev)))
+        require(not methods and data["execution"] is None and (prev is None or SHA.fullmatch(prev))
+                and (not revision or prev is not None))
     elif data["phase"] == "CLOSED":
         require(not methods and data["execution"] is None and SHA.fullmatch(data["previous_grant_sha256"] or "")
                 and SHA.fullmatch(data["reconciliation_sha256"] or ""), "FRESH_CLOSE_RECONCILIATION_REQUIRED")
@@ -59,9 +85,11 @@ def validate(data, expected):
         require(all(isinstance(data[k], str) and SHA.fullmatch(data[k]) for k in ("result_members_sha256","result_transfer_sha256")),
                 "FRESH_REVIEWED_RESULT_HASHES_REQUIRED")
         proof = data["execution"]
-        require(isinstance(proof, dict) and set(proof) == {"package_sha256", "input_yaml_sha256",
-                "receipt_sha256", "attempt_id", "run_id"})
-        require(all(SHA.fullmatch(proof[k]) for k in ("package_sha256","input_yaml_sha256","receipt_sha256"))
+        hash_keys = {"package_sha256", "input_yaml_sha256", "receipt_sha256"}
+        if revision:
+            hash_keys.add("specification_sha256")
+        require(isinstance(proof, dict) and set(proof) == hash_keys | {"attempt_id", "run_id"})
+        require(all(SHA.fullmatch(proof[k]) for k in hash_keys)
                 and all(re.fullmatch("[A-Za-z0-9_.:-]{1,160}", proof[k]) for k in ("attempt_id", "run_id")))
     expires = datetime.fromisoformat(data["expires_at"])
     require(expires.tzinfo is not None, "FRESH_EXPIRY_REQUIRED")
@@ -115,27 +143,39 @@ def activate(db):
         if current and current["grant_sha256"] == g["sha256"]:
             return
         scope = digest({k:g[k] for k in IDENTITY})
+        revision = g.get("input_revision")
         if not current:
-            require(g["phase"] == "INPUT_ONLY" and g["previous_grant_sha256"] is None, "FRESH_INPUT_GRANT_REQUIRED_FIRST")
+            require(not revision and g["phase"] == "INPUT_ONLY" and g["previous_grant_sha256"] is None, "FRESH_INPUT_GRANT_REQUIRED_FIRST")
         else:
             previous = current["phase"]
             require(current["grant_sha256"] == g["previous_grant_sha256"] and current["scope"] == scope
                     and previous != "CLOSED", "FRESH_GRANT_REPLACEMENT_DENIED")
             renewal = previous == g["phase"] == "INPUT_ONLY" and datetime.now(timezone.utc) >= datetime.fromisoformat(current["expires_at"])
-            require(renewal or (previous == "INPUT_ONLY" and g["phase"] == "REVIEWED_RESULT") or g["phase"] == "CLOSED",
+            introducing = bool(revision and not current.get("input_revision"))
+            if introducing:
+                require(previous == g["phase"] == "INPUT_ONLY"
+                        and datetime.fromisoformat(g["expires_at"]) == datetime.fromisoformat(current["expires_at"]),
+                        "FRESH_REVISION_MUST_PRESERVE_INPUT_WINDOW")
+                original_package(c, g)
+            else:
+                require(current.get("input_revision") == revision, "FRESH_INPUT_REVISION_CHANGED")
+            if revision and renewal and not introducing:
+                require(0 < (datetime.fromisoformat(g["expires_at"]) - datetime.now(timezone.utc)).total_seconds() <= 86400,
+                        "FRESH_REVISION_RENEWAL_WINDOW")
+            require(introducing or renewal or (previous == "INPUT_ONLY" and g["phase"] == "REVIEWED_RESULT") or g["phase"] == "CLOSED",
                     "FRESH_GRANT_REPLACEMENT_DENIED")
         if g["phase"] == "CLOSED":
             verify_close(c, g)
         if g["phase"] == "REVIEWED_RESULT":
-            row = c.execute("SELECT metadata FROM input_batches WHERE research_id=%s AND kind=%s AND content_sha256=%s",
-                            (g["research_id"], PACKAGE, digest([CAMPAIGN,g["environment"],g["research_id"]]))).fetchone()
-            require(row and row["metadata"]["package_sha256"] == g["execution"]["package_sha256"],
+            pin = package_pin(c, g, revised=bool(revision))
+            require(pin and pin["package_sha256"] == g["execution"]["package_sha256"]
+                    and (not revision or pin["specification_sha256"] == g["execution"]["specification_sha256"]),
                     "FRESH_EXECUTION_ORIGINAL_PACKAGE_REQUIRED")
         active()
         ticket(c, g["research_id"], PIN, g["sha256"], {"grant_sha256":g["sha256"], "scope":scope,
                "environment":g["environment"], "phase":g["phase"], "campaign":CAMPAIGN,
                "expires_at":g["expires_at"], "previous_grant_sha256":g["previous_grant_sha256"],
-               "reconciliation_sha256":g.get("reconciliation_sha256")})
+               "reconciliation_sha256":g.get("reconciliation_sha256"), "input_revision":revision})
 
 
 def verify_close(c, g):
@@ -164,6 +204,7 @@ def verify_close(c, g):
 def current(c, rid, *, result=False):
     g = active()
     if g:
+        c.execute("SELECT pg_advisory_xact_lock_shared(hashtextextended(%s,0))", ("fresh-deployment",))
         require(g["phase"] != "CLOSED" and str(rid) == g["research_id"] and (not result or g["phase"] == "REVIEWED_RESULT"))
         row = c.execute("SELECT metadata FROM input_batches WHERE kind=%s ORDER BY created_at DESC,id DESC LIMIT 1",
                         (PIN,)).fetchone()
@@ -208,31 +249,84 @@ def input_package(c, rid, molecule, construct, body, msa):
             and construct["sequence_sha256"] == g["sequence_sha256"]
             and construct["canonical_positions"] == list(range(1, g["length"]+1))
             and bool(msa) and sha256(msa).hexdigest() == g["msa_sha256"], "FRESH_INPUT_IDENTITY_OR_MSA_MISMATCH")
+    revision = g.get("input_revision")
+    if revision:
+        require(str(body.construct_id) == revision["construct_id"] == construct.get("id")
+                and body.custom_construct is None, "FRESH_REVISION_ORIGINAL_CONSTRUCT_REQUIRED")
     require(body.protocol == "STANDARD" and body.guidance == "UNCONSTRAINED" and body.seed == g["seed"]
             and (body.recycling, body.sampling, body.samples, body.affinity_sampling, body.affinity_samples)
-            == (3, 200, 1, 200, 3) and not any((body.potentials, body.mw_correction, body.force,
+            == (3, 200, 1, 200, 3) and body.potentials is bool(revision)
+            and not any((body.mw_correction, body.force,
             body.template_data, body.template_chain, body.processed_msa_data, body.canonical_contacts)),
             "FRESH_INPUT_PROTOCOL_MISMATCH")
+    return g
 
 
 PACKAGE = "M22_FRESH_APPROVED_INPUT"
 
 
-def record_package(c, rid, package_sha):
+def pin_key(g, revised):
+    key = [g["campaign"], g["environment"], g["research_id"]]
+    return digest(key + ["input-revision-1"] if revised else key)
+
+
+def package_pin(c, g, *, revised):
+    row = c.execute("SELECT metadata FROM input_batches WHERE research_id=%s AND kind=%s AND content_sha256=%s",
+                    (g["research_id"], PACKAGE, pin_key(g, revised))).fetchone()
+    return row["metadata"] if row else None
+
+
+def original_package(c, g):
+    revision = g["input_revision"]
+    pin = package_pin(c, g, revised=False)
+    require(pin and pin["package_sha256"] == revision["original_package_sha256"]
+            and pin["grant_sha256"] == revision["original_grant_sha256"], "FRESH_REVISION_ORIGINAL_PIN_REQUIRED")
+    row = c.execute("SELECT metadata FROM input_batches WHERE research_id=%s AND kind=%s AND content_sha256=%s",
+                    (g["research_id"], "M2_PREDICTION_PACKAGE", pin["package_sha256"])).fetchone()
+    require(row and row["metadata"]["construct_id"] == revision["construct_id"]
+            and row["metadata"]["molecule_id"] == g["molecule_id"], "FRESH_REVISION_ORIGINAL_CONSTRUCT_REQUIRED")
+    with ZipFile(BytesIO(get_blob(pin["package_sha256"]))) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+        config = json.loads(archive.read("prediction_config.json"))
+    require(manifest["protocol"] == "STANDARD" and manifest["research_id"] == g["research_id"]
+            and config["potentials"] is False
+            and digest(specification(manifest)) == revision["original_specification_sha256"],
+            "FRESH_REVISION_ORIGINAL_SPECIFICATION_REQUIRED")
+    return manifest, config
+
+
+def input_members(manifest):
+    return {name: value for name, value in manifest["member_hashes"].items()
+            if name not in ("prediction_config.json", "run_manifest.json", "run_instructions.md")}
+
+
+def record_package(c, rid, package_sha, *, manifest=None, config=None, registered_construct_id=None):
     g = current(c, rid)
     if not g:
         return
-    key = digest([g["campaign"], g["environment"], str(rid)])
-    record, _ = ticket(c, rid, PACKAGE, key, {"package_sha256": package_sha, "grant_sha256":g["sha256"]})
+    revision = g.get("input_revision")
+    payload = {"package_sha256": package_sha, "grant_sha256": g["sha256"]}
+    if revision:
+        old, old_config = original_package(c, g)
+        require(manifest and config == {**old_config, "potentials": True}
+                and manifest.get("specification_version") == 2
+                and all(manifest[k] == old[k] for k in ("research_id", "molecule", "protocol", "guidance", "seed"))
+                and manifest["construct"] == old["construct"] and registered_construct_id == revision["construct_id"]
+                and input_members(old) == input_members(manifest), "FRESH_REVISION_ONLY_POTENTIALS_ALLOWED")
+        payload.update(specification_sha256=digest(specification(manifest)), input_revision=revision)
+    record, _ = ticket(c, rid, PACKAGE, pin_key(g, bool(revision)), payload)
     require(record["package_sha256"] == package_sha, "FRESH_ORIGINAL_PACKAGE_ALREADY_PINNED")
 
 
 def original_zip(c, rid, g, files):
     if len(files) != 1 or not files[0]["name"].lower().endswith(".zip"):
         return False
-    row = c.execute("SELECT metadata FROM input_batches WHERE research_id=%s AND kind=%s AND content_sha256=%s",
-                    (rid, PACKAGE, digest([g["campaign"], g["environment"], str(rid)]))).fetchone()
-    return bool(row and files[0]["sha256"] == row["metadata"]["package_sha256"])
+    # Both pins remain eligible for input-only inspection. Admission of a scientific
+    # result uses only the active pin, reviewed transfer, and execution receipt.
+    pins = [package_pin(c, g, revised=False)]
+    if g.get("input_revision"):
+        pins.append(package_pin(c, g, revised=True))
+    return any(pin and files[0]["sha256"] == pin["package_sha256"] for pin in pins)
 
 
 def upload(c, rid, kind, files):
@@ -268,6 +362,13 @@ def verified_run(g, r):
     proof = g["execution"]
     evidence = r.get("execution_evidence") or {}
     spec = r.get("registered_specification") or {}
+    if g.get("input_revision"):
+        if (not proof or r.get("construct_id") != g["input_revision"]["construct_id"]
+                or evidence.get("standard_witness_verified") is not True
+                or spec.get("specification_sha256") != proof["specification_sha256"]
+                or any(p.get("native_chemistry") and p["native_chemistry"].get("evidence_version") != 2
+                       for p in r.get("poses", []))):
+            return False
     return bool(proof and r.get("adapter") == "BOLTZ_NATIVE_V1" and r.get("research_id") == g["research_id"]
                 and r.get("result_binding") == "VERIFIED_EXECUTION" and r.get("molecule_id") == g["molecule_id"]
                 and r.get("full_inchikey") == g["full_inchikey"] and r.get("role") == "PARENT"
