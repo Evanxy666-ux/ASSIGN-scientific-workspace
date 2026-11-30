@@ -40,11 +40,74 @@ REVISION_KEYS = {"number", "change", "original_grant_sha256", "original_package_
                  "original_specification_sha256", "construct_id"}
 
 
+ANALYSIS_SCHEMA = "assign.m22.fresh-grant.v3"
+ANALYSIS_PHASE = "ANALYSIS_ONLY"
+
+
+def analysis_evidence(g):
+    """Read operator-pinned evidence only. No upload-supplied file paths are followed."""
+    binding = g["analysis_binding"]
+    prior = _read(os.environ.get("ASSIGN_M22_FRESH_PREVIOUS_FILE", ""),
+                  g["previous_grant_sha256"], g["environment"])
+    require(prior["phase"] == "REVIEWED_RESULT" and not prior["methods"]
+            and all(prior[k] == g[k] for k in (*IDENTITY, "input_revision", "execution",
+                                               "result_members_sha256", "result_transfer_sha256")),
+            "FRESH_ANALYSIS_PREDECESSOR_MISMATCH")
+    def read_proof(variable, digest_key):
+        path = Path(os.environ.get(variable, ""))
+        require(path.is_absolute(), "FRESH_ANALYSIS_EVIDENCE_REQUIRED")
+        try:
+            with path.open("rb") as f:
+                raw = f.read(16385)
+            require(len(raw) <= 16384 and sha256(raw).hexdigest() == binding[digest_key],
+                    "FRESH_ANALYSIS_EVIDENCE_CHANGED")
+            return json.loads(raw)
+        except (OSError, ValueError, TypeError) as exc:
+            raise HTTPException(403, "FRESH_ANALYSIS_EVIDENCE_INVALID") from exc
+    source = read_proof("ASSIGN_M22_STAGE5_PINSET_FILE", "stage5_pinset_sha256")
+    user = read_proof("ASSIGN_M22_STAGE58_U1_FILE", "u1_sha256")
+    approval = read_proof("ASSIGN_M22_STAGE58_APPROVAL_FILE", "approval_sha256")
+    require(approval.get("schema") == "assign.stage58.implementation-window.v1"
+            and approval.get("research_id") == g["research_id"] and approval.get("candidate_web") == 35770
+            and approval.get("decision") == "IMPLEMENT" and approval.get("window_start") == binding["approved_at"]
+            and approval.get("expires_at") == g["expires_at"], "FRESH_ANALYSIS_APPROVAL_WINDOW_MISMATCH")
+    hashes = source.get("hashes", {})
+    require(source.get("schema") == "assign.stage5.source-and-review-pinset.v1"
+            and source.get("status") == "PASS" and source.get("candidate_web") == 35770
+            and source.get("execution") == g["execution"]
+            and all(source.get(k) == g[k] for k in ("research_id", "molecule_id", "full_inchikey", "seed"))
+            and source.get("construct_id") == g["input_revision"]["construct_id"]
+            and all(hashes.get(k, {}).get("sha256") == v for k, v in (
+                ("native", binding["native_sha256"]), ("p3_scientific_review", binding["p3_sha256"]),
+                ("stage5_independent_admission", binding["reviewer_sha256"]), ("grant", prior["sha256"]))),
+            "FRESH_ANALYSIS_REVIEW_MISMATCH")
+    require(user.get("schema") == "assign.stage58.user-u1.v1" and user.get("decision") == "AUTHOR_VERIFIED"
+            and user.get("candidate_web") == 35770 and user.get("research_id") == g["research_id"]
+            and user.get("anchor_id") == g["anchor_id"]
+            and all(user.get(k) == binding[k] for k in ("run_id", "pose_id", "approved_at"))
+            and re.fullmatch(r"[0-9a-f]{40}", user.get("release_sha") or ""),
+            "FRESH_ANALYSIS_U1_REQUIRED")
+    tested, deployed = user["release_sha"], os.environ.get("ASSIGN_RELEASE_SHA")
+    review = read_proof("ASSIGN_M22_STAGE58_UI_REVIEW_FILE", "ui_review_sha256")
+    require(re.fullmatch(r"[0-9a-f]{40}", deployed or "")
+            and review.get("schema") == "assign.stage58.ui-compatibility.v1" and review.get("status") == "PASS"
+            and review.get("u1_sha256") == binding["u1_sha256"] and review.get("candidate_web") == 35770
+            and review.get("tested_commit") == tested and review.get("deployed_commit") == deployed
+            and review.get("disposition") in {"TESTED_SAME_BUILD", "PROTECTED_UI_BLOBS_IDENTICAL"}
+            and (review["disposition"] != "TESTED_SAME_BUILD" or tested == deployed)
+            and SHA.fullmatch(review.get("source_comparison_sha256") or ""),
+            "FRESH_ANALYSIS_U1_RELEASE_BINDING")
+    observed = datetime.fromisoformat(user["accepted_at"])
+    require(observed.tzinfo is not None and datetime.fromisoformat(binding["approved_at"]) <= observed
+            <= datetime.now(timezone.utc) and observed < datetime.fromisoformat(g["expires_at"]),
+            "FRESH_ANALYSIS_U1_TIME_INVALID")
+
+
 def checked_revision(data, expected):
     if data.get("schema") == "assign.m22.fresh-grant.v1":
         return None
     revision = data.get("input_revision")
-    require(data.get("schema") == "assign.m22.fresh-grant.v2" and expected == "candidate"
+    require(data.get("schema") in {"assign.m22.fresh-grant.v2", ANALYSIS_SCHEMA} and expected == "candidate"
             and isinstance(revision, dict) and set(revision) == REVISION_KEYS
             and type(revision["number"]) is int and revision["number"] == 1
             and revision["change"] == "STANDARD_STRUCTURE_POTENTIALS_OFF_TO_ON"
@@ -57,6 +120,10 @@ def checked_revision(data, expected):
 def validate(data, expected):
     require(isinstance(data, dict), "FRESH_GRANT_SCHEMA")
     extra = {"CLOSED":{"reconciliation_sha256"}, "REVIEWED_RESULT":{"result_members_sha256","result_transfer_sha256"}}.get(data.get("phase"), set())
+    is_analysis = data.get("schema") == ANALYSIS_SCHEMA
+    require(is_analysis == (data.get("phase") == ANALYSIS_PHASE), "FRESH_GRANT_SCHEMA")
+    if is_analysis:
+        extra = {"analysis_binding", "result_members_sha256", "result_transfer_sha256"}
     revision = checked_revision(data, expected)
     if revision:
         extra = extra | {"input_revision"}
@@ -81,7 +148,7 @@ def validate(data, expected):
         require(not methods and data["execution"] is None and SHA.fullmatch(data["previous_grant_sha256"] or "")
                 and SHA.fullmatch(data["reconciliation_sha256"] or ""), "FRESH_CLOSE_RECONCILIATION_REQUIRED")
     else:
-        require(data["phase"] == "REVIEWED_RESULT" and SHA.fullmatch(data["previous_grant_sha256"] or ""))
+        require(data["phase"] in {"REVIEWED_RESULT", ANALYSIS_PHASE} and SHA.fullmatch(data["previous_grant_sha256"] or ""))
         require(all(isinstance(data[k], str) and SHA.fullmatch(data[k]) for k in ("result_members_sha256","result_transfer_sha256")),
                 "FRESH_REVIEWED_RESULT_HASHES_REQUIRED")
         proof = data["execution"]
@@ -93,6 +160,17 @@ def validate(data, expected):
                 and all(re.fullmatch("[A-Za-z0-9_.:-]{1,160}", proof[k]) for k in ("attempt_id", "run_id")))
     expires = datetime.fromisoformat(data["expires_at"])
     require(expires.tzinfo is not None, "FRESH_EXPIRY_REQUIRED")
+    if is_analysis:
+        b = data["analysis_binding"]
+        keys = {"run_id", "pose_id", "approved_at", "stage5_pinset_sha256", "u1_sha256",
+                "native_sha256", "p3_sha256", "reviewer_sha256", "approval_sha256", "ui_review_sha256"}
+        require(isinstance(b, dict) and set(b) == keys and revision and methods
+                and all(isinstance(b[k], str) and SHA.fullmatch(b[k]) for k in keys if k.endswith("sha256"))
+                and all(str(UUID(b[k])) == b[k] for k in ("run_id", "pose_id"))
+                and b["pose_id"] != data["anchor_id"], "FRESH_ANALYSIS_BINDING_INVALID")
+        start = datetime.fromisoformat(b["approved_at"])
+        require(start.tzinfo is not None and 0 < (expires - start).total_seconds() <= 48 * 3600,
+                "FRESH_ANALYSIS_WINDOW_INVALID")
     return data
 
 
@@ -118,6 +196,14 @@ def active(*, check_time=True):
     g = _read(path, pinned, os.environ.get("ASSIGN_M22_ACCEPTANCE"))
     require(os.environ.get("ASSIGN_M2_VALIDATION_PROFILE") == g["environment"]
             and os.environ.get("ASSIGN_DISCOVERY_RECOVER_ON_START") == "0", "FRESH_VALIDATION_PROFILE_REQUIRED")
+    if g["phase"] == ANALYSIS_PHASE:
+        try:
+            analysis_evidence(g)
+        except (KeyError, TypeError, ValueError, AttributeError) as exc:
+            raise HTTPException(403, "FRESH_ANALYSIS_EVIDENCE_INVALID") from exc
+        if check_time:
+            require(datetime.fromisoformat(g["analysis_binding"]["approved_at"]) <= datetime.now(timezone.utc),
+                    "FRESH_ANALYSIS_WINDOW_INVALID")
     if check_time:
         require(datetime.now(timezone.utc) < datetime.fromisoformat(g["expires_at"]), "FRESH_AUTHORIZATION_EXPIRED")
     return g
@@ -162,8 +248,11 @@ def activate(db):
             if revision and renewal and not introducing:
                 require(0 < (datetime.fromisoformat(g["expires_at"]) - datetime.now(timezone.utc)).total_seconds() <= 86400,
                         "FRESH_REVISION_RENEWAL_WINDOW")
-            require(introducing or renewal or (previous == "INPUT_ONLY" and g["phase"] == "REVIEWED_RESULT") or g["phase"] == "CLOSED",
+            require(introducing or renewal or (previous == "INPUT_ONLY" and g["phase"] == "REVIEWED_RESULT") or (
+                    previous == "REVIEWED_RESULT" and g["phase"] == ANALYSIS_PHASE) or g["phase"] == "CLOSED",
                     "FRESH_GRANT_REPLACEMENT_DENIED")
+        if g["phase"] == ANALYSIS_PHASE:
+            bound_pose(c, g)
         if g["phase"] == "CLOSED":
             verify_close(c, g)
         if g["phase"] == "REVIEWED_RESULT":
@@ -205,7 +294,7 @@ def current(c, rid, *, result=False):
     g = active()
     if g:
         c.execute("SELECT pg_advisory_xact_lock_shared(hashtextextended(%s,0))", ("fresh-deployment",))
-        require(g["phase"] != "CLOSED" and str(rid) == g["research_id"] and (not result or g["phase"] == "REVIEWED_RESULT"))
+        require(g["phase"] != "CLOSED" and str(rid) == g["research_id"] and (not result or g["phase"] in {"REVIEWED_RESULT", ANALYSIS_PHASE}))
         row = c.execute("SELECT metadata FROM input_batches WHERE kind=%s ORDER BY created_at DESC,id DESC LIMIT 1",
                         (PIN,)).fetchone()
         require(row and row["metadata"]["grant_sha256"] == g["sha256"], "FRESH_DEPLOYMENT_PIN_CHANGED")
@@ -226,6 +315,21 @@ def http_write(path, method):
     prefix = f"/api/v1/researches/{g['research_id']}/cpu/"
     require(g["phase"] != "CLOSED" and method == "POST" and path.startswith(prefix), "FRESH_ROUTE_NOT_AUTHORIZED")
     resource = path[len(prefix):]
+    if g["phase"] == ANALYSIS_PHASE:
+        if resource == "context":
+            return
+        allowed = {"alignments": {"global", "pocket"}, "outputs": {"report"}}
+        name = resource.removeprefix("binding-predictions/")
+        if resource == "binding-predictions/" + name:
+            if re.fullmatch(r"analysis-jobs(?:/[0-9a-f-]{36}/(?:resume|cancel))?", name):
+                allowed[name] = {"distance", "plip"}
+            elif re.fullmatch(r"outputs/[0-9a-f-]{36}/render-recovery", name):
+                allowed[name] = {"report"}
+            elif re.fullmatch(r"alignments/[0-9a-f-]{36}/figures", name):
+                allowed[name] = {"capture"}
+            require(bool(allowed.get(name, set()).intersection(g["methods"])), "FRESH_ROUTE_NOT_AUTHORIZED")
+            return
+        require(False, "FRESH_ROUTE_NOT_AUTHORIZED")
     # Context selection is UI state. Granting it never grants another research or capability.
     if resource in ("context", "binding-predictions/packages"):
         return
@@ -243,6 +347,7 @@ def input_package(c, rid, molecule, construct, body, msa):
     g = current(c, rid)
     if not g:
         return
+    require(g["phase"] != ANALYSIS_PHASE, "FRESH_ANALYSIS_ONLY")
     require(molecule["id"] == g["molecule_id"] and molecule["full_inchikey"] == g["full_inchikey"]
             and molecule.get("role") == "PARENT" and construct["accession"] == g["target"]
             and construct["species"].casefold() == g["species"].casefold() and construct["type"] == "full length"
@@ -304,6 +409,7 @@ def record_package(c, rid, package_sha, *, manifest=None, config=None, registere
     g = current(c, rid)
     if not g:
         return
+    require(g["phase"] != ANALYSIS_PHASE, "FRESH_ANALYSIS_ONLY")
     revision = g.get("input_revision")
     payload = {"package_sha256": package_sha, "grant_sha256": g["sha256"]}
     if revision:
@@ -319,6 +425,7 @@ def record_package(c, rid, package_sha, *, manifest=None, config=None, registere
 
 
 def original_zip(c, rid, g, files):
+    require(g["phase"] != ANALYSIS_PHASE, "FRESH_ANALYSIS_ONLY")
     if len(files) != 1 or not files[0]["name"].lower().endswith(".zip"):
         return False
     # Both pins remain eligible for input-only inspection. Admission of a scientific
@@ -333,6 +440,7 @@ def upload(c, rid, kind, files):
     g = current(c, rid)
     if not g:
         return
+    require(g["phase"] != ANALYSIS_PHASE, "FRESH_ANALYSIS_ONLY")
     require(kind == "boltz_native", "FRESH_NATIVE_ONLY")
     if original_zip(c, rid, g, files):
         return
@@ -389,13 +497,17 @@ def bound_pose(c, g):
                      (g["research_id"],g["execution"]["receipt_sha256"])).fetchall()
     matches = [r["metadata"] for r in rows if verified_run(g, r["metadata"])]
     require(len(matches) == 1 and matches[0]["poses"][0].get("pose_id"), "FRESH_VERIFIED_REGISTERED_RUN_REQUIRED")
-    return matches[0]["id"], matches[0]["poses"][0]["pose_id"]
+    pair = (matches[0]["id"], matches[0]["poses"][0]["pose_id"])
+    if g["phase"] == ANALYSIS_PHASE:
+        require(pair == (g["analysis_binding"]["run_id"], g["analysis_binding"]["pose_id"]),
+                "FRESH_ANALYSIS_REGISTERED_POSE_MISMATCH")
+    return pair
 
 
 def method_scope(c, g, rid, operation, context):
-    require(g and g["phase"] == "REVIEWED_RESULT" and str(rid) == g["research_id"])
+    require(g and g["phase"] in {"REVIEWED_RESULT", ANALYSIS_PHASE} and str(rid) == g["research_id"])
     if operation == "native_registration":
-        require(verified_run(g, context), "FRESH_APPROVED_ATTEMPT_REQUIRED")
+        require(g["phase"] == "REVIEWED_RESULT" and verified_run(g, context), "FRESH_APPROVED_ATTEMPT_REQUIRED")
         return
     run_id, pose_id = bound_pose(c, g)
     scope = {pose_id, g["anchor_id"]}
@@ -473,5 +585,7 @@ def select_job(c, rid, run_ids, pose_ids, reference, methods):
         run_id, pose_id = bound_pose(c, g)
         require(list(run_ids) == [run_id] and list(pose_ids) == [pose_id]
                 and reference in (None, g["anchor_id"]))
+        if g["phase"] == ANALYSIS_PHASE and "HEAVY_ATOM_DISTANCE" in methods:
+            require(reference == g["anchor_id"], "FRESH_DISTANCE_REFERENCE_REQUIRED")
         names = {"HEAVY_ATOM_DISTANCE":"distance", "PLIP_CHEMICAL":"plip"}
         require(methods and all(names.get(m) in g["methods"] for m in methods))

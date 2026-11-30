@@ -121,10 +121,19 @@ def cancelled(c,rid,job):
     return latest_event(c,rid,job,(STOP,RESUME)).get("kind") == STOP
 
 
+def check_resume(grant, event_kind):
+    # A durable reservation can precede the START record. A partial job or a missing
+    # result cannot establish whether the worker crossed the scientific boundary.
+    if event_kind == RESUME and grant and grant["phase"] == fresh.ANALYSIS_PHASE:
+        raise HTTPException(409, "FRESH_ENGINEERING_RECOVERY_EVIDENCE_REQUIRED")
+
+
 def control(c,rid,jid,kind):
     job = owned_job(c, rid, jid)
-    if fresh.active():
+    grant = fresh.active()
+    if grant:
         fresh.select_job(c, rid, job["run_ids"], job["pose_ids"], job.get("reference_pose_id"), job.get("methods"))
+    check_resume(grant, kind)
     c.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("m2:control/"+str(jid),))
     latest = latest_event(c,rid,job,(STOP,RESUME,END))
     metadata = latest.get("metadata", {})
@@ -244,11 +253,13 @@ def run(db,rid,jid):
             return
         with db.transaction() as c:
             job=owned_job(c,rid,jid)
-            if fresh.active():
+            grant = fresh.active()
+            if grant:
                 fresh.select_job(c, rid, job["run_ids"], job["pose_ids"], job.get("reference_pose_id"), job.get("methods"))
             last = latest_event(c,rid,job,(STOP,RESUME,END))
             if last.get("kind") in (END,STOP):
                 return
+            check_resume(grant, last.get("kind"))
             attempt = last.get("metadata",{}).get("id",job["id"])
             poses=[predictions.pose(c,rid,pid) for pid in job["pose_ids"]]
             lineage={(e["parent_id"],e["child_id"]) for e in assets.project(c,rid)["lineage"]}

@@ -237,6 +237,19 @@ def parse_xml(raw, mapping):
             "contact_count":len(found),"xml_sha256":digest(raw),"execution_verified":False}
 
 
+def _graph_binding_request(directory, payload, am):
+    from importlib.metadata import version
+    pdbhash=sha(directory/"bound.pdb")
+    req={"scope":"CPU_USER_SUPPLIED_POSE","expected_plip_version":version("plip"),
+         "pdb_filename":"bound.pdb","sdf_filename":"ligand.sdf","atom_names":[a["export_name"] for a in am],
+         "expected_smiles":payload["ligand_smiles"],"input_sha256":pdbhash,
+         "sdf_sha256":sha(directory/"ligand.sdf"),"selected_coordinate_sha256":digest(payload["structure_text"].encode())}
+    if payload.get("strict_native_graph_read"):
+        req["strict_native_graph_read"] = True
+    reqfile=directory/"graph-binding.json";reqfile.write_text(json.dumps(req))
+    return reqfile, req
+
+
 def _work(directory):
     from importlib.metadata import version
     import gemmi
@@ -250,12 +263,8 @@ def _work(directory):
     raw=(directory/"input.json").read_bytes(); payload=json.loads(raw)
     os.environ["ASSIGN_INSTANCE_DATA_ROOT"]=str(directory)
     am,mapping=_pose(payload,directory)
-    pdbhash=sha(directory/"bound.pdb")
-    req={"scope":"CPU_USER_SUPPLIED_POSE","expected_plip_version":version("plip"),
-         "pdb_filename":"bound.pdb","sdf_filename":"ligand.sdf","atom_names":[a["export_name"] for a in am],
-         "expected_smiles":payload["ligand_smiles"],"input_sha256":pdbhash,
-         "sdf_sha256":sha(directory/"ligand.sdf"),"selected_coordinate_sha256":digest(payload["structure_text"].encode())}
-    reqfile=directory/"graph-binding.json";reqfile.write_text(json.dumps(req))
+    reqfile,req = _graph_binding_request(directory,payload,am)
+    pdbhash = req["input_sha256"]
     local_plip_worker.run(reqfile)
     prior=json.loads((directory/"receipt.json").read_bytes());xml=directory/"report.xml"
     check(prior["graph_validation"]=="PASS" and prior["xml_sha256"]==sha(xml),"PLIP_GRAPH_OR_XML_BINDING_FAILED")
@@ -273,6 +282,8 @@ def _work(directory):
                       "openbabel_binding":sha(Path(_openbabel.__file__)), "rdkit_binding":sha(Path(rdBase.__file__)),
                       "gemmi_module":sha(Path(gemmi.__file__)),"interpreter":sha(Path(sys.executable))},
        "qualification":"Selected single protein chain and ligand only. Water, cofactors and partner chains excluded."}
+    if "graph_read" in prior:
+        r["graph_read"] = prior["graph_read"]
     (directory/FILES["receipt"]).write_text(json.dumps(r,sort_keys=True),encoding="utf8")
 
 

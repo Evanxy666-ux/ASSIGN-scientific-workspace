@@ -129,7 +129,11 @@ def execute(db, rid, job, poses, lineage):
                 results.append(data)
             except issues as exc:
                 stages.append({"method": method, "pose": pose["id"], "status": "RESTRICTED", "reason": jobs.failure(exc)})
-        if job.get("reference_pose_id"):
+        # Stage 6 authorizes native PLIP alone. The experimental side has reviewed
+        # limitations and contributes distance data only, even if the UI chose it as reference.
+        g = fresh.active()
+        reference_allowed = not (g and g["phase"] == fresh.ANALYSIS_PHASE and method == methods.PLIP)
+        if job.get("reference_pose_id") and reference_allowed:
             try:
                 with db.transaction() as c:
                     result = experimental_result(c, rid, job["reference_pose_id"], method)

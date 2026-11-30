@@ -390,3 +390,63 @@ def test_capture_repeated_save_and_report_reuse_share_figure_budget(monkeypatch)
     assert fresh.prepaid_captures(c,g,{"whole":{"png_sha256":h}})==0
     budget.check_limits({"figures":1},{"figures":9},fresh.LIMITS)
     with pytest.raises(HTTPException):budget.check_limits({"figures":1},{"figures":10},fresh.LIMITS)
+
+
+def test_stage58_candidate_analysis_is_non_registration(monkeypatch, tmp_path):
+    prior = grant("REVIEWED_RESULT")
+    prior.update(schema="assign.m22.fresh-grant.v2", methods=[], input_revision={
+        "number": 1, "change": "STANDARD_STRUCTURE_POTENTIALS_OFF_TO_ON",
+        "original_grant_sha256": "1"*64, "original_package_sha256": "2"*64,
+        "original_specification_sha256": "3"*64, "construct_id": str(UUID(int=111))})
+    prior["execution"]["specification_sha256"] = "5"*64
+    def proof(variable, value):
+        path = tmp_path / (variable + ".json")
+        raw = json.dumps(value).encode()
+        path.write_bytes(raw)
+        monkeypatch.setenv(variable, str(path))
+        return sha256(raw).hexdigest()
+    old_hash = proof("ASSIGN_M22_FRESH_PREVIOUS_FILE", prior)
+    pins = {"native": "c"*64, "p3_scientific_review": "d"*64, "stage5_independent_admission": "a"*64, "grant": old_hash}
+    source = {k: prior[k] for k in ("research_id", "molecule_id", "full_inchikey", "execution", "seed")}
+    source.update(schema="assign.stage5.source-and-review-pinset.v1", candidate_web=35770, status="PASS",
+                  construct_id=prior["input_revision"]["construct_id"], hashes={k: {"sha256": v} for k,v in pins.items()})
+    start = datetime.now(timezone.utc).isoformat()
+    release = "e"*40
+    user = {"schema": "assign.stage58.user-u1.v1", "decision": "AUTHOR_VERIFIED", "candidate_web": 35770,
+            "research_id": RID, "run_id": RUN, "pose_id": POSE, "anchor_id": ANCHOR, "approved_at": start, "release_sha": release}
+    monkeypatch.setenv("ASSIGN_RELEASE_SHA",release)
+    g = {**prior, "schema": fresh.ANALYSIS_SCHEMA, "phase": fresh.ANALYSIS_PHASE, "methods": ["distance", "report"],
+         "previous_grant_sha256": old_hash, "analysis_binding": {"run_id": RUN, "pose_id": POSE, "approved_at": start,
+         "native_sha256": pins["native"], "p3_sha256": pins["p3_scientific_review"], "reviewer_sha256": pins["stage5_independent_admission"],
+         "stage5_pinset_sha256": proof("ASSIGN_M22_STAGE5_PINSET_FILE", source), "u1_sha256": proof("ASSIGN_M22_STAGE58_U1_FILE", user)}}
+    user["accepted_at"] = start
+    binding = g["analysis_binding"]
+    binding["u1_sha256"] = proof("ASSIGN_M22_STAGE58_U1_FILE", user)
+    binding["approval_sha256"] = proof("ASSIGN_M22_STAGE58_APPROVAL_FILE", {
+        "schema": "assign.stage58.implementation-window.v1", "research_id": RID, "candidate_web": 35770,
+        "decision": "IMPLEMENT", "window_start": start, "expires_at": g["expires_at"]})
+    binding["ui_review_sha256"] = proof("ASSIGN_M22_STAGE58_UI_REVIEW_FILE", {
+        "schema": "assign.stage58.ui-compatibility.v1", "status": "PASS", "u1_sha256": binding["u1_sha256"],
+        "candidate_web": 35770, "tested_commit": release, "deployed_commit": release,
+        "disposition": "TESTED_SAME_BUILD", "source_comparison_sha256": "6"*64})
+    env(monkeypatch,tmp_path,g)
+    path = f"/api/v1/researches/{RID}/cpu/binding-predictions/"
+    fresh.http_write(path + "analysis-jobs", "POST")
+    fresh.http_write(path + "outputs/" + RUN + "/render-recovery", "POST")
+    for suffix in ("packages", "uploads", "imports/"+RUN+"/commit", "alignments", "alignments/"+RUN+"/figures"):
+        with pytest.raises(HTTPException):
+            fresh.http_write(path + suffix, "POST")
+    with pytest.raises(HTTPException):
+        fresh.method_scope(None,g,RID,"native_registration",{})
+    monkeypatch.setenv("ASSIGN_RELEASE_SHA","a"*40)
+    with pytest.raises(HTTPException,match="U1"):
+        fresh.active()
+    monkeypatch.setenv("ASSIGN_RELEASE_SHA",release)
+    for k, v in (("p3_sha256", "4"*64), ("u1_sha256","0"*64), ("pose_id", RID)):
+        env(monkeypatch,tmp_path,{**g,"analysis_binding":{**g["analysis_binding"],k:v}})
+        with pytest.raises(HTTPException):
+            fresh.active()
+    with pytest.raises(HTTPException):
+        fresh.validate({**g,"expires_at":(datetime.now(timezone.utc)+timedelta(hours=49)).isoformat()},"candidate")
+    with pytest.raises(HTTPException):
+        fresh.validate(g,"formal")

@@ -68,6 +68,8 @@ def prepare(pose, molecule, coordinates, sdf):
                "protein_chain":review["receptor_chain"],"ligand_chain":li["chain"],
                "ligand_resname":li["resname"],"ligand_resseq":li["resseq"],
                "canonical_sequence":sequence,"canonical_start":ordered[0]}
+    if native:
+        payload["strict_native_graph_read"] = True
     return payload, {i:s for i,s in zip(ordered,rows)}
 
 
@@ -139,12 +141,21 @@ def child(directory, mode):
         return
     raw = (directory/"input.json").read_bytes()
     require(len(raw)<=5_000_000,"PLIP_INPUT_TOO_LARGE")
-    atoms, residues = m1_plip._pose(json.loads(raw),directory)
+    import local_plip_worker
+    payload = json.loads(raw)
+    atoms, residues = m1_plip._pose(payload,directory)
+    os.environ["ASSIGN_INSTANCE_DATA_ROOT"] = str(directory)
+    graph_review = None
+    if payload.get("strict_native_graph_read"):
+        graph_request, _ = m1_plip._graph_binding_request(directory, payload, atoms)
+        graph_review = local_plip_worker.run(graph_request, input_only=True)
     receipt = {"phase":"STRICT_INPUT_ONLY","request_sha256":sha(raw),"ligand_atoms":len(atoms),
                "residues":len(residues),"plip":version("plip"),"openbabel":ob.OBReleaseVersion(),
                "gemmi":gemmi.__version__,"rdkit":rdBase.rdkitVersion,"interpreter":m1_plip.sha(Path(sys.executable)),
                "worker":m1_plip.sha(Path(m1_plip.__file__)),"address_space_limit":ceiling,
                "cpu_affinity_count":len(os.sched_getaffinity(0))}
+    if graph_review is not None:
+        receipt["graph_read"] = graph_review
     (directory/"eligible.json").write_text(json.dumps(receipt),encoding="utf-8")
 
 

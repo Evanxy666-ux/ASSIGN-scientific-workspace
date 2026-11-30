@@ -36,6 +36,14 @@ def verify_output(pose, local_map, preflight, directory, raw):
                    and ev["tool_sha256"]["interpreter"]==preflight["interpreter"]
                    and ev["tool_sha256"]["entrypoint"]==preflight["worker"] and
                    ev["xml_sha256"]==strict.sha(xml),"M2_PLIP_EXECUTION_BINDING_FAILED")
+    if pose.get("source_type") == "M2_STANDARD_BOLTZ":
+        graph = preflight["graph_read"]
+        strict.require(graph["graph_binding_worker_sha256"] == ev["tool_sha256"]["graph_binding_worker"]
+                       and graph["analyzed_pdb_sha256"] == ev["input_sha256"]["analyzed_pdb"]
+                       and graph["sdf_sha256"] == ev["input_sha256"]["ligand_sdf"]
+                       and graph["heavy_atom_count"] == len(ev["atom_mapping"])
+                       and all(ev["graph_read"].get(k) == graph[k] for k in ("graph_sha256", "mapping_sha256")),
+                       "M2_PLIP_GRAPH_READ_EXECUTION_MISMATCH")
     mapping = []
     for src in ev["residue_mapping"]:
         registered = local_map.get(src["canonical_position"])
@@ -139,6 +147,16 @@ def run_one(db, rid, job, poses):
                 preflight=strict.invoke(check_dir,"qualify")
                 strict.require(preflight["phase"]=="STRICT_INPUT_ONLY" and preflight["request_sha256"]==strict.sha(raw),
                                "PLIP_QUALIFICATION_BINDING_FAILED")
+                if native:
+                    graph = preflight.get("graph_read") or {}
+                    strict.require(graph.get("interactions_evaluated") is False
+                                   and graph.get("graph_capture_count") == 1 and graph.get("selected_ligand") == "LIG:B:1"
+                                   and graph.get("heavy_atom_count") == preflight.get("ligand_atoms")
+                                   and isinstance(graph.get("heavy_atom_count"), int) and graph["heavy_atom_count"] > 0
+                                   and graph.get("sdf_sha256") == pose["artifacts"]["ligand"]
+                                   and graph.get("analyzed_pdb_sha256") == strict.sha((check_dir/"bound.pdb").read_bytes())
+                                   and re.fullmatch(r"[0-9a-f]{64}", graph.get("graph_binding_worker_sha256", "")),
+                                   "M2_PLIP_OPENBABEL_PREFLIGHT_REQUIRED")
                 directory=root/"execute"
                 directory.mkdir()
                 (directory/"input.json").write_bytes(raw)

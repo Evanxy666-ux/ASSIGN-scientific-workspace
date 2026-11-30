@@ -3,7 +3,7 @@ import base64
 import math
 from html import escape
 
-from ..scientific.selected_pose import bound_iptm
+from ..scientific.selected_pose import bound_iptm, bound_structure_confidence
 
 
 def fmt(value):
@@ -22,12 +22,27 @@ def report(snapshot,pairs,lang,kind):
     tables=[]
     def section(head,rows):
         if rows:tables.append((head,[[fmt(v) for v in row] for row in rows]))
+    summaries = snapshot["summaries"]
+    section([t("分子","Molecule"), "Seed", t("单 Seed 预测 IC50-like (nM)", "Single-seed predicted IC50-like (nM)")],
+            [[by_key.get(v["full_inchikey"]), v["seeds"][0], v["median_ic50_like_nm"]]
+             for v in summaries if v["valid_seed_count"] == 1])
     section([t("分子","Molecule"),t("有效种子数","Seeds with valid results"),"IC50-like (nM), "+t("中位数","median"),t("最小值","Min. (nM)"),t("最大值","Max. (nM)")],
-            [[by_key.get(row["full_inchikey"]),row["valid_seed_count"],row["median_ic50_like_nm"],row["minimum_ic50_like_nm"],row["maximum_ic50_like_nm"]] for row in snapshot["summaries"]])
+            [[by_key.get(v["full_inchikey"]),v["valid_seed_count"],v["median_ic50_like_nm"],v["minimum_ic50_like_nm"],v["maximum_ic50_like_nm"]]
+             for v in summaries if v["valid_seed_count"] >= 2])
     section([t("分子","Molecule"),"Seed",t("样本层级","Sample level"),t("选中索引","Selected index"),"IC50-like (nM)","iPTM",t("结合概率","Binder probability")],
             [[r["ligand_name"],r["seed"],r["confidence_scope"],r["selected_index"],r["affinity"]["ic50_like_nm"],bound_iptm(r),r["affinity"]["raw"].get("affinity_probability_binary")] for r in runs])
     section([t("实验参考结构","Experimental reference"),t("靶点","Target"),t("配体身份","Ligand identity"),t("坐标来源","Coordinate SHA-256")],
             [[p["label"],p["accession"],p["ligand_inchikey"],p["source_sha256"]] for p in snapshot.get("experimental_references",[])])
+    if "plip_status" in snapshot:
+        section([t("结构阶段构象","Structure-stage pose"), "confidence_score", "ligand iPTM", t("亲和力关联","Affinity association")],
+                [[r["pose_id"], bound_structure_confidence(r).get("confidence_score"),
+                  bound_structure_confidence(r).get("ligand_iptm"), t("Run 级预测","Run-level prediction")] for r in runs])
+        state = snapshot["plip_status"]
+        native, experiment = state["native"], state["experimental"]
+        section([t("PLIP 对象","PLIP subject"), t("状态","Status"), t("相互作用数或限制","Interaction count or limitation")],
+                [[t("原生构象","Native pose"), native["state"], native.get("contacts", native.get("reason"))],
+                 [t("实验参考","Experimental reference"), experiment["status"], experiment["reason"]],
+                 [t("双边 PLIP Jaccard","Paired PLIP Jaccard"), t("未计算","Not calculated"), None]])
     selected_controls=[row for row in snapshot.get('results',[]) if row.get('method')=='NEW_PLIP']
     if selected_controls:
         section([t('实际 PLIP 构象','PLIP input pose'),t('分析方法','Method'),t('输入层','Coordinate layer'),t('科研来源','Evidence')],
@@ -36,10 +51,27 @@ def report(snapshot,pairs,lang,kind):
         rows=[]
         for m,d in pairs:
             if kind=="summary" and (d["method"]!="HEAVY_ATOM_DISTANCE" or d["threshold"]!=4):continue
-            change=d.get("parent_change",{})
+            change=d.get("parent_change") or {}
             rows.append([poses[m["left_pose"]],poses[m["right_pose"]],d["method"],d["threshold"],len(d["common_coverage"]),
                          d["jaccard"],change.get("ratio")])
         section([t("左侧","Left"),t("右侧","Right"),t("方法","Method"),"Å",t("共同可判定位置","Decidable positions"),"Jaccard",t("母体接触保留率","Parent retention")],rows)
+    if "plip_status" in snapshot:
+        section(["Å", t("共同可判定数","Decidable positions"), t("交集","Intersection"), t("并集","Union"), "Jaccard", t("限制","Limitation")],
+                [[d["threshold"], len(d["common_coverage"]), d["intersection_size"], d["union_size"], d["jaccard"], d["reason"]]
+                 for _, d in sorted(pairs, key=lambda entry:entry[1]["threshold"])])
+        if kind == "archive":
+            sections = []
+            for _, d in sorted(pairs, key=lambda entry:entry[1]["threshold"]):
+                for label, positions in [(t("共同可判定","Decidable"),d["common_coverage"]),
+                                         (t("共有","Shared"),d["shared"]), (t("并集","Union"),d["union"]),
+                                         (poses[d["left"]["pose_id"]],d["left"]["only"]),
+                                         (poses[d["right"]["pose_id"]],d["right"]["only"])]:
+                    # Keep long tables splittable across PDF pages.
+                    for start in range(0, max(1,len(positions)), 32):
+                        sections.append([d["threshold"], label, ", ".join(map(str,positions[start:start+32])) or "∅"])
+            section(["Å",t("接触范围","Contact scope"),t("Canonical 残基","Canonical positions")],sections)
+            section([t("框架","Frame"),t("对齐类型","Fit"),t("指标来源","Metrics SHA-256")],
+                    [[a["id"],a["mode"],a["metrics_sha256"]] for a in snapshot["alignments"]])
     frames=[]
     for a in snapshot["alignments"]:
         for pose,fit in a.get("fit_summary",{}).items():

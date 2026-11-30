@@ -35,7 +35,7 @@ def _reserve(c, rid, env, operation, key, amounts, pair, durable, context):
     if grant:
         fresh.require(port == fresh.PORTS[env][2], "FRESH_ENVIRONMENT_MISMATCH")
         if operation == "prediction_input_construct":
-            fresh.require(amounts == {"construct": 1} and context == {"sequence_sha256": grant["sequence_sha256"]})
+            fresh.require(grant["phase"] != fresh.ANALYSIS_PHASE and amounts == {"construct": 1} and context == {"sequence_sha256": grant["sequence_sha256"]})
         else:
             fresh.method_scope(c, grant, rid, operation, context or {})
             fresh.check_units(operation, amounts, context, pair)
