@@ -18,7 +18,7 @@ type Frame={domain_equivalence?:{frame_id:string;new_fits:number};id:string;mode
 type Details={members:Record<string,{display_sites:[string,number,string,number][]}>;common_ca_positions:number[]};
 export type BindingRunSource={pose_id?:string|null;seed?:number|null;adapter?:string;ligand_name?:string;label?:string;molecule_id?:string|null;poses?:{pose_id:string;sample_index:number;coordinates_sha256:string;layer:string}[]};
 type NativePose={id:string;label:string;seed:number|null;sample:number|null;source_sha256:string;layer:string};
-type AlignmentExecution = {state:'STANDARD'|'STAGE6_REQUIRED'|'RESTRICTED'|'EXPIRED'}
+type AlignmentExecution = {state:'STANDARD'|'STAGE6_REQUIRED'|'RESTRICTED'|'EXPIRED'|'OUT_OF_SCOPE'|'PIN_MISMATCH'|'MISSING_POSE_BINDING'}
   | {state:'SCOPED';modes:string[];pose_id:string;anchor_id:string;expires_at:string};
 type AlignmentInputs={inputs:Pose[];frames:Frame[];alignment_execution:AlignmentExecution};
 
@@ -27,6 +27,9 @@ function alignmentRestriction(access:AlignmentExecution|undefined,mode:string,id
   if(access?.state==='STAGE6_REQUIRED')return t('完成 U1 并启用 Stage 6 后可执行对齐','Complete U1 and enable Stage 6 to run alignment');
   if(access?.state==='EXPIRED'||(access?.state==='SCOPED'&&Date.now()>=Date.parse(access.expires_at)))
     return t('对齐执行授权已到期','The alignment authorization has expired');
+  if(access?.state==='OUT_OF_SCOPE')return t('当前研究不在对齐执行授权范围内','This study is outside the authorized alignment scope');
+  if(access?.state==='PIN_MISMATCH')return t('候选授权记录与当前部署不一致','The authorization record does not match this deployment');
+  if(access?.state==='MISSING_POSE_BINDING')return t('尚未核实授权对应的已登记构象','The registered pose for this authorization could not be verified');
   if(access?.state!=='SCOPED')return t('当前没有可用的对齐执行授权','Alignment execution is unavailable under the current authorization');
   if(!access.modes.includes(mode)||ids.length!==2||!ids.includes(access.pose_id)||!ids.includes(access.anchor_id)
       ||anchor!==access.anchor_id||(mode==='POCKET'&&region!==access.anchor_id))

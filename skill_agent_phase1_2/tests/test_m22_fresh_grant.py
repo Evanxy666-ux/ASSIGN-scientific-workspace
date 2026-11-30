@@ -438,6 +438,22 @@ def test_stage58_candidate_analysis_is_non_registration(monkeypatch, tmp_path):
             fresh.http_write(path + suffix, "POST")
     with pytest.raises(HTTPException):
         fresh.method_scope(None,g,RID,"native_registration",{})
+    # The UI reads the same v3 scope without starting a task or changing the scientific ledger.
+    from skill_agent_phase1_2.backend.m2_alignment import alignment_execution
+    approved_alignment = {**g, "methods": ["global", "pocket"]}
+    pin = env(monkeypatch, tmp_path, approved_alignment)
+    c = MagicMock()
+    c.execute.return_value.fetchone.return_value = {"metadata": {"grant_sha256": pin}}
+    registered = native(g)
+    registered["construct_id"] = g["input_revision"]["construct_id"]
+    registered["registered_specification"].update(construct_id=registered["construct_id"],
+                                                 specification_sha256=g["execution"]["specification_sha256"])
+    registered["execution_evidence"].update(g["execution"], standard_witness_verified=True)
+    c.execute.return_value.fetchall.return_value = [{"metadata": registered}]
+    assert alignment_execution(c, RID) == {"state": "SCOPED", "modes": ["GLOBAL", "POCKET"], "pose_id": POSE,
+                                          "anchor_id": ANCHOR, "expires_at": g["expires_at"]}
+    assert all(call.args[0].startswith("SELECT ") for call in c.execute.call_args_list)
+    env(monkeypatch, tmp_path, g)
     monkeypatch.setenv("ASSIGN_RELEASE_SHA","a"*40)
     with pytest.raises(HTTPException,match="U1"):
         fresh.active()
@@ -465,8 +481,9 @@ def test_alignment_read_projection_uses_live_grant_without_reserving(monkeypatch
     g["methods"] = []
     pin = env(monkeypatch, tmp_path, g)
     c.execute.return_value.fetchone.return_value = {"metadata": {"grant_sha256": pin}}
+    c.execute.return_value.fetchall.return_value = [{"metadata": native(g)}]
     assert alignment_execution(c, RID) == {"state": "STAGE6_REQUIRED"}
-    assert alignment_execution(c, ANCHOR) == {"state": "RESTRICTED"}
+    assert alignment_execution(c, ANCHOR) == {"state": "OUT_OF_SCOPE"}
 
     g["methods"] = ["global"]
     pin = env(monkeypatch, tmp_path, g)
@@ -476,9 +493,40 @@ def test_alignment_read_projection_uses_live_grant_without_reserving(monkeypatch
         "state": "SCOPED", "modes": ["GLOBAL"], "pose_id": POSE,
         "anchor_id": ANCHOR, "expires_at": g["expires_at"]}
     c.execute.return_value.fetchone.return_value = {"metadata": {"grant_sha256": "0"*64}}
-    assert alignment_execution(c, RID) == {"state": "RESTRICTED"}
+    assert alignment_execution(c, RID) == {"state": "PIN_MISMATCH"}
 
     g["expires_at"] = "2020-01-01T00:00:00+00:00"
     env(monkeypatch, tmp_path, g)
     assert alignment_execution(c, RID) == {"state": "EXPIRED"}
+    assert all(call.args[0].startswith("SELECT ") for call in c.execute.call_args_list)
+
+
+def test_expired_reviewed_registration_waits_for_stage6_without_restoring_writes(monkeypatch, tmp_path):
+    from skill_agent_phase1_2.backend.m2_alignment import alignment_execution
+
+    g = grant("REVIEWED_RESULT")
+    g.update(methods=[], expires_at="2020-01-01T00:00:00+00:00")
+    pin = env(monkeypatch, tmp_path, g)
+    c = MagicMock()
+    c.execute.return_value.fetchone.return_value = {"metadata": {"grant_sha256": pin}}
+    c.execute.return_value.fetchall.return_value = [{"metadata": native(g)}]
+    assert alignment_execution(c, RID) == {"state": "STAGE6_REQUIRED"}
+    assert alignment_execution(c, ANCHOR) == {"state": "OUT_OF_SCOPE"}
+    with pytest.raises(HTTPException, match="FRESH_AUTHORIZATION_EXPIRED"):
+        fresh.current(c, RID, result=True)
+
+
+def test_expired_registration_with_missing_pose_or_changed_pin_stays_unverified(monkeypatch, tmp_path):
+    from skill_agent_phase1_2.backend.m2_alignment import alignment_execution
+
+    g = grant("REVIEWED_RESULT")
+    g.update(methods=[], expires_at="2020-01-01T00:00:00+00:00")
+    pin = env(monkeypatch, tmp_path, g)
+    c = MagicMock()
+    c.execute.return_value.fetchone.return_value = {"metadata": {"grant_sha256": pin}}
+    c.execute.return_value.fetchall.return_value = []
+    assert alignment_execution(c, RID) == {"state": "MISSING_POSE_BINDING"}
+    c.execute.return_value.fetchall.return_value = [{"metadata": native(g)}]
+    c.execute.return_value.fetchone.return_value = {"metadata": {"grant_sha256": "0"*64}}
+    assert alignment_execution(c, RID) == {"state": "PIN_MISMATCH"}
     assert all(call.args[0].startswith("SELECT ") for call in c.execute.call_args_list)

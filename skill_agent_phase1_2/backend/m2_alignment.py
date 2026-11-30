@@ -124,20 +124,31 @@ def display_input(item):
 def alignment_execution(c, rid):
     """Read the Fresh scope for the draft. The write handler still enforces it at submission."""
     try:
-        grant = fresh.current(c, rid, result=True)
+        grant = fresh.active(check_time=False)
         if grant is None:
             return {"state": "STANDARD"}
+        if str(rid) != grant["research_id"]:
+            return {"state": "OUT_OF_SCOPE"}
         modes = [mode for mode in ("GLOBAL", "POCKET") if mode.lower() in grant["methods"]]
-        if not modes:
+        if grant["phase"] == "REVIEWED_RESULT" and not modes:
+            # Expiry closes registration. The registered pose can still await the next analysis grant.
+            fresh.verify_deployment_pin(c, grant)
+            fresh.bound_pose(c, grant)
             return {"state": "STAGE6_REQUIRED"}
-        _, pose_id = fresh.bound_pose(c, grant)
+        current = fresh.current(c, rid, result=True)
+        fresh.require(current and current["sha256"] == grant["sha256"], "FRESH_DEPLOYMENT_PIN_CHANGED")
+        _, pose_id = fresh.bound_pose(c, current)
         return {"state": "SCOPED", "modes": modes, "pose_id": pose_id,
                 "anchor_id": grant["anchor_id"], "expires_at": grant["expires_at"]}
     except HTTPException as exc:
         if exc.status_code != 403:
             raise
         # A closed, expired, or out-of-scope grant must not hide the registered structures.
-        return {"state": "EXPIRED" if exc.detail == "FRESH_AUTHORIZATION_EXPIRED" else "RESTRICTED"}
+        return {"state": {
+            "FRESH_AUTHORIZATION_EXPIRED": "EXPIRED",
+            "FRESH_DEPLOYMENT_PIN_CHANGED": "PIN_MISMATCH",
+            "FRESH_VERIFIED_REGISTERED_RUN_REQUIRED": "MISSING_POSE_BINDING",
+        }.get(exc.detail, "RESTRICTED")}
 
 
 def inputs(c,rid):

@@ -290,14 +290,18 @@ def verify_close(c, g):
         raise HTTPException(403, "FRESH_CLOSE_RECONCILIATION_REQUIRED") from exc
 
 
+def verify_deployment_pin(c, g):
+    c.execute("SELECT pg_advisory_xact_lock_shared(hashtextextended(%s,0))", ("fresh-deployment",))
+    row = c.execute("SELECT metadata FROM input_batches WHERE kind=%s ORDER BY created_at DESC,id DESC LIMIT 1",
+                    (PIN,)).fetchone()
+    require(row and row["metadata"]["grant_sha256"] == g["sha256"], "FRESH_DEPLOYMENT_PIN_CHANGED")
+
+
 def current(c, rid, *, result=False):
     g = active()
     if g:
-        c.execute("SELECT pg_advisory_xact_lock_shared(hashtextextended(%s,0))", ("fresh-deployment",))
         require(g["phase"] != "CLOSED" and str(rid) == g["research_id"] and (not result or g["phase"] in {"REVIEWED_RESULT", ANALYSIS_PHASE}))
-        row = c.execute("SELECT metadata FROM input_batches WHERE kind=%s ORDER BY created_at DESC,id DESC LIMIT 1",
-                        (PIN,)).fetchone()
-        require(row and row["metadata"]["grant_sha256"] == g["sha256"], "FRESH_DEPLOYMENT_PIN_CHANGED")
+        verify_deployment_pin(c, g)
     return g
 
 
