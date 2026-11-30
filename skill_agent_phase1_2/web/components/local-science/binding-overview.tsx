@@ -120,7 +120,7 @@ export function BindingOverview({base,study,t,en}:ViewProps){
     r.ligand_name&&r.ligand_name!==r.full_inchikey?r.ligand_name:t('预测任务 ','Prediction ')+r.id.slice(0,8);};
   return <section className={css.study} aria-label={t('预测总览','Prediction overview')}>
     <div className={css.counts}><span>{t('已登记分子','Registered molecules')} <b>{c.molecules}</b></span><span>{t('预测任务','Prediction runs')} <b>{c.runs}</b></span>
-      <span>{t('有效 Seed','Valid seeds')} <b>{qualifiedSeeds.join(' · ')||'—'}</b></span><span>{t('构建体','Constructs')} <b>{c.constructs}</b></span></div>
+      <span>{t('有效 Seed 数','Valid seed count')} <b>{qualifiedSeeds.length}</b> · {t('当前 Seed','Current seed')} <b>{seed==='unknown'?t('未知','Unknown'):seed||'—'}</b></span><span>{t('构建体','Constructs')} <b>{c.constructs}</b></span></div>
     <div className={css.filters}><label>{t('分子','Molecule')} <select aria-label={t('分子','Molecule')} value={molecule?.id||''} onChange={e=>chooseMol(e.target.value)}><option value="">{t('全部分子','All molecules')}</option>
       {data.molecules.map(m=><option key={m.id} value={m.id}>{identityName(m,t)}</option>)}</select></label>
       <label>Seed <select aria-label="Seed" value={seed} onChange={e=>chooseSeed(e.target.value)} disabled={options.length<2}>

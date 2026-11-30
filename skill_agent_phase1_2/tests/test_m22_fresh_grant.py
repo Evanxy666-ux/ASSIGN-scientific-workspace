@@ -450,3 +450,35 @@ def test_stage58_candidate_analysis_is_non_registration(monkeypatch, tmp_path):
         fresh.validate({**g,"expires_at":(datetime.now(timezone.utc)+timedelta(hours=49)).isoformat()},"candidate")
     with pytest.raises(HTTPException):
         fresh.validate(g,"formal")
+
+
+def test_alignment_read_projection_uses_live_grant_without_reserving(monkeypatch, tmp_path):
+    from skill_agent_phase1_2.backend.m2_alignment import alignment_execution
+
+    c = MagicMock()
+    monkeypatch.delenv("ASSIGN_M22_FRESH_GRANT_FILE", raising=False)
+    monkeypatch.delenv("ASSIGN_M22_FRESH_GRANT_SHA256", raising=False)
+    assert alignment_execution(c, RID) == {"state": "STANDARD"}
+    assert not c.execute.called
+
+    g = grant("REVIEWED_RESULT")
+    g["methods"] = []
+    pin = env(monkeypatch, tmp_path, g)
+    c.execute.return_value.fetchone.return_value = {"metadata": {"grant_sha256": pin}}
+    assert alignment_execution(c, RID) == {"state": "STAGE6_REQUIRED"}
+    assert alignment_execution(c, ANCHOR) == {"state": "RESTRICTED"}
+
+    g["methods"] = ["global"]
+    pin = env(monkeypatch, tmp_path, g)
+    c.execute.return_value.fetchone.return_value = {"metadata": {"grant_sha256": pin}}
+    c.execute.return_value.fetchall.return_value = [{"metadata": native(g)}]
+    assert alignment_execution(c, RID) == {
+        "state": "SCOPED", "modes": ["GLOBAL"], "pose_id": POSE,
+        "anchor_id": ANCHOR, "expires_at": g["expires_at"]}
+    c.execute.return_value.fetchone.return_value = {"metadata": {"grant_sha256": "0"*64}}
+    assert alignment_execution(c, RID) == {"state": "RESTRICTED"}
+
+    g["expires_at"] = "2020-01-01T00:00:00+00:00"
+    env(monkeypatch, tmp_path, g)
+    assert alignment_execution(c, RID) == {"state": "EXPIRED"}
+    assert all(call.args[0].startswith("SELECT ") for call in c.execute.call_args_list)

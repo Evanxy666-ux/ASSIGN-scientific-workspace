@@ -18,6 +18,22 @@ type Frame={domain_equivalence?:{frame_id:string;new_fits:number};id:string;mode
 type Details={members:Record<string,{display_sites:[string,number,string,number][]}>;common_ca_positions:number[]};
 export type BindingRunSource={pose_id?:string|null;seed?:number|null;adapter?:string;ligand_name?:string;label?:string;molecule_id?:string|null;poses?:{pose_id:string;sample_index:number;coordinates_sha256:string;layer:string}[]};
 type NativePose={id:string;label:string;seed:number|null;sample:number|null;source_sha256:string;layer:string};
+type AlignmentExecution = {state:'STANDARD'|'STAGE6_REQUIRED'|'RESTRICTED'|'EXPIRED'}
+  | {state:'SCOPED';modes:string[];pose_id:string;anchor_id:string;expires_at:string};
+type AlignmentInputs={inputs:Pose[];frames:Frame[];alignment_execution:AlignmentExecution};
+
+function alignmentRestriction(access:AlignmentExecution|undefined,mode:string,ids:string[],anchor:string,region:string,t:Translate){
+  if(access?.state==='STANDARD')return '';
+  if(access?.state==='STAGE6_REQUIRED')return t('完成 U1 并启用 Stage 6 后可执行对齐','Complete U1 and enable Stage 6 to run alignment');
+  if(access?.state==='EXPIRED'||(access?.state==='SCOPED'&&Date.now()>=Date.parse(access.expires_at)))
+    return t('对齐执行授权已到期','The alignment authorization has expired');
+  if(access?.state!=='SCOPED')return t('当前没有可用的对齐执行授权','Alignment execution is unavailable under the current authorization');
+  if(!access.modes.includes(mode)||ids.length!==2||!ids.includes(access.pose_id)||!ids.includes(access.anchor_id)
+      ||anchor!==access.anchor_id||(mode==='POCKET'&&region!==access.anchor_id))
+    return t('当前选择超出已授权的对齐范围','This selection is outside the authorized alignment scope');
+  return '';
+}
+
 type Props={base:string;study:string;t:Translate;en:boolean;registryRevision:number;runs:BindingRunSource[]};
 const errorText=(e:unknown)=>e instanceof Error?e.message:'Operation failed';
 async function verified(path:string,hash:string){
@@ -145,7 +161,7 @@ function NativeViewer({base,pose,t}:{base:string;pose:NativePose;t:Translate}){
 export function BindingOverlay(props:Props){return <Workspace key={props.study} {...props}/>;}
 function Workspace({base,study,t,registryRevision,runs}:Props){
   const root=base+'/binding-predictions';
-  const [data,setData]=useState<{inputs:Pose[];frames:Frame[]}|null>(null);
+  const [data,setData]=useState<AlignmentInputs|null>(null);
   const [error,setError]=useState(''),[busy,setBusy]=useState(false),[epoch,reload]=useState(0);
   const [frameId,pickFrame]=useBindingPreference(study,'bpFrame','');
   const [seed,pickSeed]=useBindingPreference(study,'bpSeed','');
@@ -170,7 +186,7 @@ function Workspace({base,study,t,registryRevision,runs}:Props){
   },[]);
   useEffect(()=>{
     const ctl=new AbortController();
-    void get<{inputs:Pose[];frames:Frame[]}>(root+'/alignment-inputs',ctl.signal)
+    void get<AlignmentInputs>(root+'/alignment-inputs',ctl.signal)
       .then(doc=>{if(!ctl.signal.aborted){setData(doc);setError('');}})
       .catch(e=>{if(!ctl.signal.aborted)setError(errorText(e));});
     return ()=>ctl.abort();
@@ -224,7 +240,10 @@ function Workspace({base,study,t,registryRevision,runs}:Props){
     try{if(document.fullscreenElement===work.current)await document.exitFullscreen();else await work.current?.requestFullscreen();}
     catch(e){setError(errorText(e));}
   }
+  const executionNotice=alignmentRestriction(data?.alignment_execution,newMode,selectedIds,anchor,region,t);
   async function compute(){
+    const notice=alignmentRestriction(data?.alignment_execution,newMode,selectedIds,anchor,region,t);
+    if(busy||notice){if(notice)setError(notice);return;}
     setBusy(true);setError('');
     try{
       const poses=available.filter(p=>selectedIds.includes(p.id));
@@ -233,7 +252,16 @@ function Workspace({base,study,t,registryRevision,runs}:Props){
       if(!mounted.current)return;
       if(answer.status!=='COMPLETED')throw Error(answer.reason||answer.status);
       chooseFrame(answer.id,newMode);reload(n=>n+1);
-    }catch(e){if(mounted.current)setError(errorText(e));}finally{if(mounted.current)setBusy(false);}
+    }catch(e){
+      if(mounted.current){
+        const code=errorText(e);
+        if(code==='FRESH_METHOD_NOT_AUTHORIZED'||code==='FRESH_AUTHORIZATION_EXPIRED'){
+          // A grant may change while the draft is open. Preserve the draft and stop further submissions.
+          const state=code==='FRESH_AUTHORIZATION_EXPIRED'?'EXPIRED':'RESTRICTED';
+          setData(previous=>previous&&({...previous,alignment_execution:{state}}));
+        }else setError(code);
+      }
+    }finally{if(mounted.current)setBusy(false);}
   }
   const poseLabel=(p:Pose)=>p.label+(p.seed!=null?' · Seed '+p.seed:'');
   const option=(p:Pose)=><option value={p.id} key={p.id}>{poseLabel(p)}</option>;
@@ -296,7 +324,9 @@ function Workspace({base,study,t,registryRevision,runs}:Props){
       <label>{t('锚点','Anchor')} <select value={anchor} onChange={e=>setAnchor(e.target.value)}>{available.filter(p=>selectedIds.includes(p.id)).map(option)}</select></label>
       <label>{t('拟合区域','Fit region')} <select value={newMode} onChange={e=>setNewMode(e.target.value)}><option value="GLOBAL">Global</option><option value="DOMAIN">Domain</option><option value="POCKET">Pocket</option></select></label>
       {newMode==='POCKET'&&<label>{t('口袋来源','Pocket source')} <select value={region} onChange={e=>setRegion(e.target.value)}><option value="">—</option>{available.filter(p=>selectedIds.includes(p.id)).map(option)}</select></label>}
-      <button disabled={!selectedIds.includes(anchor)||selectedIds.length<2||(newMode==='POCKET'&&!region)} onClick={()=>void compute()}>{busy?t('正在对齐','Aligning'):t('对齐所选复合物','Align selected complexes')}</button></fieldset>
+      <button type="button" disabled={!!executionNotice||!selectedIds.includes(anchor)||selectedIds.length<2||(newMode==='POCKET'&&!region)}
+        aria-describedby={executionNotice?'bp-align-notice':undefined} onClick={()=>void compute()}>{busy?t('正在对齐','Aligning'):t('对齐所选复合物','Align selected complexes')}</button>
+      {executionNotice&&<p id="bp-align-notice" role="status">{executionNotice}</p>}</fieldset>
     </details>}
     {show==='overlay'&&frame&&!outside&&<details className="bp-fit-details"><summary>{t('拟合范围、空间结果及坐标下载','Fit scope, spatial results and coordinate downloads')}</summary>
       {frame.fit_sets_differ&&<p>{t('各移动结构的拟合残基集合不同。','The moving structures use different mapped fit sets.')}</p>}

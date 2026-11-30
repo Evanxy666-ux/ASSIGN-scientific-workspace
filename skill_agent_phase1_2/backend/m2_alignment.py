@@ -121,6 +121,25 @@ def display_input(item):
     return {k:v for k,v in item.items() if k!="mapping"}
 
 
+def alignment_execution(c, rid):
+    """Read the Fresh scope for the draft. The write handler still enforces it at submission."""
+    try:
+        grant = fresh.current(c, rid, result=True)
+        if grant is None:
+            return {"state": "STANDARD"}
+        modes = [mode for mode in ("GLOBAL", "POCKET") if mode.lower() in grant["methods"]]
+        if not modes:
+            return {"state": "STAGE6_REQUIRED"}
+        _, pose_id = fresh.bound_pose(c, grant)
+        return {"state": "SCOPED", "modes": modes, "pose_id": pose_id,
+                "anchor_id": grant["anchor_id"], "expires_at": grant["expires_at"]}
+    except HTTPException as exc:
+        if exc.status_code != 403:
+            raise
+        # A closed, expired, or out-of-scope grant must not hide the registered structures.
+        return {"state": "EXPIRED" if exc.detail == "FRESH_AUTHORIZATION_EXPIRED" else "RESTRICTED"}
+
+
 def inputs(c,rid):
     study=lookup(c,rid)
     items=[]
@@ -138,7 +157,7 @@ def inputs(c,rid):
         except HTTPException as exc:
             if exc.status_code!=422:
                 raise
-    return {"inputs":items,"frames":display_frames(c,rid)}
+    return {"inputs":items,"frames":display_frames(c,rid),"alignment_execution":alignment_execution(c,rid)}
 
 
 def reserve(c,rid,request):
