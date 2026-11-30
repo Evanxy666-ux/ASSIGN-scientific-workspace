@@ -13,7 +13,7 @@ from pydantic import Field
 
 from . import cpu_contact_analyses as engine, m2_historical_assets as assets
 from . import m2_prediction_results as predictions, m22_native_analysis as native
-from . import m22_fresh_grant as fresh
+from . import m22_fresh_grant as fresh, m22_plip_recovery as recovery
 from .config import PLATFORM_ROOT
 from .cpu_references import records
 from .cpu_research import owned, ticket
@@ -133,6 +133,9 @@ def control(c,rid,jid,kind):
     grant = fresh.active()
     if grant:
         fresh.select_job(c, rid, job["run_ids"], job["pose_ids"], job.get("reference_pose_id"), job.get("methods"))
+    if kind == RESUME and grant and grant["phase"] == fresh.ANALYSIS_PHASE and job.get("workflow_version") == native.VERSION:
+        c.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("m2:control/"+str(jid),))
+        return recovery.request(c, rid, job, grant)
     check_resume(grant, kind)
     c.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("m2:control/"+str(jid),))
     latest = latest_event(c,rid,job,(STOP,RESUME,END))
@@ -240,13 +243,13 @@ def failure(exc):
     return reason if isinstance(reason,str) and re.fullmatch("[A-Z0-9_]{1,100}",reason) else "ANALYSIS_FAILED"
 
 
-def run(db,rid,jid):
+def run(db,rid,jid,recovery_id=None):
     with psycopg.connect(db.settings.dsn,autocommit=True,connect_timeout=5) as lock:
         if not lock.execute("SELECT pg_try_advisory_lock(hashtextextended(%s,0))",("m2:local-science",)).fetchone()[0]:
             with db.transaction() as c:
                 job = owned_job(c, rid, jid)
-                previous = latest_event(c, rid, job, (STOP, RESUME, END))
-                if job.get("workflow_version") == native.VERSION and previous.get("kind") not in (STOP, END):
+                previous = latest_event(c, rid, job, (STOP, RESUME, END, recovery.DISPATCH))
+                if job.get("workflow_version") == native.VERSION and previous.get("kind") not in (STOP, END, recovery.DISPATCH):
                     # A second request for the same active job must not publish an interruption.
                     ticket(c, rid, "M22_LOCAL_BUSY", digest([job["id"], previous.get("metadata", {}).get("id")]),
                            {"job_id": job["id"], "status": "WAITING_CPU", "reason": "LOCAL_CPU_IN_USE"})
@@ -256,10 +259,17 @@ def run(db,rid,jid):
             grant = fresh.active()
             if grant:
                 fresh.select_job(c, rid, job["run_ids"], job["pose_ids"], job.get("reference_pose_id"), job.get("methods"))
-            last = latest_event(c,rid,job,(STOP,RESUME,END))
-            if last.get("kind") in (END,STOP):
+            if recovery_id is not None:
+                c.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("m2:control/"+str(jid),))
+            last = latest_event(c,rid,job,(STOP,RESUME,END,recovery.DISPATCH))
+            if last.get("kind") in (END,STOP,recovery.DISPATCH):
                 return
-            check_resume(grant, last.get("kind"))
+            if recovery_id is not None:
+                recovery.require(grant and last.get("kind") == RESUME)
+                if not recovery.dispatch(c, rid, job, grant, last["metadata"], recovery_id):
+                    return
+            else:
+                check_resume(grant, last.get("kind"))
             attempt = last.get("metadata",{}).get("id",job["id"])
             poses=[predictions.pose(c,rid,pid) for pid in job["pose_ids"]]
             lineage={(e["parent_id"],e["child_id"]) for e in assets.project(c,rid)["lineage"]}
@@ -313,7 +323,7 @@ def router(db,mutate):
     @api.post("/analysis-jobs/{jid}/resume")
     async def resume(rid:UUID,jid:UUID,request:Request,background:BackgroundTasks):
         event=await mutate(request,lambda c:control(c,rid,jid,RESUME))
-        background.add_task(run,db,rid,jid)
+        background.add_task(run,db,rid,jid, event["id"] if event.get("schema") == recovery.SCHEMA else None)
         return event
 
     @api.post("/analysis-jobs/{jid}/cancel")
@@ -326,7 +336,7 @@ def router(db,mutate):
             lookup(c,rid)
             jobs = records(c,rid,JOB) + records(c,rid,native.KIND)
             for job in jobs:
-                latest = latest_event(c,rid,job,(STOP,RESUME,END,"M22_LOCAL_BUSY"))
+                latest = latest_event(c,rid,job,(STOP,RESUME,END,recovery.DISPATCH,"M22_LOCAL_BUSY"))
                 job["status"] = latest.get("metadata",{}).get("status","QUEUED")
             return {"jobs":jobs,"receipts":records(c,rid,END),"cancellations":records(c,rid,STOP),
                 "analyses":records(c,rid,RESULT),"pairs":records(c,rid,PAIR),"groups":records(c,rid,GROUP)}

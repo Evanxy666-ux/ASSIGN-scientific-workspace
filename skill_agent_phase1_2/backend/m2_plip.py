@@ -26,6 +26,12 @@ def reason(error):
     return code if isinstance(code,str) and re.fullmatch(r"[A-Z][A-Z0-9_]{2,99}",code) else "M2_PLIP_INPUT_OR_RUNTIME_FAILED"
 
 
+def operation_key(rid, pose, structure_level=None):
+    return digest([VERSION, str(rid), pose["id"], pose["prediction_signature"], pose["artifacts"],
+                   pose["identity_hash"], pose["sequence_sha256"], pose["mapping"], METHOD,
+                   *([stage.VERSION, structure_level] if structure_level else [])])
+
+
 def verify_output(pose, local_map, preflight, directory, raw):
     ev = json.loads((directory/"plip-evidence.json").read_bytes())
     xml = (directory/"report.xml").read_bytes()
@@ -99,8 +105,7 @@ def run_one(db, rid, job, poses):
         parent_run=runs.get(original["id"],{}).get("id")
         pose={**pose,"source_run_id":parent_run,"parent_run_id":parent_run}
         level=stage.LAYER if structure_stage else pose["layer"]
-        key=digest([VERSION,str(rid),pose["id"],pose["prediction_signature"],pose["artifacts"],
-                    pose["identity_hash"],pose["sequence_sha256"],pose["mapping"],METHOD,*([stage.VERSION,level] if structure_stage else [])])
+        key=operation_key(rid, pose, level if structure_stage else None)
         with db.transaction() as c:
             hit=jobs.cached(c,rid,jobs.RESULT,key)
             if hit:
