@@ -10,7 +10,7 @@ from .cpu_references import records
 from .cpu_research import owned
 from .cpu_storage import get_blob
 from .research_management import lookup
-from ..scientific.selected_pose import bound_iptm
+from ..scientific.selected_pose import bound_iptm, bound_structure_confidence
 
 
 def fields(row, *names):
@@ -45,15 +45,39 @@ def identities(entries, roles):
 def run_card(row):
     row = predictions.qualified_read(row)
     raw = row["affinity"].get("raw") or {}
+    confidence = bound_structure_confidence(row)
+    execution = row.get("execution_evidence") or {}
+    linked = row.get("registered_specification") or {}
+    options = execution.get("command_scientific_options") or {}
+    poses = [fields(p, "pose_id", "sample_index", "layer", "coordinates_sha256", "affinity_association")
+             for p in row.get("poses", []) if p.get("pose_id")]
     return dict(fields(row, "id", "molecule_id", "construct_id", "full_inchikey", "ligand_name", "role",
                        "sequence_sha256", "comparison_protocol", "seed", "selected_index", "pose_id",
                        "adapter", "confidence_scope", "unit_qualification", "requested_seed", "executed_seed",
-                       "verified_result_seed", "version_evidence"),
+                       "verified_result_seed", "version_evidence", "model_version", "provenance"),
+                poses=poses, structure_confidence=confidence.get("confidence_score"),
+                ligand_iptm=confidence.get("ligand_iptm"), attempt_id=execution.get("attempt_id"),
+                external_run_id=execution.get("run_id"), specification_sha256=linked.get("specification_sha256"),
+                input_package_sha256=linked.get("package_sha256"), artifact_hashes=row.get("artifacts") or {},
+                structure_potentials=("--use_potentials" in options
+                                      if options and execution.get("status") == "INDEPENDENTLY_REVIEWED" else None),
                 execution_source=(row.get("execution_evidence") or {}).get("status"),
                 execution_receipt_sha256=(row.get("execution_evidence") or {}).get("receipt_sha256"),
                 concentration=row["affinity"].get("ic50_like_nm"), raw_value=raw.get("affinity_pred_value"),
                 probability=raw.get("affinity_probability_binary"), iptm=bound_iptm(row),
                 comparison=(row.get("qualifications") or {}).get("comparison"))
+
+
+def overview_summaries(runs):
+    """Keep protocol-unreviewed results visible without pooling distinct seeds."""
+    groups = {}
+    for row in runs:
+        qualified = (row.get("qualifications") or {}).get("comparison") in {
+            "DIRECTLY_COMPARABLE", "COMPARABLE_WITH_LIMITATIONS"}
+        partition = None if qualified else ("REVIEW_REQUIRED", row.get("seed"))
+        key = (row.get("full_inchikey"), row.get("sequence_sha256"), row["comparison_protocol"], partition)
+        groups.setdefault(key, []).append(row)
+    return [dict(predictions.summarizes(rows)[0], run_ids=[r["id"] for r in rows]) for rows in groups.values()]
 
 
 def overview(c, rid):
@@ -93,7 +117,7 @@ def overview(c, rid):
     return {"research_id": str(rid), "counts": counts, "seeds": seeds, "molecules": molecules,
             "constructs": [dict(fields(v, "id", "accession", "type", "sequence_sha256"),
                                 length=len(v.get("sequence") or "")) for v in constructs],
-            "summaries": predictions_view["summaries"], "runs": [run_card(r) for r in runs]}
+            "summaries": overview_summaries(runs), "runs": [run_card(r) for r in runs]}
 
 
 def optimization(c, rid, snapshot_id=None):

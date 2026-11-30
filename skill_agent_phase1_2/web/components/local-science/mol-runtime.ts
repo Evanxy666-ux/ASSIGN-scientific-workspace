@@ -49,14 +49,43 @@ function identity(text:string) {
   if(models>1||!protein.size||ligand.size!==1)throw Error('A unique reviewed ligand instance and receptor are required');
   return {protein,ligand:[...ligand][0]};
 }
+export type NativeViewScope = {model:number; ligand:{chain:string;auth_seq_id:number;insertion_code:string;resname:string}; receptor_sites:[string,number,string][]};
 type Atom = {serial:number; index:number; chain:string; number:number; ins:string; name:string; key:string; atom:string; alt:string; unit:Unit.Atomic};
 function loci(s:Structure, atoms:Atom[]){
   const groups=new Map<Unit.Atomic,number[]>();
   for(const a of atoms){const list=groups.get(a.unit)||[];list.push(a.index);groups.set(a.unit,list);}
   return StructureElement.Loci(s,[...groups].map(([unit,indices])=>({unit,indices:OrderedSet.ofSortedArray(indices as StructureElement.UnitIndex[])})));
 }
-export async function startViewer(canvas:HTMLCanvasElement, host:HTMLDivElement, source:string, pdbScope:string, cif:boolean, label:string, signal:AbortSignal, cameraKey?:string){
-  const scope=identity(pdbScope),plugin=new PluginContext({...DefaultPluginSpec(),actions:[],config:[[PluginConfig.VolumeStreaming.Enabled,false]]});
+/** The original-view selection uses the exact registered model, instance and mapped receptor sites. */
+export function originalAtomSelection(s:Structure,inputScope:string|NativeViewScope){
+  const native=typeof inputScope==='string'?undefined:inputScope;
+  const scope=typeof inputScope==='string'?identity(inputScope):{
+    protein:new Set(inputScope.receptor_sites.map(site=>JSON.stringify(site))),
+    ligand:JSON.stringify([inputScope.ligand.chain,inputScope.ligand.auth_seq_id,inputScope.ligand.insertion_code,inputScope.ligand.resname])
+  };
+  if(native&&s.models[0]?.modelNum!==native.model)throw Error('Registered native model mismatch');
+  const protein:Atom[]=[],ligand:Atom[]=[];
+  for(const unit of s.units){
+    if(!Unit.isAtomic(unit))continue;
+    const at=StructureElement.Location.create(s,unit);
+    for(let i=0;i<unit.elements.length;i++){
+      at.element=unit.elements[i];
+      const chain=P.chain.auth_asym_id(at),number=P.residue.auth_seq_id(at),ins=P.residue.pdbx_PDB_ins_code(at),name=P.atom.auth_comp_id(at);
+      const residueName=native?P.atom.label_comp_id(at):name;
+      if(native&&P.atom.occupancy(at)<=0)continue;
+      const key=JSON.stringify([chain,number,ins,residueName]);
+      const site=native?JSON.stringify([chain,number,ins]):key;
+      if(key!==scope.ligand&&!scope.protein.has(site))continue;
+      if(native&&P.residue.group_PDB(at)!==(key===scope.ligand?'HETATM':'ATOM'))continue;
+      const entry={chain,number,ins,name,key,atom:P.atom.auth_atom_id(at),alt:P.atom.label_alt_id(at),serial:P.atom.id(at),index:i,unit};
+      (key===scope.ligand?ligand:protein).push(entry);
+    }
+  }
+  if(!ligand.length||!protein.length)throw Error('Reviewed ligand or receptor instance missing in source');
+  return {protein,ligand,ligandIdentity:JSON.parse(scope.ligand) as [string,number,string,string]};
+}
+export async function startViewer(canvas:HTMLCanvasElement, host:HTMLDivElement, source:string, inputScope:string|NativeViewScope, cif:boolean, label:string, signal:AbortSignal, cameraKey?:string){
+  const plugin=new PluginContext({...DefaultPluginSpec(),actions:[],config:[[PluginConfig.VolumeStreaming.Enabled,false]]});
   let disposed=false;
   let releaseView:(()=>void)|undefined;
   function check(){if(disposed||signal.aborted)throw Error('Viewer closed');}
@@ -73,20 +102,7 @@ export async function startViewer(canvas:HTMLCanvasElement, host:HTMLDivElement,
     const root=await plugin.builders.structure.createStructure(model,{name:'model',params:{}});
     const s=root.obj?.data;
     if(!s)throw Error('Empty structure');
-    const protein:Atom[]=[],ligand:Atom[]=[];
-    for(const unit of s.units){
-      if(!Unit.isAtomic(unit))continue;
-      const at=StructureElement.Location.create(s,unit);
-      for(let i=0;i<unit.elements.length;i++){
-        at.element=unit.elements[i];
-        const chain=P.chain.auth_asym_id(at),number=P.residue.auth_seq_id(at),ins=P.residue.pdbx_PDB_ins_code(at),name=P.atom.auth_comp_id(at);
-        const key=JSON.stringify([chain,number,ins,name]);
-        if(key!==scope.ligand&&!scope.protein.has(key))continue;
-        const entry={chain,number,ins,name,key,atom:P.atom.auth_atom_id(at),alt:P.atom.label_alt_id(at),serial:P.atom.id(at),index:i,unit};
-        (key===scope.ligand?ligand:protein).push(entry);
-      }
-    }
-    if(!ligand.length||!protein.length)throw Error('Reviewed ligand or receptor instance missing in source');
+    const {protein,ligand,ligandIdentity}=originalAtomSelection(s,inputScope);
     const build=plugin.builders.structure;
     async function component(name:string,atoms:Atom[]){
       return build.tryCreateComponent(root,{type:{name:'bundle',params:StructureElement.Bundle.fromLoci(loci(s!,atoms))},nullIfEmpty:true,label:name},name);
@@ -104,15 +120,17 @@ export async function startViewer(canvas:HTMLCanvasElement, host:HTMLDivElement,
     await proteinRep('cartoon');
     const translucent=await build.representation.addRepresentation(prot,{type:'cartoon',color:'uniform',colorParams:{value:teal},typeParams:{alpha:0.23}});
     setSubtreeVisibility(plugin.state.data,translucent.ref,true);
-    await build.representation.addRepresentation(lig,{type:'ball-and-stick',color:'element-symbol',colorParams:{carbonColor:{name:'uniform',params:{value:Color(0xc96c20)}}}});
+    const ligandRep=await build.representation.addRepresentation(lig,{type:'ball-and-stick',color:'element-symbol',colorParams:{carbonColor:{name:'uniform',params:{value:Color(0xc96c20)}}}});
     check();
     const L=loci(s,ligand),all=loci(s,[...protein,...ligand]);
-    let selected:Atom[]=[], marked:string|undefined, pocketRef:string|undefined, distances:string[]=[], cameraView:View='whole',proteinMode:Mode='cartoon',surfaceEnabled=false;
+    let selected:Atom[]=[], marked:string|undefined, pocketRef:string|undefined, distances:string[]=[], cameraView:View='whole',proteinMode:Mode='cartoon',surfaceEnabled=false,proteinVisible=true,ligandVisible=true;
     const sync=()=>{
       const pocket=cameraView!=='whole';
-      for(const [kind,ref] of reps)setSubtreeVisibility(plugin.state.data,ref,kind==='molecular-surface'?!surfaceEnabled:kind!==proteinMode||(kind==='cartoon'&&pocket));
-      setSubtreeVisibility(plugin.state.data,translucent.ref,proteinMode!=='cartoon'||!pocket);
-      if(pocketRef)setSubtreeVisibility(plugin.state.data,pocketRef,!pocket);
+      for(const [kind,ref] of reps)setSubtreeVisibility(plugin.state.data,ref,!proteinVisible||(kind==='molecular-surface'?!surfaceEnabled:kind!==proteinMode||(kind==='cartoon'&&pocket)));
+      setSubtreeVisibility(plugin.state.data,translucent.ref,!proteinVisible||proteinMode!=='cartoon'||!pocket);
+      setSubtreeVisibility(plugin.state.data,ligandRep.ref,!ligandVisible);
+      if(marked)setSubtreeVisibility(plugin.state.data,marked,!proteinVisible);
+      if(pocketRef)setSubtreeVisibility(plugin.state.data,pocketRef,!proteinVisible||!pocket);
     };
     const focus=(v:View)=>{
       cameraView=v;sync();
@@ -123,11 +141,11 @@ export async function startViewer(canvas:HTMLCanvasElement, host:HTMLDivElement,
     releaseView=retainCamera(plugin,host,cameraKey);
     return {
       close,focus,plugin,chains:[...new Set(protein.map(a=>a.chain))],atomCount:protein.length+ligand.length,
-      ligandIdentity:JSON.parse(scope.ligand) as [string,number,string,string],
+      ligandIdentity,
       secondarySource:model.obj?.data.properties.structAsymMap && (/^(HELIX |SHEET )/m.test(source)||/_struct_conf\.conf_type_id/.test(source)||/_struct_sheet_range\./.test(source))?'Deposited annotations / Mol* secondary structure assignment':'Mol* secondary structure assignment',
-      async display(mode:Mode,surface:boolean){
+      async display(mode:Mode,surface:boolean,showProtein=true,showLigand=true){
         check();await proteinRep(mode);if(surface)await proteinRep('molecular-surface');check();
-        proteinMode=mode;surfaceEnabled=surface;sync();
+        proteinMode=mode;surfaceEnabled=surface;proteinVisible=showProtein;ligandVisible=showLigand;sync();
       },
       focusChain(chain:string){const a=protein.filter(x=>x.chain===chain);if(a.length)plugin.managers.camera.focusLoci(loci(s,a),{durationMs:0});},
       async select(site?:ResidueSite,serial?:number){
@@ -194,11 +212,18 @@ export async function startOriginalViewer(canvas:HTMLCanvasElement,host:HTMLDivE
     const structure=root.obj?.data;
     if(!structure||!structure.elementCount)throw Error('Empty registered coordinates');
     // Retain the entire original model. An unqualified ligand receives no inferred pocket or contact role.
-    const all=await build.tryCreateComponentStatic(root,'all');
-    if(!all)throw Error('No displayable original atoms');
-    await build.representation.addRepresentation(all,{type:'ball-and-stick',color:'element-symbol',typeParams:{sizeFactor:0.12}});
     const polymer=await build.tryCreateComponentStatic(root,'polymer');
     if(polymer)await build.representation.addRepresentation(polymer,{type:'cartoon',color:'chain-id'});
+    const nonPolymer=await build.tryCreateComponentStatic(root,'non-standard');
+    const depositedLigands=await build.tryCreateComponentStatic(root,'ligand');
+    for(const part of [nonPolymer,depositedLigands]){
+      if(part)await build.representation.addRepresentation(part,{type:'ball-and-stick',color:'element-symbol'});
+    }
+    if(!polymer&&!nonPolymer&&!depositedLigands){
+      const all=await build.tryCreateComponentStatic(root,'all');
+      if(!all)throw Error('No displayable original atoms');
+      await build.representation.addRepresentation(all,{type:'spacefill',color:'element-symbol'});
+    }
     check();plugin.managers.camera.focusLoci(Structure.Loci(structure),{durationMs:0});
     release=retainCamera(plugin,host,cameraKey);return close;
   }catch(error){close();throw error;}

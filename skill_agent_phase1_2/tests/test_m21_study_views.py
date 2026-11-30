@@ -32,6 +32,42 @@ class StudyViews(unittest.TestCase):
         self.assertIsNone(views.run_card(dict(row, pose_id="missing"))["iptm"])
         self.assertIsNone(views.run_card(dict(row, poses=row["poses"] * 2))["iptm"])
 
+    def test_bound_native_scores_and_original_pose_reference(self):
+        run = dict(adapter="BOLTZ_NATIVE_V1", version_evidence="SOURCE_RUNTIME_RECEIPT",
+                   confidence_scope="STRUCTURE_STAGE_SAMPLE", pose_id="native", affinity={"raw": {}},
+                   poses=[dict(pose_id="native", layer="STRUCTURE_STAGE", sample_index=0),
+                          dict(pose_id="unrelated", layer="STRUCTURE_STAGE", sample_index=1)],
+                   confidence={"1": {"confidence_score": 1.0}, "0": {"confidence_score": 0.8, "ligand_iptm": 0.9}},
+                   execution_evidence={"status":"INDEPENDENTLY_REVIEWED","attempt_id":"attempt_0002",
+                                       "command_scientific_options":{"--use_potentials":True}})
+        projected = views.run_card(run)
+        self.assertEqual((projected["structure_confidence"], projected["ligand_iptm"]), (0.8, 0.9))
+        self.assertTrue(projected["structure_potentials"])
+        self.assertEqual(projected["poses"][0]["pose_id"], "native")
+        self.assertIsNone(views.run_card(dict(run, pose_id=None))["structure_confidence"])
+        self.assertIsNone(views.run_card(dict(run, execution_evidence={}))["structure_potentials"])
+
+    def test_overview_seed_membership_and_comparability(self):
+        def row(identifier, seed, concentration, qualification):
+            return dict(id=identifier, full_inchikey="molecule", sequence_sha256="construct",
+                        comparison_protocol="protocol", seed=seed, affinity={"ic50_like_nm":concentration},
+                        qualifications={"comparison":qualification})
+        qualified = "COMPARABLE_WITH_LIMITATIONS"
+        native = "REQUIRES_PROTOCOL_REVIEW"
+        for seed in (17, 29, 0, None):
+            result, = views.overview_summaries([row("single", seed, 270, native)])
+            self.assertEqual(result["seeds"], [] if seed is None else [seed])
+            self.assertEqual(result["run_ids"], ["single"])
+        duplicate, = views.overview_summaries([row("run1", 17, 3, native), row("run2", 17, 4, native)])
+        self.assertEqual((duplicate["valid_seed_count"], duplicate["ambiguous_seeds"]), (0, [17]))
+        self.assertIsNone(duplicate["median_ic50_like_nm"])
+        multi, = views.overview_summaries([row("a", 13, 70, qualified), row("b", 17, 90, qualified),
+                                          row("c", 23, 20, qualified)])
+        self.assertEqual((multi["seeds"], multi["median_ic50_like_nm"]), ([13, 17, 23], 70))
+        self.assertEqual((multi["minimum_ic50_like_nm"], multi["maximum_ic50_like_nm"]), (20, 90))
+        split = views.overview_summaries([row("a", 13, 70, native), row("b", 17, 90, native)])
+        self.assertEqual([s["valid_seed_count"] for s in split], [1, 1])
+
     def test_saved_snapshot_must_belong_to_current_research(self):
         with patch.object(views, "lookup"), patch.object(views, "records", return_value=[]), \
              patch.object(views, "owned", return_value={"snapshot_sha256": "a"}) as owned, \

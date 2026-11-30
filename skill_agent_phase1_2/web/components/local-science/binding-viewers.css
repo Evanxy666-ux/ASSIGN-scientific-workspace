@@ -23,7 +23,10 @@
 .research-shell main .bp-visibility select,.research-shell main .bp-visibility button{width:auto;margin:0;min-height:30px}
 .bp-independent-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.5rem}.bp-independent-grid.bp-single{grid-template-columns:minmax(0,1fr)}
 .bp-side-head{display:flex;align-items:center;justify-content:space-between;gap:.25rem;margin-bottom:.25rem}.bp-side-head label{min-width:0}
-.bp-side-head button{flex:none}
+.bp-side-head button{flex:none}.bp-side-head{flex-wrap:wrap}
+.bp-independent:fullscreen{background:white;padding:.65rem;overflow:auto;box-sizing:border-box}
+.research-shell main .bp-independent:fullscreen .mol-viewport{height:calc(100dvh - 150px)}
+.research-shell main .bp-frame-members{font-size:.85rem;margin:.1rem 0 .35rem;color:#365453}
 .bp-fit-details,.bp-advanced,.bp-contact-lists>details,.bp-contacts>details{border-top:1px solid #dbe4e4;padding:.6rem 0;margin-top:.5rem;min-width:0;overflow:auto}
 .research-shell main .bp-advanced fieldset{border:0;display:flex;flex-wrap:wrap;align-items:center;gap:.5rem}
 .bp-empty{display:grid;min-height:12rem;place-content:center;justify-items:center;border:1px solid #dbe4e4;border-radius:6px}

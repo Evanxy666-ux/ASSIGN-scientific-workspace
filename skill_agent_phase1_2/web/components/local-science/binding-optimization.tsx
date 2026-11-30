@@ -1,7 +1,7 @@
 'use client';
 import type {Translate} from './science-types';
 import {useBindingPreference} from './binding-preferences';
-import {useStudyView,ReadStatus,metricValue} from './binding-overview';
+import {useStudyView,ReadStatus,metricValue,seedEstimateLabel} from './binding-overview';
 import type {ViewProps,PredictionRun,SeedSummary} from './binding-overview';
 import css from './binding-summary.module.css';
 
@@ -19,14 +19,14 @@ const one=<T,>(xs:T[])=>xs.length===1?xs[0]:undefined;
 const number=(x:string|number|undefined)=>typeof x==='number'?metricValue(x):x||'—';
 function Side({name,role,profile,sum,run,t}:{name:string;role:string;profile?:Profile;sum?:SeedSummary;run?:PredictionRun;t:Translate}){
   return <article className={css.profile}><header><small>{role}</small><h3>{name}</h3></header>
-    <div className={css.primaryMetric}><b>{metricValue(sum?.median_ic50_like_nm)}</b> nM <small>{t('多 Seed 预测 IC50-like 中位数','Multi-seed predicted IC50-like median')}</small></div>
+    <div className={css.primaryMetric}><b>{metricValue(sum?.median_ic50_like_nm)}</b> nM <small>{t('预测 IC50-like','Predicted IC50-like')} · {seedEstimateLabel(sum,t)}</small></div>
     {profile?.svg?<img className={css.structure} src={'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(profile.svg)} alt={name+' · 2D'}/>:<p>{t('暂无已保存的结构图。','No stored structure depiction.')}</p>}
     <dl className={css.details}><div><dt>{t('选中 Seed 的预测浓度','Selected-seed prediction')} (nM)</dt><dd>{metricValue(run?.concentration)}</dd></div>
       <div><dt>{t('选中构象','Selected pose')} · iPTM</dt><dd>{metricValue(run?.iptm)}</dd></div></dl></article>;
 }
 export function BindingOptimization({base,study,t,en}:ViewProps){
   const [snapshot,chooseSnapshot]=useBindingPreference(study,'bpSnapshot',''),[edgeId,chooseEdge]=useBindingPreference(study,'bpDerivative','');
-  const [seed,chooseSeed]=useBindingPreference(study,'bpSeed','17'),[frameId,chooseFrame]=useBindingPreference(study,'bpFrame','');
+  const [seed,chooseSeed]=useBindingPreference(study,'bpSeed',''),[frameId,chooseFrame]=useBindingPreference(study,'bpFrame','');
   const [method,chooseMethod]=useBindingPreference(study,'bpMethod','HEAVY_ATOM_DISTANCE'),[threshold,chooseThreshold]=useBindingPreference(study,'bpThreshold','4');
   const [construct]=useBindingPreference(study,'bpConstruct','');
   const path=base+'/binding-predictions/optimization'+(snapshot?'?snapshot_id='+encodeURIComponent(snapshot):'');
@@ -38,8 +38,11 @@ export function BindingOptimization({base,study,t,en}:ViewProps){
   const studyRuns=data.runs.filter(r=>!construct||r.construct_id===construct);
   const parentRuns=studyRuns.filter(r=>r.molecule_id===edge.parent_id),childRuns=studyRuns.filter(r=>r.molecule_id===edge.child_id);
   const seeds=Array.from(new Set([...parentRuns,...childRuns].flatMap(r=>r.seed===null?[]:[r.seed]))).sort((a,b)=>a-b);
-  const currentSeed=seed&&seeds.includes(Number(seed))?Number(seed):!seed?(seeds.includes(17)?17:seeds[0]):Number(seed);
-  const pRun=one(parentRuns.filter(r=>r.seed===currentSeed)),cRun=one(childRuns.filter(r=>r.seed===currentSeed));
+  const options=seeds.map(String);
+  if([...parentRuns,...childRuns].some(r=>r.seed===null))options.push('unknown');
+  const currentSeed=options.includes(seed)?seed:options.includes('17')?'17':options[0]??'';
+  const pRun=one(parentRuns.filter(r=>String(r.seed??'unknown')===currentSeed));
+  const cRun=one(childRuns.filter(r=>String(r.seed??'unknown')===currentSeed));
   const sum=(all:PredictionRun[],r?:PredictionRun)=>one(data.summaries.filter(s=>(r?[r]:all).some(v=>
     s.full_inchikey===v.full_inchikey&&s.sequence_sha256===v.sequence_sha256&&s.comparison_protocol===v.comparison_protocol)));
   const pSum=sum(parentRuns,pRun),cSum=sum(childRuns,cRun);
@@ -54,12 +57,12 @@ export function BindingOptimization({base,study,t,en}:ViewProps){
   const spatial=frame&&one(frame.spatial_metrics.filter(v=>pairMatch(v.left,v.right)));
   const physic=(id:string,key:string)=>data.evidence.find(v=>v.kind==='PHYSICOCHEMICAL'&&v.molecule_id===id)?.values?.[key];
   const activity=[pSum?.median_ic50_like_nm,cSum?.median_ic50_like_nm];
-  const direction=comparable&&typeof activity[0]==='number'&&typeof activity[1]==='number'?(activity[1]>activity[0]?t('衍生物的预测中位浓度较高。','The derivative has a higher median predicted concentration.'):
-    activity[1]<activity[0]?t('衍生物的预测中位浓度较低。','The derivative has a lower median predicted concentration.'):t('两个预测中位浓度相同。','The median predicted concentrations are equal.')):null;
+  const direction=comparable&&typeof activity[0]==='number'&&typeof activity[1]==='number'?(activity[1]>activity[0]?t('衍生物的预测浓度较高。','The derivative has a higher predicted concentration.'):
+    activity[1]<activity[0]?t('衍生物的预测浓度较低。','The derivative has a lower predicted concentration.'):t('两个预测浓度相同。','The predicted concentrations are equal.')):null;
   return <section className={css.study} aria-label={t('改构评估','Optimization')}>
     <div className={css.filters}><label>{t('衍生物','Derivative')} <select value={edge.id} onChange={e=>chooseEdge(e.target.value)}>
       {data.edges.map(e=><option key={e.id} value={e.id}>{e.child} ← {e.parent}</option>)}</select></label>
-      <label>Seed <select value={currentSeed??''} onChange={e=>chooseSeed(e.target.value)}>{!seeds.includes(currentSeed)&&<option value={currentSeed??''}>{currentSeed??'—'}</option>}{seeds.map(v=><option key={v}>{v}</option>)}</select></label></div>
+      <label>Seed <select value={currentSeed} onChange={e=>chooseSeed(e.target.value)} disabled={options.length<2}>{!options.length&&<option value="">—</option>}{options.map(v=><option key={v} value={v}>{v==='unknown'?t('未知','Unknown'):v}</option>)}</select></label></div>
     <div className={css.sides}><Side name={edge.parent} role={t('母体','Parent')} profile={pr} sum={pSum} run={pRun} t={t}/>
       <Side name={edge.child} role={t('衍生物','Derivative')} profile={ch} sum={cSum} run={cRun} t={t}/></div>
     <p>{direction} {comparable&&[pRun,cRun].some(r=>r?.comparison==='COMPARABLE_WITH_LIMITATIONS')?t('受历史预测协议适用范围限制。','Comparison is limited by the historical prediction protocol.'):

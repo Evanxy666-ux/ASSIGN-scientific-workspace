@@ -7,7 +7,7 @@ import {BindingContacts} from './binding-contacts';
 import {BindingOverlay,type BindingRunSource} from './binding-overlay';
 import {BindingOutputs} from './binding-outputs';
 
-import {BindingOverview} from './binding-overview';
+import {BindingOverview,seedEstimateLabel} from './binding-overview';
 import {BindingOptimization} from './binding-optimization';
 import {BindingJobs} from './binding-jobs';
 import {useBindingPreference} from './binding-preferences';
@@ -193,10 +193,10 @@ export function BindingWorkspace({base,study,t,en}:{base:string;study:string;t:T
 }
 function ResultRows({values,t}:{values:Record<string,unknown>;t:Translate}){
   type Prediction={ligand_name?:string;molecule_label?:string;full_inchikey?:string;seed?:number;selected_index?:number;affinity?:{ic50_like_nm?:number;raw?:{affinity_pred_value?:number;affinity_probability_binary?:number}};display_iptm?:number|null;adapter?:string};
-  type Summary={full_inchikey:string;valid_seed_count:number;median_ic50_like_nm:number|null;minimum_ic50_like_nm:number|null;maximum_ic50_like_nm:number|null};
+  type Summary={full_inchikey:string;valid_seed_count:number;seeds:number[];median_ic50_like_nm:number|null;minimum_ic50_like_nm:number|null;maximum_ic50_like_nm:number|null};
   const runs=(values.runs||[]) as Prediction[],summaries=(values.summaries||[]) as Summary[];
   const format=(n:number|null|undefined)=>typeof n==='number'?Number(n.toPrecision(6)).toString():'—';
-  return <div>{summaries.length>0&&<table><caption>{t('按有效 Seed 汇总','Summary by valid seed')}</caption><thead><tr><th>{t('分子','Molecule')}</th><th>n</th><th>{t('中位数','Median')} (nM)</th><th>{t('范围','Range')} (nM)</th></tr></thead><tbody>{summaries.map((s,i)=><tr key={i}><td>{runs.find(r=>r.full_inchikey===s.full_inchikey)?.ligand_name||s.full_inchikey}</td><td>{s.valid_seed_count}</td><td>{format(s.median_ic50_like_nm)}</td><td>{format(s.minimum_ic50_like_nm)} – {format(s.maximum_ic50_like_nm)}</td></tr>)}</tbody></table>}
+  return <div>{summaries.length>0&&<table><caption>{t('按有效 Seed 汇总','Summary by valid seed')}</caption><thead><tr><th>{t('分子','Molecule')}</th><th>n</th><th>{t('预测 IC50-like','Predicted IC50-like')} (nM)</th></tr></thead><tbody>{summaries.map((s,i)=><tr key={i}><td>{runs.find(r=>r.full_inchikey===s.full_inchikey)?.ligand_name||s.full_inchikey}</td><td>{s.valid_seed_count}</td><td>{format(s.median_ic50_like_nm)} · {seedEstimateLabel(s,t)}{s.valid_seed_count>=2&&<small> ({format(s.minimum_ic50_like_nm)}–{format(s.maximum_ic50_like_nm)} nM)</small>}</td></tr>)}</tbody></table>}
     {runs.length>0&&<table><caption>{t('各次预测及选中样本','Prediction runs and selected samples')}</caption><thead><tr><th>{t('分子','Molecule')}</th><th>Seed</th><th>{t('亲和力样本','Affinity sample')}</th><th>{t('模型原始输出','Raw model output')}</th><th>IC50-like (nM)</th><th>{t('结合概率','Binder probability')}</th><th>iPTM</th></tr></thead><tbody>{runs.map((r,i)=><tr key={i}><td>{r.ligand_name||r.molecule_label}</td><td>{r.seed??'—'}</td><td>{r.selected_index??'—'}</td><td>{format(r.affinity?.raw?.affinity_pred_value)}</td><td>{format(r.affinity?.ic50_like_nm)}</td><td>{format(r.affinity?.raw?.affinity_probability_binary)}</td><td>{format(r.display_iptm)}</td></tr>)}</tbody></table>}
     {Object.entries(values).filter(([k,v])=>Array.isArray(v)&&!['runs','summaries'].includes(k)).map(([key,value])=><details key={key} open={key==='conflicts'&&(value as unknown[]).length>0}><summary>{key} ({(value as unknown[]).length})</summary><pre>{JSON.stringify(value,null,2)}</pre></details>)}
     <details><summary>{t('完整来源与校验记录','Full provenance and validation')}</summary><pre>{JSON.stringify(values,null,2)}</pre></details></div>;

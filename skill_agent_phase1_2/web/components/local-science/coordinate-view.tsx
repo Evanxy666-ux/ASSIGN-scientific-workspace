@@ -2,7 +2,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {getFile} from './api-client';
 import type {Translate} from './science-types';
-import type {Mode,MolRuntime,View} from './mol-runtime';
+import type {Mode,MolRuntime,NativeViewScope,View} from './mol-runtime';
 import viewerPackage from 'molstar/package.json';
 import './mol-view.css';
 
@@ -24,19 +24,20 @@ async function verifiedText(path:string,hash:string){
   if(bytes.byteLength>16*1024*1024||await digestHex(bytes)!==hash)throw Error('Structure size or digest check failed');
   return new TextDecoder('utf-8',{fatal:true}).decode(bytes);
 }
-type Props={cameraKey?:string;path:string;expected:string;t:Translate;links?:ContactLine[];residues?:number[];active?:number|null;auto?:boolean;sites?:ResidueSite[];selected?:ResidueSite;coordinates?:{path:string;sha:string};evidence?:ViewEvidence;compact?:boolean};
+type Props={cameraKey?:string;nativeScope?:NativeViewScope;externalDownload?:boolean;path:string;expected:string;t:Translate;links?:ContactLine[];residues?:number[];active?:number|null;auto?:boolean;sites?:ResidueSite[];selected?:ResidueSite;coordinates?:{path:string;sha:string};evidence?:ViewEvidence;compact?:boolean};
 export function CoordinateView(props:Props){
   return <BoundViewer key={[props.path,props.expected,props.coordinates?.sha].join(':')} {...props}/>;
 }
-function BoundViewer({cameraKey,path,expected,t,links=noLinks,active=null,auto=false,selected,coordinates,evidence,compact}:Props){
+function BoundViewer({cameraKey,nativeScope,externalDownload,path,expected,t,links=noLinks,active=null,auto=false,selected,coordinates,evidence,compact}:Props){
   const [requested,setRequested]=useState(auto),[revision,retry]=useState(0);
   const [run,setRun]=useState<MolRuntime|null>(null),[error,setError]=useState(''),[problem,setProblem]=useState('');
   const [mode,setMode]=useState<Mode>('cartoon'),[surface,setSurface]=useState(false),[show,setShow]=useState(true),[view,setView]=useState<View>('whole');
+  const [showProtein,setShowProtein]=useState(true),[showLigand,setShowLigand]=useState(true);
   const [receipt,setReceipt]=useState<Record<string,unknown>|null>(null),[busy,setBusy]=useState(false);
   const host=useRef<HTMLDivElement>(null),canvas=useRef<HTMLCanvasElement>(null),current=useRef<MolRuntime|null>(null);
   const queue=useRef<Promise<void>>(Promise.resolve());
   const selection=selected?JSON.stringify(selected):'',lines=JSON.stringify(links);
-  const captureScope=JSON.stringify([path,expected,coordinates?.sha,evidence,selection,active,lines,show,mode,surface,view]);
+  const captureScope=JSON.stringify([path,expected,coordinates?.sha,evidence,selection,active,lines,show,showProtein,showLigand,mode,surface,view]);
   const captureScopeRef=useRef(captureScope);
   useEffect(()=>{captureScopeRef.current=captureScope;setReceipt(null);},[captureScope]);
   const cifPath=coordinates?.path,cifSha=coordinates?.sha;
@@ -46,16 +47,16 @@ function BoundViewer({cameraKey,path,expected,t,links=noLinks,active=null,auto=f
     if(requested)void(async()=>{
       const [mod,pdb,cif]=await Promise.all([import('./mol-runtime'),verifiedText(path,expected),cifPath&&cifSha?verifiedText(cifPath,cifSha):Promise.resolve(null)]);
       if(ctl.signal.aborted||!canvas.current||!host.current)return;
-      instance=await mod.startViewer(canvas.current,host.current,cif??pdb,pdb,!!cif,evidence?.label||'Protein–ligand complex',ctl.signal,cameraKey);
+      instance=await mod.startViewer(canvas.current,host.current,cif??pdb,nativeScope??pdb,!!cif||!!nativeScope,evidence?.label||'Protein–ligand complex',ctl.signal,cameraKey);
       if(ctl.signal.aborted){instance.close();return;}current.current=instance;setRun(instance);
     })().catch(e=>{if(!ctl.signal.aborted)setError(e instanceof Error?e.message:'Structure unavailable');});
     return()=>{ctl.abort();current.current=null;instance?.close();};
-  },[path,expected,cifPath,cifSha,requested,revision,evidence?.label,cameraKey]);
+  },[path,expected,cifPath,cifSha,requested,revision,evidence?.label,cameraKey,nativeScope]);
   function command(fn:(r:MolRuntime)=>Promise<void>){
     const r=current.current;if(!r)return;
     queue.current=queue.current.catch(()=>{}).then(async()=>{if(current.current===r)await fn(r);}).catch(()=>{if(current.current===r)setProblem(t('视图更新失败。','View update failed.'));});
   }
-  useEffect(()=>{if(run)command(r=>r.display(mode,surface));},[run,mode,surface]);
+  useEffect(()=>{if(run)command(r=>r.display(mode,surface,showProtein,showLigand));},[run,mode,surface,showProtein,showLigand]);
   useEffect(()=>{if(run)command(r=>r.contacts(show?JSON.parse(lines):[]));},[run,show,lines]);
   useEffect(()=>{if(run){const s=selection?JSON.parse(selection):undefined;const serial=active===null?undefined:(JSON.parse(lines) as ContactLine[]).find(l=>l.canonical_position===active)?.protein_serial;command(r=>r.select(s,serial));if(s||serial)setView('residue');}},[run,selection,active,lines]);
   const focus=(v:View)=>{if(run){run.focus(v);setView(v);}};
@@ -65,7 +66,7 @@ function BoundViewer({cameraKey,path,expected,t,links=noLinks,active=null,auto=f
       await queue.current;
       const {uri,width,height,camera}=await run.png(),raw=atob(uri.split(',')[1]),bytes=Uint8Array.from(raw,c=>c.charCodeAt(0)),sha=await digestHex(bytes.buffer);
       if(current.current!==run||captureScopeRef.current!==captureScope)return;
-      const meta={...evidence,resource:path,structure_sha256:cifSha||expected,scope_sha256:expected,ligand_instance:run.ligandIdentity,model:1,renderer:'Mol* '+viewerPackage.version,secondary_structure_source:run.secondarySource,view,representation:mode,surface,contact_lines:show?links:[],selected_residue:selected||null,canonical_position:active??selected?.canonical_position??null,camera,width,height,png_sha256:sha,utc:new Date().toISOString(),alignment:'none'};
+      const meta={...evidence,resource:path,structure_sha256:cifSha||expected,scope_sha256:expected,ligand_instance:run.ligandIdentity,model:nativeScope?.model??1,renderer:'Mol* '+viewerPackage.version,secondary_structure_source:run.secondarySource,view,representation:mode,surface,show_protein:showProtein,show_ligand:showLigand,contact_lines:show?links:[],selected_residue:selected||null,canonical_position:active??selected?.canonical_position??null,camera,width,height,png_sha256:sha,utc:new Date().toISOString(),alignment:'none'};
       setReceipt(meta);downloadFile(new Blob([bytes],{type:'image/png'}),'ASSIGN-'+(evidence?.molecule||'complex')+'-'+view+'-'+sha.slice(0,10)+'.png');
     }catch(e){if(current.current===run)setProblem(e instanceof Error?e.message:'Export failed');}
     finally{if(current.current===run)setBusy(false);}
@@ -84,11 +85,13 @@ function BoundViewer({cameraKey,path,expected,t,links=noLinks,active=null,auto=f
       <button type="button" onClick={()=>focus('ligand')}>{t('配体','Ligand')}</button>
       <select aria-label={t('蛋白表示','Protein representation')} value={mode} onChange={e=>setMode(e.target.value as Mode)}><option value="cartoon">Cartoon</option><option value="ball-and-stick">Ball &amp; stick</option><option value="backbone">Backbone</option></select>
       <select aria-label={t('聚焦链','Focus chain')} value="" onChange={e=>run?.focusChain(e.target.value)}><option value="">{t('链','Chain')}</option>{run?.chains.map(c=><option key={c} value={c}>{c||'∅'}</option>)}</select>
+      <label><input type="checkbox" checked={showProtein} onChange={e=>setShowProtein(e.target.checked)}/>{t('受体','Receptor')}</label>
+      <label><input type="checkbox" checked={showLigand} onChange={e=>setShowLigand(e.target.checked)}/>{t('配体显隐','Show ligand')}</label>
       <label><input type="checkbox" checked={surface} onChange={e=>setSurface(e.target.checked)}/>{t('表面','Surface')}</label>
       {links.length>0&&<label><input type="checkbox" checked={show} onChange={e=>setShow(e.target.checked)}/>{t('接触线','Contacts')}</label>}
       <button type="button" onClick={()=>void capture()}>{t('导出 PNG','Export PNG')}</button>
     </fieldset>
-    {error&&path.startsWith('/researches/')&&<a download href={'/api/v1'+(cifPath||path)}>{t('下载结构','Download structure')}</a>}
+    {!externalDownload&&error&&path.startsWith('/researches/')&&<a download href={'/api/v1'+(cifPath||path)}>{t('下载结构','Download structure')}</a>}
     {receipt&&<button type="button" onClick={()=>downloadJson(receipt,'ASSIGN-figure-'+String(receipt.png_sha256).slice(0,12)+'.json')}>{t('下载图件来源','Download figure manifest')}</button>}
     {problem&&<p role="alert">{problem}</p>}</>}
   </section>;

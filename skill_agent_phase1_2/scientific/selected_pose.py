@@ -5,12 +5,10 @@ from .contracts import ScientificError, digest, file_hash, is_sha256
 from .residue_mapping import structure_key, validate_mapping
 
 
-def bound_iptm(run, *, preview=False):
-    """Read the confidence of the bound sample without choosing a new pose."""
-    confidence = run.get("confidence") or {}
+def bound_structure_confidence(run, *, preview=False):
+    """Return only the native confidence record matching the bound structure sample."""
     if run.get("confidence_scope") != "STRUCTURE_STAGE_SAMPLE":
-        return confidence.get("selected_iptm")
-
+        return {}
     poses = run.get("poses") or []
     pose_id = run.get("pose_id")
     if pose_id:
@@ -19,13 +17,20 @@ def bound_iptm(run, *, preview=False):
         # Import previews have an output sample, but no registered pose ID yet.
         matches = poses
     else:
-        return None
+        return {}
     if len(matches) != 1 or matches[0].get("layer") != "STRUCTURE_STAGE":
-        return None
+        return {}
     index = matches[0].get("sample_index")
     if type(index) is not int or index < 0:
-        return None
-    return (confidence.get(str(index)) or {}).get("iptm")
+        return {}
+    return (run.get("confidence") or {}).get(str(index)) or {}
+
+
+def bound_iptm(run, *, preview=False):
+    """Read the confidence of the bound sample without choosing a new pose."""
+    if run.get("confidence_scope") == "STRUCTURE_STAGE_SAMPLE":
+        return bound_structure_confidence(run, preview=preview).get("iptm")
+    return (run.get("confidence") or {}).get("selected_iptm")
 
 
 def select_sample(samples, best_idx, *, expected_count=5):

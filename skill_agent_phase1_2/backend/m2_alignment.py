@@ -126,7 +126,15 @@ def inputs(c,rid):
     items=[]
     for row in records(c,rid,contact.POSE):
         try:
-            items.append({**display_input(source(c,rid,row["id"],study)), "source_type": row.get("source_type")})
+            member = source(c, rid, row["id"], study)
+            view = {**display_input(member), "source_type": row.get("source_type")}
+            if view["source_type"] == "M2_STANDARD_BOLTZ":
+                # This read projection is outside the scientific frame identity and cache key.
+                sites = [[r["chain"], r["auth_seq_id"], r["insertion_code"]]
+                         for r in member["mapping"] if r["auth_seq_id"] is not None]
+                view["native_view_scope"] = {"model": member["model"], "ligand": member["ligand"],
+                                             "receptor_sites": sites}
+            items.append(view)
         except HTTPException as exc:
             if exc.status_code!=422:
                 raise
