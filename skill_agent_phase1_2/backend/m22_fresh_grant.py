@@ -1,6 +1,6 @@
 """Operator-pinned Fresh validation, independent of historical validation reservations."""
 from datetime import datetime, timezone
-from hashlib import sha256
+from hashlib import sha1, sha256
 import json
 from io import BytesIO
 from zipfile import ZipFile
@@ -44,6 +44,55 @@ ANALYSIS_SCHEMA = "assign.m22.fresh-grant.v3"
 ANALYSIS_PHASE = "ANALYSIS_ONLY"
 
 
+def _operator_proof(variable, expected):
+    path = Path(os.environ.get(variable, ""))
+    require(path.is_absolute(), "FRESH_ANALYSIS_EVIDENCE_REQUIRED")
+    try:
+        with path.open("rb") as f:
+            raw = f.read(16385)
+        require(len(raw) <= 16384 and sha256(raw).hexdigest() == expected,
+                "FRESH_ANALYSIS_EVIDENCE_CHANGED")
+        return json.loads(raw)
+    except (OSError, ValueError, TypeError) as exc:
+        raise HTTPException(403, "FRESH_ANALYSIS_EVIDENCE_INVALID") from exc
+
+
+def checked_repair_release(g, review, deployed):
+    """An operator can attest a scoped candidate repair without replacing an active grant."""
+    pin = os.environ.get("ASSIGN_M22_STAGE58_REPAIR_SHA256", "")
+    require(SHA.fullmatch(pin), "FRESH_ANALYSIS_U1_RELEASE_BINDING")
+    evidence = _operator_proof("ASSIGN_M22_STAGE58_REPAIR_FILE", pin)
+    require(g["environment"] == "candidate" and g["phase"] == ANALYSIS_PHASE
+            and evidence.get("schema") == "assign.stage58.same-grant-repair.v1"
+            and evidence.get("decision") == "APPROVE_SAME_GRANT_CANDIDATE"
+            and evidence.get("source_commit") == review["deployed_commit"]
+            and evidence.get("release_commit") == deployed
+            and evidence.get("grant_sha256") == g["sha256"]
+            and evidence.get("u1_review_sha256") == g["analysis_binding"]["ui_review_sha256"]
+            and all(SHA.fullmatch(evidence.get(k) or "") for k in
+                    ("prestart_audit_sha256", "regression_sha256", "independent_review_sha256")),
+            "FRESH_ANALYSIS_REPAIR_RELEASE_BINDING")
+    original = _operator_proof("ASSIGN_M22_STAGE58_ORIGINAL_COMPARISON_FILE",
+                               review["source_comparison_sha256"])
+    protected = original.get("protected_u1_git_blobs")
+    require(original.get("deployed_commit") == review["deployed_commit"]
+            and original.get("tested_commit") == review["tested_commit"]
+            and isinstance(protected, dict) and protected
+            and evidence.get("protected_u1_git_blobs") == protected,
+            "FRESH_ANALYSIS_REPAIR_UI_CHANGED")
+    return protected
+
+
+def verify_repair_ui_files(root, protected):
+    """At startup compare the deployed bytes to the U1 Git blob inventory."""
+    for relative, expected in protected.items():
+        path = (root / relative).resolve()
+        require(path.is_relative_to(root) and path.is_file(), "FRESH_REPAIR_UI_SOURCE_MISSING")
+        data = path.read_bytes()
+        header = f"blob {len(data)}".encode("ascii") + bytes([0])
+        require(sha1(header + data).hexdigest() == expected, "FRESH_REPAIR_UI_SOURCE_CHANGED")
+
+
 def analysis_evidence(g):
     """Read operator-pinned evidence only. No upload-supplied file paths are followed."""
     binding = g["analysis_binding"]
@@ -54,16 +103,8 @@ def analysis_evidence(g):
                                                "result_members_sha256", "result_transfer_sha256")),
             "FRESH_ANALYSIS_PREDECESSOR_MISMATCH")
     def read_proof(variable, digest_key):
-        path = Path(os.environ.get(variable, ""))
-        require(path.is_absolute(), "FRESH_ANALYSIS_EVIDENCE_REQUIRED")
-        try:
-            with path.open("rb") as f:
-                raw = f.read(16385)
-            require(len(raw) <= 16384 and sha256(raw).hexdigest() == binding[digest_key],
-                    "FRESH_ANALYSIS_EVIDENCE_CHANGED")
-            return json.loads(raw)
-        except (OSError, ValueError, TypeError) as exc:
-            raise HTTPException(403, "FRESH_ANALYSIS_EVIDENCE_INVALID") from exc
+        return _operator_proof(variable, binding[digest_key])
+
     source = read_proof("ASSIGN_M22_STAGE5_PINSET_FILE", "stage5_pinset_sha256")
     user = read_proof("ASSIGN_M22_STAGE58_U1_FILE", "u1_sha256")
     approval = read_proof("ASSIGN_M22_STAGE58_APPROVAL_FILE", "approval_sha256")
@@ -92,15 +133,18 @@ def analysis_evidence(g):
     require(re.fullmatch(r"[0-9a-f]{40}", deployed or "")
             and review.get("schema") == "assign.stage58.ui-compatibility.v1" and review.get("status") == "PASS"
             and review.get("u1_sha256") == binding["u1_sha256"] and review.get("candidate_web") == 35770
-            and review.get("tested_commit") == tested and review.get("deployed_commit") == deployed
+            and review.get("tested_commit") == tested and re.fullmatch(r"[0-9a-f]{40}", review.get("deployed_commit") or "")
             and review.get("disposition") in {"TESTED_SAME_BUILD", "PROTECTED_UI_BLOBS_IDENTICAL"}
-            and (review["disposition"] != "TESTED_SAME_BUILD" or tested == deployed)
+            and (review["disposition"] != "TESTED_SAME_BUILD" or tested == review["deployed_commit"])
             and SHA.fullmatch(review.get("source_comparison_sha256") or ""),
             "FRESH_ANALYSIS_U1_RELEASE_BINDING")
+    repair = review["deployed_commit"] != deployed
+    protected = checked_repair_release(g, review, deployed) if repair else None
     observed = datetime.fromisoformat(user["accepted_at"])
     require(observed.tzinfo is not None and datetime.fromisoformat(binding["approved_at"]) <= observed
             <= datetime.now(timezone.utc) and observed < datetime.fromisoformat(g["expires_at"]),
             "FRESH_ANALYSIS_U1_TIME_INVALID")
+    return protected
 
 
 def checked_revision(data, expected):
@@ -198,7 +242,9 @@ def active(*, check_time=True):
             and os.environ.get("ASSIGN_DISCOVERY_RECOVER_ON_START") == "0", "FRESH_VALIDATION_PROFILE_REQUIRED")
     if g["phase"] == ANALYSIS_PHASE:
         try:
-            analysis_evidence(g)
+            protected = analysis_evidence(g)
+            if protected:
+                g["_repair_ui_blobs"] = protected
         except (KeyError, TypeError, ValueError, AttributeError) as exc:
             raise HTTPException(403, "FRESH_ANALYSIS_EVIDENCE_INVALID") from exc
         if check_time:
@@ -226,6 +272,10 @@ def activate(db):
                 and urlparse(db.settings.origin).port == web and db.settings.api_host == f"127.0.0.1:{api}",
                 "FRESH_ENVIRONMENT_MISMATCH")
         current = rows[-1]["metadata"] if rows else None
+        if g.get("_repair_ui_blobs"):
+            require(current and current["phase"] == ANALYSIS_PHASE and current["grant_sha256"] == g["sha256"],
+                    "FRESH_REPAIR_EXISTING_DEPLOYMENT_REQUIRED")
+            verify_repair_ui_files(Path(__file__).resolve().parents[2], g["_repair_ui_blobs"])
         if current and current["grant_sha256"] == g["sha256"]:
             return
         scope = digest({k:g[k] for k in IDENTITY})
