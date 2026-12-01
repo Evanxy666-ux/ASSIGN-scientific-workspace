@@ -1,7 +1,8 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
 import type {Translate} from './science-types';
-import {metric} from './science-types';
+import {filePayload,metric} from './science-types';
+import {compactReportPng,reportPngByteLimit} from '../../lib/report-png';
 import {get,getFile,post} from './api-client';
 import {CoordinateView,digestHex,downloadFile,downloadJson} from './coordinate-view';
 import type {NativeViewScope,OverlayRuntime,OverlayVisibility} from './mol-runtime';
@@ -103,14 +104,17 @@ function Viewer({root,frame,t}:{root:string;frame:Frame;t:Translate}){
     try{
       await queue.current;const {uri,camera}=await rt.png();
       if(current.current!==rt)return;
-      const encoded=uri.split(',')[1],bytes=Uint8Array.from(atob(encoded),s=>s.charCodeAt(0));
-      const sha=await digestHex(bytes.buffer);
+      const originalEncoding=uri.split(',')[1],source=Uint8Array.from(atob(originalEncoding),s=>s.charCodeAt(0)).buffer;
+      const bytes=await compactReportPng(source);
+      if(saveToReport&&bytes.byteLength>reportPngByteLimit)throw new Error(t('无损图件仍超出保存上限，可导出高清 PNG。','The lossless figure exceeds the save limit. Export the high-resolution PNG.'));
+      const sha=await digestHex(bytes);
       const receipt={frame_id:frame.id,view,camera,png_sha256:sha,coordinates:frame.coordinates,renderer:'Mol* '+molstar.version,visibility,
-        selected_position:active?Number(active):null,width:3200,height:2500,metrics_sha256:frame.metrics_sha256};
+        selected_position:active?Number(active):null,width:3200,height:2500,metrics_sha256:frame.metrics_sha256,
+        ...(source===bytes?{}:{source_png_sha256:await digestHex(source),encoding:'lossless-deflate'})};
       if(current.current!==rt)return;
       if(saveToReport){
         const result=await post<{id:string}>(root+'/alignments/'+frame.id+'/figures',{
-          view,png_base64:encoded,png_sha256:sha,coordinates:frame.coordinates,renderer:receipt.renderer,
+          view,png_base64:source===bytes?originalEncoding:await filePayload(new File([bytes],'frame.png')),png_sha256:sha,coordinates:frame.coordinates,renderer:receipt.renderer,
           camera,visibility,selected_position:receipt.selected_position
         },crypto.randomUUID());
         if(current.current!==rt)return;
