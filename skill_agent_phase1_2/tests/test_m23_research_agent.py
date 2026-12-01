@@ -186,7 +186,12 @@ def test_real_pg_atomic_budget_recovery_revocation_and_scope(tmp_path,monkeypatc
     final=core.create(db,B,DOC,"create-after")
     def lost(*args):raise TimeoutError("synthetic")
     monkeypatch.setattr(pol,"call_provider",lost)
-    assert core.step(db,None,fake,B,final["id"],"unknown-01")["status"]=="RECONCILE"
+    unknown=core.step(db,None,fake,B,final["id"],"unknown-01")
+    assert unknown["status"]=="RECONCILE"
+    unknown_call,=unknown["invocations"]
+    assert unknown_call["state"]=="UNKNOWN" and unknown_call["usage"] is None
+    assert unknown_call["unsettled_reserved_tokens"]==pol.TOKEN_RESERVE
+    assert unknown_call["unsettled_reserved_micro_CNY"]==pol.MICRO_YUAN_RESERVE
     with pytest.raises(HTTPException):core.step(db,None,fake,B,final["id"],"unknown-02")
     with core.audit(cfg,False) as c:
         assert c.execute("select count(*) n from m23_agent_run").fetchone()["n"]==3
@@ -221,3 +226,63 @@ def test_expiry_between_intent_and_dispatch(tmp_path,monkeypatch,cluster):
     with core.audit(settings,False) as c:
         row=c.execute("SELECT state,reserve_micro_cny,reserve_tokens FROM m23_agent_invocation").fetchone()
     assert row=={"state":"CANCELLED_BEFORE_SEND","reserve_micro_cny":0,"reserve_tokens":0}
+
+
+@pytest.mark.parametrize(("value","category"),[
+    (["hidden"], "OBJECT_REQUIRED"),
+    ({"action":"never-expose-value"}, "UNSUPPORTED_ACTION"),
+    ({"action":"TOOL","secret-field":123}, "UNEXPECTED_FIELDS"),
+    ({"action":"TOOL","summary":"x"}, "MISSING_FIELDS"),
+    ({"action":"TOOL","tool":"run_sources","arguments":{},"summary":"x"*601}, "INVALID_SUMMARY"),
+    ({"action":"TOOL","tool":"run_sources","arguments":"hidden","summary":"x"}, "INVALID_TOOL_FIELD_TYPES"),
+    ({"action":"COMPLETE","summary":"x","evidence_ids":["foreign"]}, "INVALID_EVIDENCE_REFERENCES"),
+])
+def test_rejected_decision_shape_never_discloses_values(value,category):
+    state={"evidence":[],"receipts":[],"inventory":{"runs":1,"known_seeds":1}}
+    with pytest.raises(HTTPException) as caught:pol.decision(value,state)
+    assert pol.decision_issue(value,caught.value.detail)=={
+        "shape":"array" if isinstance(value,list) else "object", "category":category}
+
+
+def test_rejected_invocation_accounting_survives_reopen_with_strict_scope(tmp_path,monkeypatch,cluster):
+    stem,port=cluster
+    name="m23_synthetic_invalid_decision"
+    with psycopg.connect(stem+"postgres",autocommit=True) as c:
+        c.execute(psycopg.sql.SQL("CREATE DATABASE {}").format(psycopg.sql.Identifier(name)))
+    monkeypatch.setattr(pol,"AUDIT_DATABASE",name)
+    cfg,_,_=config_at(tmp_path,monkeypatch,port,stem+"before_data")
+    db=Database(cfg)
+    core.install_schema(cfg)
+    monkeypatch.setattr(evidence,"read_tool",lambda *args:("TEST",{"runs":1,"known_seeds":1}))
+    monkeypatch.setattr(pol,"provider_probe",lambda *_:{"model":"TEST_DOUBLE"})
+    sample={"model":pol.official.MODEL_ID,"usage":{"prompt_tokens":50,"completion_tokens":13,"total_tokens":63},
+            "choices":[{"finish_reason":"stop","message":{"content":json.dumps(
+                {"action":"TOOL","summary":"private synthetic text","private-unexpected-key":True})}}]}
+    calls=[]
+    def fixture_call(*args):
+        calls.append(1)
+        return sample
+    monkeypatch.setattr(pol,"call_provider",fixture_call)
+    initial=core.create(db,A,DOC,"test-create-001")
+    assert initial["invocations"]==[] and initial["decision_issue"] is None
+    state=core.step(db,None,SimpleNamespace(cookies={}),A,initial["id"],"test-step-001")
+    assert state["status"]=="BLOCKED" and state["reason"]=="AGENT_DECISION_INVALID" and state["decisions"]==[]
+    assert state["decision_issue"]=={"shape":"object","category":"UNEXPECTED_FIELDS"}
+    get=next(r.endpoint for r in core.router(db,None).routes if r.name=="get")
+    reopened=get(A,state["id"])
+    call,=reopened["invocations"]
+    assert call["ordinal"]==1 and call["state"]=="ACCOUNTED" and len(call["response_sha256"])==64
+    assert call["usage"]=={"input_tokens":50,"output_tokens":13,"conservative_cost_micro_CNY":801}
+    assert call["unsettled_reserved_tokens"]==0 and call["unsettled_reserved_micro_CNY"]==0
+    assert reopened["checkpoint"]==3 and reopened["invocations"]==state["invocations"]
+    with pytest.raises(HTTPException,match="RUN_NOT_FOUND"):get(B,state["id"])
+    with core.audit(cfg,False) as c:
+        record=c.execute("select record from m23_agent_event where run_id=%s and action='VERIFY'",(state["id"],)).fetchone()["record"]
+    assert record["decision_issue"]==state["decision_issue"] and record["usage"]==call["usage"]
+    assert "private" not in json.dumps([record,state],ensure_ascii=False)
+    # A pre-upgrade BLOCKED row has no shape information, but the original invocation already has its usage.
+    with core.audit(cfg) as c:
+        c.execute("update m23_agent_run set state=state-'decision_issue' where id=%s",(state["id"],))
+    legacy=get(A,state["id"])
+    assert legacy["decision_issue"] is None and legacy["invocations"]==state["invocations"]
+    assert len(calls)==1

@@ -78,6 +78,27 @@ def load(c,rid,aid,view,pin):
 
 def public(c,state):
     value={k:v for k,v in state.items() if k!="pending"}
+    # A billed invocation can finish without an accepted decision. Scope its receipt to this run.
+    rows = c.execute("""
+        SELECT i.id::text, i.ordinal, i.state, i.response_sha AS response_sha256,
+               i.accounting->'input_tokens' AS input_tokens, i.accounting->'output_tokens' AS output_tokens,
+               i.accounting->'conservative_cost_micro_CNY' AS cost,
+               i.reserve_tokens, i.reserve_micro_cny
+          FROM m23_agent_invocation i JOIN m23_agent_run r ON r.id=i.run_id AND r.campaign=i.campaign
+         WHERE r.id=%s AND r.research_id=%s AND r.view_name=%s AND r.campaign=%s ORDER BY i.ordinal
+        """, (state["id"],state["research_id"],state["view"],policy.CAMPAIGN)).fetchall()
+    value["invocations"] = []
+    value.setdefault("decision_issue", None)
+    for row in rows:
+        pending = row["state"] in {"INTENT","DISPATCHED","UNKNOWN"}
+        usage = None
+        if row["state"] == "ACCOUNTED" and all(type(row[k]) is int for k in ("input_tokens","output_tokens","cost")):
+            usage = {"input_tokens":row["input_tokens"], "output_tokens":row["output_tokens"],
+                     "conservative_cost_micro_CNY":row["cost"]}
+        value["invocations"].append({
+            "id":row["id"], "ordinal":row["ordinal"], "state":row["state"], "response_sha256":row["response_sha256"],
+            "usage":usage, "unsettled_reserved_tokens":row["reserve_tokens"] if pending else 0,
+            "unsettled_reserved_micro_CNY":row["reserve_micro_cny"] if pending else 0})
     prefix=f"/api/v1/researches/{state['research_id']}/cpu/research-agent/runs/{state['id']}/sources"
     value["evidence"]=[{**e,"href":prefix+"/"+e["id"]} for e in state["evidence"]]
     if state["status"]=="PLANNING":
@@ -205,8 +226,17 @@ def step(db,vault,request,rid,aid,key):
         try:
             choice=answer["choices"][0]
             policy.reject(choice["finish_reason"]=="stop","AGENT_DECISION_INCOMPLETE",409)
-            content=json.loads(choice["message"]["content"])
-            decision,ids=policy.decision(content,s)
+            try:
+                content=json.loads(choice["message"]["content"])
+            except (TypeError, json.JSONDecodeError) as invalid_content:
+                category="INVALID_JSON" if isinstance(invalid_content,json.JSONDecodeError) else "CONTENT_TYPE"
+                s["decision_issue"]={"shape":"unparsed","category":category}
+                raise
+            try:
+                decision,ids=policy.decision(content,s)
+            except HTTPException as rejection:
+                s["decision_issue"]=policy.decision_issue(content,rejection.detail)
+                raise
             s["decisions"].append({"action":decision["action"],"tool":decision.get("tool"),"summary":decision["summary"],
                                    "invocation_id":invocation,"usage":usage})
             if decision["action"]=="TOOL":
@@ -226,7 +256,10 @@ def step(db,vault,request,rid,aid,key):
                 s["status"]="BLOCKED";s["reason"]="AGENT_HUMAN_REVIEW"
         except (KeyError,IndexError,ValueError,TypeError,HTTPException) as ex:
             s["status"]="BLOCKED";s["reason"]=ex.detail if isinstance(ex,HTTPException) else "AGENT_RESPONSE_OR_EVIDENCE_INVALID"
+            if s["reason"]=="AGENT_DECISION_INCOMPLETE":
+                s["decision_issue"]={"shape":"unparsed","category":"RESPONSE_INCOMPLETE"}
         save(c,s,"VERIFY",{"status":s["status"],"response_sha":response_sha,"usage":usage,
+                           "decision_issue":s.get("decision_issue"),
                            "account_preflight":meta,"price_source":g["price_evidence_sha256"]})
         return public(c,s)
 

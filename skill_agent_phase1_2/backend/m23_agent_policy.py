@@ -159,6 +159,34 @@ def decision(content,state):
         raise HTTPException(422,"AGENT_DECISION_INVALID") from exc
 
 
+def decision_issue(content, reason):
+    """Describe only JSON types and contract rules. Never echo provider text or object keys."""
+    if not isinstance(content, dict):
+        types = {list:"array", str:"string", type(None):"null", bool:"boolean", int:"number", float:"number"}
+        return {"shape":types.get(type(content), "other"), "category":"OBJECT_REQUIRED"}
+    action = content.get("action")
+    if not isinstance(action, str) or action not in {"TOOL","COMPLETE","REVIEW"}:
+        category = "UNSUPPORTED_ACTION"
+    elif reason == "AGENT_TOOL_NOT_AUTHORIZED":
+        category = "TOOL_OR_ARGUMENTS_NOT_ALLOWED"
+    elif reason == "AGENT_CITATION_INVALID":
+        category = "INVALID_EVIDENCE_REFERENCES"
+    else:
+        fields = set(content) - {"evidence_ids"}
+        expected = {"action","summary","tool","arguments"} if action == "TOOL" else {"action","summary"}
+        if fields - expected:
+            category = "UNEXPECTED_FIELDS"
+        elif expected - fields:
+            category = "MISSING_FIELDS"
+        elif not isinstance(content["summary"], str) or not 1 <= len(content["summary"]) <= 600:
+            category = "INVALID_SUMMARY"
+        elif action == "TOOL" and (not isinstance(content["tool"],str) or not isinstance(content["arguments"],dict)):
+            category = "INVALID_TOOL_FIELD_TYPES"
+        else:
+            category = "STRUCTURED_DECISION_REJECTED"
+    return {"shape":"object", "category":category}
+
+
 def provider_probe(resolve):
     meta=official.OfficialMetadataClient(resolve).preflight()
     reject(meta["account_available"] and meta["model_available"] and
