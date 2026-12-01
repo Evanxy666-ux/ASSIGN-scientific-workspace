@@ -121,6 +121,8 @@ def create_app(settings=None):
     app.state.sessions = Sessions()
     from . import case_library, cpu_byok, cpu_syncraft_generation
     vault = cpu_byok.SessionVault(app.state.sessions)
+    from .m23_research_agent import router as research_agent_router
+    app.include_router(research_agent_router(db, vault))
     app.include_router(case_library.router())
     app.include_router(cpu_byok.router(vault))
     app.include_router(cpu_syncraft_generation.router(db, vault))
