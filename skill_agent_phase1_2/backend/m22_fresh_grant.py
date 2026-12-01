@@ -62,8 +62,10 @@ def checked_repair_release(g, review, deployed):
     pin = os.environ.get("ASSIGN_M22_STAGE58_REPAIR_SHA256", "")
     require(SHA.fullmatch(pin), "FRESH_ANALYSIS_U1_RELEASE_BINDING")
     evidence = _operator_proof("ASSIGN_M22_STAGE58_REPAIR_FILE", pin)
+    from . import m22_candidate_ui_revision
+    schema = evidence.get("schema")
     require(g["environment"] == "candidate" and g["phase"] == ANALYSIS_PHASE
-            and evidence.get("schema") == "assign.stage58.same-grant-repair.v1"
+            and schema in {"assign.stage58.same-grant-repair.v1", m22_candidate_ui_revision.SCHEMA}
             and evidence.get("decision") == "APPROVE_SAME_GRANT_CANDIDATE"
             and evidence.get("source_commit") == review["deployed_commit"]
             and evidence.get("release_commit") == deployed
@@ -80,6 +82,8 @@ def checked_repair_release(g, review, deployed):
             and isinstance(protected, dict) and protected
             and evidence.get("protected_u1_git_blobs") == protected,
             "FRESH_ANALYSIS_REPAIR_UI_CHANGED")
+    if schema == m22_candidate_ui_revision.SCHEMA:
+        return m22_candidate_ui_revision.verified_files(evidence, protected, g, deployed, _operator_proof, require)
     return protected
 
 
