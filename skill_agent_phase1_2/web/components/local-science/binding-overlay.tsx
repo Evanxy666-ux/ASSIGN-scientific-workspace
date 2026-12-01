@@ -6,6 +6,7 @@ import {get,getFile,post} from './api-client';
 import {CoordinateView,digestHex,downloadFile,downloadJson} from './coordinate-view';
 import type {NativeViewScope,OverlayRuntime,OverlayVisibility} from './mol-runtime';
 import {useBindingPreference} from './binding-preferences';
+import {savedFrameOptions} from '../../lib/saved-frame-options';
 import './binding-viewers.css';
 import molstar from 'molstar/package.json';
 
@@ -288,8 +289,7 @@ function Workspace({base,study,t,registryRevision,runs}:Props){
       <label>{t('显示','Display')} <select aria-label={t('显示','Display')} value={show} onChange={e=>{setShow(e.target.value);expandSide('');}}><option value="overlay">{t('共同坐标系','Shared coordinate frame')}</option><option value="separate">{t('独立并排','Independent views')}</option></select></label>
       <label>{t('已保存的坐标系','Saved frames')} <select aria-label={t('已保存的坐标系','Saved frames')} value={frame?frame.id+'|'+mode:''} onChange={e=>{const [id,fit]=e.target.value.split('|');chooseFrame(id,fit);}}>
         {!frame&&<option value="">{t('尚无匹配框架','No matching saved frame')}</option>}
-        {compatible.flatMap(f=>[<option value={f.id+'|'+f.mode} key={f.id}>{f.inputs[f.anchor_id]?.label} · {f.mode}</option>,
-          ...(f.domain_equivalence?[<option key={f.id+'/domain'} value={f.id+'|DOMAIN'}>{f.inputs[f.anchor_id]?.label} · DOMAIN</option>]:[])])}</select></label>
+        {savedFrameOptions(compatible).map(option=><option value={option.value} key={option.value}>{option.label}</option>)}</select></label>
       <button type="button" className="bp-fullscreen" aria-pressed={full} onClick={()=>void fullscreen()}>{full?t('退出全屏','Exit fullscreen'):t('全屏','Fullscreen')}</button>
     </div>
     {error&&<p role="alert">{error} <button onClick={()=>reload(v=>v+1)}>{t('重试','Retry')}</button></p>}
