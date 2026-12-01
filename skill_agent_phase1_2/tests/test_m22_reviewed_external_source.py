@@ -68,3 +68,30 @@ def test_separate_local_object_ids_and_ambiguous_matches():
             source.resolve_local(*args,wrong,g,m,ct)
     with pytest.raises(HTTPException):
         source.resolve_local(study,{parent["id"]:{**parent,"smiles":"other stereochemistry"}},[],g,m,ct)
+
+
+
+def test_local_browser_boundary_passes_only_the_exact_reviewed_source_action():
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from skill_agent_phase1_2.backend import security
+
+    g=source_grant()
+    app=FastAPI()
+    app.state.settings=SimpleNamespace(instance_mode="local-review",origin="http://127.0.0.1:39270",api_host="127.0.0.1:39271")
+    app.state.sessions=security.Sessions()
+    app.add_middleware(security.LocalBoundary)
+    route=f"/api/v1/researches/{g['research_id']}/cpu/binding-predictions/reviewed-source"
+    @app.post(route)
+    def fixture():
+        return {"reached":True}
+    session,csrf=app.state.sessions.issue()
+    with TestClient(app,base_url=app.state.settings.origin,client=("127.0.0.1",10001)) as client:
+        client.cookies.set(security.COOKIE,session)
+        with patch.object(fresh,"active",return_value=g):
+            assert client.post(route).json()["detail"]=="CSRF_TOKEN_REQUIRED"
+            assert client.post(route,headers={"x-csrf-token":csrf}).json()=={"reached":True}
+            assert client.post(route+"-other",headers={"x-csrf-token":csrf}).status_code==403
+        with patch.object(fresh,"active",return_value=grant()):
+            assert client.post(route,headers={"x-csrf-token":csrf}).status_code==403
