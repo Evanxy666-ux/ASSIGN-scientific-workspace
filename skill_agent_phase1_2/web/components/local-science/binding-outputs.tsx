@@ -6,7 +6,7 @@ import type {Translate} from './science-types';
 import {useBindingPreference} from './binding-preferences';
 
 type Figure={title:string;caption:string;hashes:Record<string,string>};
-type Snapshot={id:string;run_count:number;figure_count:number;snapshot_sha256:string;figures:Record<string,Figure>;version:string;recovered_figures?:Record<string,Figure>};
+type Snapshot={id:string;run_count:number;figure_count:number;snapshot_sha256:string;figures:Record<string,Figure>;version:string;recovered_figures?:Record<string,Figure>;recovered_template_version?:string};
 type Run={id:string;ligand_name:string;seed:number|null;external_job_id:string;adapter:string;poses?:{pose_id:string}[]};
 type Frame={id:string;mode:string;anchor_id:string;region_source?:string;inputs:Record<string,{label:string}>;coordinates:Record<string,string>};
 type Props={base:string;study:string;t:Translate;en:boolean};
@@ -19,7 +19,7 @@ export function BindingOutputs({base,study,t,en}:Props){
   const [frames,setFrames]=useState<Frame[]>([]),[refs,setRefs]=useState<string[]>([]),[mixedFrame,setMixedFrame]=useState('');
   const [dualRequired,setDualRequired]=useState(false),[secondId,setSecondId]=useState('');
   const [proof,setProof]=useState<{selection:string;digest:string;plip:{native:{state:string};experimental:{status:string}}}|null>(null);
-  const [revision,setRevision]=useState(1),[renderReason,setRenderReason]=useState('LAYOUT');
+  const [revisionChoice,setRevisionChoice]=useState<{id:string;value:number}|null>(null),[renderReason,setRenderReason]=useState('LAYOUT');
   const [error,setError]=useState<unknown>(null),[busy,setBusy]=useState(false);
   const action=useRef<AbortController|null>(null);
   const refresh=useCallback(async(signal:AbortSignal)=>{
@@ -38,7 +38,7 @@ export function BindingOutputs({base,study,t,en}:Props){
   },[root,base]);
   useEffect(()=>{
     const controller=new AbortController();
-    setProof(null);setSecondId('');setRevision(1);setDualRequired(false);setItems([]);setRuns([]);setMembers([]);setMixedFrame('');setFrames([]);setRefs([]);setOpened('');setReady(false);setError(null);setBusy(false);
+    setProof(null);setSecondId('');setRevisionChoice(null);setDualRequired(false);setItems([]);setRuns([]);setMembers([]);setMixedFrame('');setFrames([]);setRefs([]);setOpened('');setReady(false);setError(null);setBusy(false);
     refresh(controller.signal).catch(e=>{if(!controller.signal.aborted)setError(e);});
     return ()=>{controller.abort();action.current?.abort();};
   },[study,refresh]);
@@ -80,7 +80,7 @@ export function BindingOutputs({base,study,t,en}:Props){
     finally{if(action.current===controller){action.current=null;if(!controller.signal.aborted)setBusy(false);}}
   }
   const selected=choice||items[0]?.id||'',view=items.find(s=>s.id===selected);
-  const useRevision=view?.recovered_figures?revision:1;
+  const useRevision=view?.recovered_figures?(revisionChoice?.id===view.id?revisionChoice.value:2):1;
   const gallery=(useRevision===2?view?.recovered_figures:view?.figures)??{};
   const href='/api/v1'+root+'/'+selected,fmtList=['pdf','html'] as const;
   async function recover(){
@@ -89,7 +89,7 @@ export function BindingOutputs({base,study,t,en}:Props){
     try{
       await post(root+'/'+view.id+'/render-recovery',{reason:renderReason},crypto.randomUUID(),controller.signal);
       await refresh(controller.signal);
-      if(!controller.signal.aborted)setRevision(2);
+      if(!controller.signal.aborted)setRevisionChoice({id:view.id,value:2});
     }catch(e){if(!controller.signal.aborted)setError(e);}
     finally{if(action.current===controller){action.current=null;if(!controller.signal.aborted)setBusy(false);}}
   }
@@ -105,7 +105,7 @@ export function BindingOutputs({base,study,t,en}:Props){
         {!view&&<option value="">{t('选择已保存快照','Select saved snapshot')}</option>}
         {items.map(s=><option key={s.id} value={s.id}>{s.snapshot_sha256.slice(0,12)} · {s.run_count} {t('个任务','runs')}</option>)}</select></label>:null}
     {view&&<>
-      {view.recovered_figures&&<label>{t('渲染版本','Render revision')} <select value={revision} onChange={e=>{setRevision(Number(e.target.value));setOpened('');}}><option value={1}>{t('原始导出','Original export')}</option><option value={2}>{t('修复导出','Recovered export')}</option></select></label>}
+      {view.recovered_figures&&<label>{t('渲染版本','Render revision')} <select value={useRevision} onChange={e=>{setRevisionChoice({id:view.id,value:Number(e.target.value)});setOpened('');}}><option value={1}>{t('原始导出','Original export')}</option><option value={2}>{view.recovered_template_version?t('新版导出','Updated export'):t('修复导出','Recovered export')}</option></select></label>}
       {(['summary','archive'] as const).map(k=><section className="bp-report-type" key={k}><h3>{k==='summary'?t('科研摘要','Scientific Summary'):t('证据档案','Evidence Archive')}</h3>
         {(['zh','en'] as const).map(lang=><div className="bp-report-row" key={lang}><span>{lang==='zh'?'中文':'English'}</span>
           {fmtList.map(fmt=><a key={fmt} href={href+'/'+lang+'/'+k+'/'+fmt+'?revision='+useRevision} target="_blank" rel="noreferrer" aria-label={(k==='summary'?'Scientific Summary':'Evidence Archive')+' '+lang+' '+fmt.toUpperCase()}>{fmt.toUpperCase()}</a>)}

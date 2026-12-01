@@ -15,14 +15,14 @@ from fastapi import APIRouter, HTTPException, Request, Response, Query
 from pydantic import Field
 
 from . import m2_alignment, m2_historical_assets, m2_prediction_results as predictions
-from . import m2_output_figures as figures, m2_output_reports as reports
+from . import m2_output_figures as figures
 from . import m22_fresh_grant as fresh, m2_mixed_report as mixed
 from .comparison_graphics import render_png
 from .cpu_references import records
 from .cpu_research import owned, ticket
 from .cpu_storage import get_blob, put_blob, sha
 from .models import StrictModel
-from .report_pdf import report_pdf
+from .m2_visual_documents import TEMPLATE_VERSION, render_visual_documents
 from .research_management import lookup
 from ..scientific.m2_prediction_results import summarizes
 
@@ -47,8 +47,18 @@ def encode(value):
     return json.dumps(value,sort_keys=True,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode()
 
 
+def render_metadata(revision):
+    release = os.environ.get("ASSIGN_RELEASE_SHA", "")
+    return {"template_version": TEMPLATE_VERSION, "render_revision": revision,
+            "render_build": release if re.fullmatch(r"[0-9a-f]{40}", release) else None}
+
+
+def stored_render_metadata(meta):
+    return {k: meta[k] for k in ("template_version", "render_revision", "render_build", "parent_revision") if k in meta}
+
+
 def public(meta):
-    return {k:meta[k] for k in ("id","snapshot_sha256","run_count","figure_count","figures","reports","study","version")}
+    return {**{k:meta[k] for k in ("id","snapshot_sha256","run_count","figure_count","figures","reports","study","version")}, **stored_render_metadata(meta)}
 
 
 def capture(c,rid,selection,experimental_pose_id=None,frame_id=None,frame_ids=None):
@@ -108,7 +118,7 @@ def capture(c,rid,selection,experimental_pose_id=None,frame_id=None,frame_ids=No
     if frame_ids:
         selected_images = mixed.select_figures(frames, captures)
     release=os.environ.get("ASSIGN_RELEASE_SHA") or ""
-    snap={"runtime_commit":release if re.fullmatch(r"[0-9a-f]{40}",release) else None,"version":VERSION,"figure_version":figures.VERSION,"pdf_layout_version":"assign.m2.snapshot-footer.v3","research_id":str(rid),
+    snap={"runtime_commit":release if re.fullmatch(r"[0-9a-f]{40}",release) else None,"version":VERSION,"figure_version":figures.VERSION,"pdf_layout_version":TEMPLATE_VERSION,"research_id":str(rid),
           "study":{k:study[k] for k in ("display_name","target_accession","species","objective","revision")},
           "runs":runs,"summaries":summarizes(runs),"alignments":frames,"molstar":selected_images,
           "constructs":[v for v in a["constructs"] if v["id"] in constructs],
@@ -188,13 +198,13 @@ def freeze(c,rid,selection,experimental_pose_id=None,frame_id=None,frame_ids=Non
     put_blob(data)
     row=ticket(c,rid,KIND,key,{"version":snap["version"],"study":snap["study"],"snapshot_sha256":key,
                      "run_count":len(snap["runs"]),"figures":stored,"reports":files,"figure_count":count,
-                     "validation_grant":grant})[0]
+                     "validation_grant":grant, **render_metadata(1)})[0]
     return public(row)
 
 
 def render_exports(snap, key, pairs, specs):
     rid = snap["research_id"]
-    started=time.monotonic();stored={};images=[]
+    started=time.monotonic();stored={}
     for name,spec in specs.items():
         if time.monotonic()-started>270:raise HTTPException(409,"FIGURE_PACKAGE_TIME_BUDGET")
         provenance={"research_id":str(rid),"snapshot_sha256":key,"method":figures.VERSION,
@@ -203,26 +213,22 @@ def render_exports(snap, key, pairs, specs):
         svg=figures.render(spec,key);png=render_png(svg)
         stored[name]={"title":spec["title"],"caption":spec["caption"],"hashes":{"json":put_blob(encode(spec)),
                     "csv":put_blob(figures.csv_data(spec)),"svg":put_blob(svg),"png":put_blob(png)}}
-        images.append((spec["caption"],png))
     for view,raw in snap["molstar"].items():
-        png=get_blob(raw["png_sha256"]);title="Aligned complex overview" if view=="whole" else "Aligned binding pocket"
+        title="Aligned complex overview" if view=="whole" else "Aligned binding pocket"
         if snap["version"] == mixed.VERSION:
             frame = next(f for f in snap["alignments"] if f["id"] == raw["frame_id"])
             title = frame["mode"] + " · " + title
         caption=title+" · "+str(raw["renderer"])+" · shared receptor frame"
         stored["molstar-"+view]={"title":title,"caption":caption,"hashes":{"png":raw["png_sha256"],"json":put_blob(encode(raw))}}
-        images.insert(0,(caption,png))
     if time.monotonic()-started>300:raise HTTPException(409,"FIGURE_PACKAGE_TIME_BUDGET")
-    files={}
-    for lang in ("zh","en"):
-        files[lang]={}
-        for kind in ("summary","archive"):
-            title,note,tables=reports.report(snap,pairs,lang,kind)
-            # Select the report illustrations from the actual published figures; all are downloadable in the package.
-            display=images[:4] if kind=="summary" else []
-            files[lang][kind]={"html":put_blob(reports.html_doc(title,note,tables,display,lang,key)),
-                        "pdf":put_blob(report_pdf(title,note,tables,lang,"Snapshot SHA-256 · "+key,display,snapshot_footer=True))}
-    return stored, files
+    return stored, store_documents(snap, key, pairs, stored)
+
+
+def store_documents(snap, key, pairs, stored):
+    documents = render_visual_documents(snap, key, pairs, stored, get_blob)
+    return {lang: {kind: {fmt: put_blob(documents[lang][kind][fmt]) for fmt in ("html", "pdf")}
+                   for kind in ("summary", "archive")} for lang in ("zh", "en")}
+
 
 
 class RenderRecovery(StrictModel):
@@ -236,7 +242,8 @@ def render_revision(c, rid, meta, revision):
                     (rid, RENDER_RESULT, meta["snapshot_sha256"])).fetchone()
     if not row:
         raise HTTPException(404, "REPORT_RENDER_REVISION_NOT_FOUND")
-    return {**meta, "reports":row["metadata"]["reports"], "figures":row["metadata"]["figures"]}
+    return {**meta, "reports":row["metadata"]["reports"], "figures":row["metadata"]["figures"],
+            **stored_render_metadata(row["metadata"])}
 
 
 def recover_render(c, rid, oid, reason):
@@ -259,14 +266,13 @@ def recover_render(c, rid, oid, reason):
                 raise HTTPException(409, "RENDER_RECOVERY_STARTED_RECONCILE_EXISTING_ATTEMPT") from None
             raise
     pairs = [(r, json.loads(get_blob(r["artifact_hash"]))) for r in snap["pairs"]]
-    groups = [(r, json.loads(get_blob(r["artifact_hash"]))) for r in snap["groups"]]
-    figures_new, reports_new = render_exports(snap, key, pairs, figures.build(snap, pairs, groups))
-    if figures_new.keys() != meta["figures"].keys():
-        raise HTTPException(409, "RECOVERY_CHANGED_LOGICAL_FIGURE_SET")
+    # A presentation revision uses the original figure and scientific artifact bytes.
+    reports_new = store_documents(snap, key, pairs, meta["figures"])
+    revision_meta = {**render_metadata(2), "parent_revision":1}
     ticket(c, rid, RENDER_RESULT, key, {"snapshot_id":str(oid), "snapshot_sha256":key, "revision":2,
-            "parent_revision":1, "reason":reason, "figures":figures_new, "reports":reports_new,
+            **revision_meta, "reason":reason, "figures":meta["figures"], "reports":reports_new,
             "original_reports":meta["reports"], "original_figures":meta["figures"]})
-    return public({**meta, "figures":figures_new, "reports":reports_new})
+    return public({**meta, **revision_meta, "reports":reports_new})
 
 
 def download(data,fmt,filename,inline=False):
@@ -279,27 +285,35 @@ def download(data,fmt,filename,inline=False):
 def package(meta):
     snap=json.loads(get_blob(meta["snapshot_sha256"]));out=io.BytesIO()
     with zipfile.ZipFile(out,"w",zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr("evidence/snapshot.json",encode(snap))
+        def write_member(name, data):
+            # Versioned exports have stable ZIP metadata across downloads of a frozen revision.
+            if meta.get("template_version"):
+                entry = zipfile.ZipInfo(name)
+                entry.compress_type = zipfile.ZIP_DEFLATED
+                archive.writestr(entry, data)
+            else:
+                archive.writestr(name, data)
+        write_member("evidence/snapshot.json",encode(snap))
         for name,f in meta["figures"].items():
-            for fmt,h in f["hashes"].items():archive.writestr("figures/"+name+"."+fmt,get_blob(h))
+            for fmt,h in f["hashes"].items():write_member("figures/"+name+"."+fmt,get_blob(h))
         for lang,types in meta["reports"].items():
             for kind,formats in types.items():
-                for fmt,h in formats.items():archive.writestr("reports/"+lang+"/"+kind+"."+fmt,get_blob(h))
+                for fmt,h in formats.items():write_member("reports/"+lang+"/"+kind+"."+fmt,get_blob(h))
         for row in snap.get("experimental_results", []):
-            archive.writestr("evidence/experimental-results/"+row["id"]+".json", get_blob(row["artifact_hash"]))
+            write_member("evidence/experimental-results/"+row["id"]+".json", get_blob(row["artifact_hash"]))
         for kind in ("results","pairs","groups","alignments"):
             for obj in snap[kind]:
                 h=obj.get("artifact_hash") or obj["metrics_sha256"]
-                archive.writestr("evidence/"+kind+"/"+obj["id"]+".json",get_blob(h))
+                write_member("evidence/"+kind+"/"+obj["id"]+".json",get_blob(h))
         extra_sources = {}
         if snap.get("native_pose_sources"):
             for row in snap["native_pose_sources"]:
                 for slot, h in row["artifacts"].items():
                     if h and re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", slot):
-                        archive.writestr("evidence/native-pose/"+row["pose_id"]+"/"+slot, get_blob(h))
+                        write_member("evidence/native-pose/"+row["pose_id"]+"/"+slot, get_blob(h))
             extra_sources = {"native_pose_sources":snap["native_pose_sources"],
                              "experimental_references":snap.get("experimental_references", [])}
-        archive.writestr("FIGURE_MANIFEST.json",encode({**extra_sources,"version":VERSION,"snapshot_sha256":meta["snapshot_sha256"],
+        write_member("FIGURE_MANIFEST.json",encode({**extra_sources, **stored_render_metadata(meta),"version":VERSION,"snapshot_sha256":meta["snapshot_sha256"],
             "research_id":snap["research_id"],"figures":meta["figures"],"code_sha":snap["runtime_commit"] or "UNKNOWN",
             "inputs":[{"run_id":r["id"],"ligand_inchikey":r["full_inchikey"],"construct_id":r["construct_id"],"seed":r["seed"],
                        "hashes":r["artifacts"]} for r in snap["runs"]],"frames":snap["alignments"],"reports":meta["reports"]}))
@@ -347,7 +361,8 @@ def router(db,mutate):
                             (fresh.PIN,)).fetchone()
             pinned = pin["metadata"] if pin else {}
             dual_required = pinned.get("phase") == fresh.ANALYSIS_PHASE and str(pin["research_id"]) == str(rid)
-            return {"dual_required":dual_required, "snapshots":[{**public(v), **({"recovered_figures":recovered[v["id"]]["figures"]}
+            return {"dual_required":dual_required, "snapshots":[{**public(v), **({"recovered_figures":recovered[v["id"]]["figures"],
+                                        "recovered_template_version":recovered[v["id"]].get("template_version")}
                                  if v["id"] in recovered else {})} for v in records(c,rid,KIND)]}
 
     @api.post("/{oid}/render-recovery")

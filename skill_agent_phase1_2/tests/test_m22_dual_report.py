@@ -165,15 +165,20 @@ class DualReport(unittest.TestCase):
         with patch.object(outputs,"owned",return_value=original), patch.object(outputs,"get_blob",side_effect=self.blobs.__getitem__), \
              patch.object(outputs.fresh,"current",return_value=approved), patch.object(outputs.fresh,"method_scope") as scope, \
              patch.object(outputs.psycopg,"connect") as db, patch.object(outputs,"ticket") as register, \
-             patch.object(outputs,"render_exports",return_value=({"chart":{}},recovered)) as render:
+             patch.object(outputs.figures,"build",side_effect=AssertionError("figure regenerated")) as build, \
+             patch.object(outputs,"store_documents",return_value=recovered) as render:
             register.side_effect=[({},True),({},True),({},False),({},False)]
             result=outputs.recover_render(c,"engineering","oid","LAYOUT")
             self.assertTrue(db.called and scope.called)
             self.assertEqual(result["reports"],recovered)
-            self.assertIs(render.call_args.args[1],key)
+            render.assert_called_once_with(case,key,pairs,original["figures"])
+            build.assert_not_called()
+            self.assertEqual(self.blobs[key],outputs.encode(case))
             record=register.call_args.args
             self.assertEqual((record[2], record[3], record[4]["original_reports"]), (outputs.RENDER_RESULT,key,originals))
             self.assertEqual(original["reports"], originals)
+            self.assertEqual(record[4]["figures"],original["figures"])
+            self.assertEqual(record[4]["parent_revision"],1)
             c.execute.return_value.fetchone.return_value={"metadata":{"reports":recovered,"figures":{"chart":{}}}}
             self.assertEqual(outputs.recover_render(c,"engineering","oid","FONT")["reports"],recovered)
             c.execute.return_value.fetchone.return_value=None
@@ -181,6 +186,57 @@ class DualReport(unittest.TestCase):
                 outputs.recover_render(c,"engineering","oid","FONT")
             self.assertEqual(pending.exception.status_code,409)
             self.assertEqual(render.call_count,1)
+
+    def test_saved_report_routes_keep_revision_one_and_version_two(self):
+        from contextlib import nullcontext
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from uuid import UUID
+
+        case,pairs=self.case()
+        rid,oid=UUID(int=81),UUID(int=82)
+        key=self.put(outputs.encode(case))
+        def files(tag):
+            return {lang:{kind:{fmt:self.put(f"{tag}-{lang}-{kind}-{fmt}".encode()) for fmt in ("html","pdf")}
+                          for kind in ("summary","archive")} for lang in ("zh","en")}
+        old_files,new_files=files("original"),files("revised")
+        fig=self.put(synthetic_png((40,80,120)))
+        stored={"example":{"title":"Example","caption":"Source","hashes":{"png":fig}}}
+        original={"id":str(oid),"snapshot_sha256":key,"figures":stored,"reports":old_files}
+        revised={"metadata":{"figures":stored,"reports":new_files,**outputs.render_metadata(2),"parent_revision":1}}
+        c=Mock()
+        c.execute.return_value.fetchone.return_value=revised
+        db=Mock()
+        db.transaction.side_effect=lambda:nullcontext(c)
+        app=FastAPI()
+        app.include_router(outputs.router(db,Mock()))
+        root=outputs.BASE.replace("{rid}",str(rid))+"/"+str(oid)
+        with patch.object(outputs,"owned",return_value=original), patch.object(outputs,"get_blob",side_effect=self.blobs.__getitem__), TestClient(app) as client:
+            for lang in ("zh","en"):
+                for kind in ("archive","summary"):
+                    for fmt in ("html","pdf"):
+                        path=root+f"/{lang}/{kind}/{fmt}"
+                        for query,expected in (("",old_files),("?revision=1",old_files),("?revision=2",new_files)):
+                            response=client.get(path+query)
+                            self.assertEqual(response.status_code,200)
+                            self.assertEqual(response.headers["X-Content-SHA256"],expected[lang][kind][fmt])
+                            self.assertEqual(response.content,self.blobs[expected[lang][kind][fmt]])
+            for version in (1,2):
+                response=client.get(root+"/figures/example/png",params={"revision":version})
+                self.assertEqual(response.headers["X-Content-SHA256"],fig)
+            old=client.get(root+"/package").content
+            new=client.get(root+"/package?revision=2").content
+            self.assertEqual(new,client.get(root+"/package?revision=2").content)
+            with zipfile.ZipFile(io.BytesIO(old)) as oldzip, zipfile.ZipFile(io.BytesIO(new)) as newzip:
+                self.assertEqual(set(oldzip.namelist()),set(newzip.namelist()))
+                for name in oldzip.namelist():
+                    if name.startswith(("figures/","evidence/")):
+                        self.assertEqual(oldzip.read(name),newzip.read(name))
+                for info in newzip.infolist():
+                    self.assertEqual(info.date_time,(1980,1,1,0,0,0))
+                self.assertEqual(json.loads(newzip.read("FIGURE_MANIFEST.json"))["template_version"],outputs.TEMPLATE_VERSION)
+                self.assertNotIn("template_version",json.loads(oldzip.read("FIGURE_MANIFEST.json")))
+            self.assertEqual(client.get(root+"/snapshot").content,self.blobs[key])
 
     def test_native_plip_outcomes_and_experimental_restriction(self):
         review={"id":"exp-review","method":"PLIP_CHEMICAL","status":"BLOCKED","reason":"fixture chemistry conflict",
