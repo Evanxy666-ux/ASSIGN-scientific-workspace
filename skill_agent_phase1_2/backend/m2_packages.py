@@ -4,6 +4,7 @@ import binascii
 import csv
 import gzip
 import json
+import os
 from io import BytesIO
 from zipfile import ZipFile
 from ..scientific.m2_external_handoff import pending, validate_standard_contract
@@ -105,10 +106,18 @@ def registered_standard_input(conn, rid, input_sha256, *, package_sha256=None, m
         config,run = json.loads(config_raw),json.loads(run_raw)
         if manifest.get("specification_version") == 2:
             validate_standard_contract(manifest, config, run)
-        handoff = pending(rid, record["id"], archive_hash, manifest, registered_construct_id=record["construct_id"])
+        origin = record.get("external_origin")
+        if origin:
+            handoff = json.loads(get_blob(origin["handoff_sha256"]))
+            if (handoff != pending(origin["research_id"], origin["package_id"], archive_hash, manifest,
+                                   registered_construct_id=origin["construct_id"])
+                    or origin["operator_source"]["specification_sha256"] != handoff["specification_sha256"]):
+                raise ValueError("REGISTERED_EXTERNAL_SOURCE_CONFLICT")
+        else:
+            handoff = pending(rid, record["id"], archive_hash, manifest, registered_construct_id=record["construct_id"])
         molecule = manifest["molecule"]
         construct = manifest["construct"]
-        if (manifest["protocol"] != "STANDARD" or molecule["id"] != record["molecule_id"]
+        if (manifest["protocol"] != "STANDARD" or molecule["id"] != (origin["molecule_id"] if origin else record["molecule_id"])
                 or manifest["seed"] != record["seed"]):
             raise ValueError("REGISTERED_PACKAGE_IDENTITY_CONFLICT")
         matches.append({
@@ -118,7 +127,7 @@ def registered_standard_input(conn, rid, input_sha256, *, package_sha256=None, m
             "config_sha256": hashes["prediction_config.json"], "native_cli": run["native_cli"],
             "specification_version": manifest.get("specification_version", 1), "potentials": config.get("potentials"),
             "expected_model_version": json.loads(run_raw).get("expected_boltz_version"),
-            "molecule_id": molecule["id"], "role": molecule["role"], "full_inchikey": molecule["full_inchikey"],
+            "molecule_id": record["molecule_id"], "role": molecule["role"], "full_inchikey": molecule["full_inchikey"],
             "identity_hash": molecule["identity_hash"], "smiles": molecule["smiles"],
             "construct_id": record["construct_id"], "sequence_sha256": construct["sequence_sha256"],
             "accession": construct["accession"], "species": construct["species"], "requested_seed": record["seed"],
@@ -229,9 +238,19 @@ def router(db,mutate):
     def inputs(rid:UUID):
         with db.transaction() as c:
             _,molecules,constructs=available(c,rid)
-            return {"molecules":[{k:m.get(k) for k in ("id","name","role","grade","full_inchikey","identity_hash","version_id")} for m in molecules.values()],
+            source_mode = None
+            if os.environ.get("ASSIGN_M22_ACCEPTANCE") in {"formal", "formal-rehearsal"}:
+                deployed = fresh.active(check_time=False)
+                if deployed and deployed.get("external_source") and deployed["research_id"] == str(rid):
+                    source_mode = deployed["phase"]
+            return {"external_source_phase":source_mode, "molecules":[{k:m.get(k) for k in ("id","name","role","grade","full_inchikey","identity_hash","version_id")} for m in molecules.values()],
                     "constructs":[{k:o[k] for k in ("id","accession","type","sequence_sha256","canonical_positions")} for o in constructs],
                     "packages":package_summaries(c,rid)}
+    @api.post("/reviewed-source")
+    async def reviewed_source(rid:UUID,request:Request):
+        from .m22_external_source import admit
+        return await mutate(request,lambda c:admit(c,rid))
+
     @api.post("/packages")
     async def create(rid:UUID,body:Package,request:Request):
         return await mutate(request,lambda c:compile_registered(c,rid,body))
@@ -240,6 +259,8 @@ def router(db,mutate):
         with db.transaction() as c:
             lookup(c,rid)
             record=owned(c,rid,pid,PACKAGE)
+            if record.get("external_origin"):
+                return Response(get_blob(record["external_origin"]["handoff_sha256"]), media_type="application/json")
             hash_=record["package_sha256"]
             with ZipFile(BytesIO(get_blob(hash_))) as archive:
                 manifest=json.loads(archive.read("manifest.json"))

@@ -14,7 +14,7 @@ LIMITS = {"run": 2, "pose": 2, "molecule": 2, "construct": 1, "study": 1,
           "distance": 2, "plip": 1, "global": 1, "pocket": 1, "pair": 1,
           "threshold": 4, "plip_pair": 1, "snapshot": 1, "report_files": 8,
           "figures": 10, "group": 0, "occupancy": 0, "ligand_rmsd": 0}
-PORTS = {"candidate": {35872, 36872}, "formal": {20872}}
+PORTS = {"candidate": {35872, 36872}, "formal": {20872}, "formal-rehearsal": {39272}}
 
 
 def check_limits(used, amounts, limits=None):
@@ -32,6 +32,8 @@ def _reserve(c, rid, env, operation, key, amounts, pair, durable, context):
         raise ValueError("M22_ACCEPTANCE_ENVIRONMENT_MISMATCH")
     grant = fresh.current(c, rid)
     kind = fresh.LEDGER if grant else KIND
+    if env == "formal-rehearsal":
+        fresh.require(grant and grant.get("external_source"), "FRESH_EXTERNAL_SOURCE_ONLY")
     if grant:
         fresh.require(port == fresh.PORTS[env][2], "FRESH_ENVIRONMENT_MISMATCH")
         if operation == "prediction_input_construct":

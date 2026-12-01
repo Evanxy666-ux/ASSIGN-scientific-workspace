@@ -10,6 +10,7 @@ type Inputs={
   molecules:{id:string;name:string;role:string;grade:string;full_inchikey:string;identity_hash?:string;version_id?:string}[];
   constructs:{id:string;type:string;accession:string;canonical_positions:(number|null)[]}[];
   packages:Result[];
+  external_source_phase?:string|null;
 };
 type Result={id:string;protocol:string;potentials?:boolean|null;guidance:string;seed:number;qualification:string;limits:string[];warnings:string[]};
 type Props={base:string;study:string;registryRevision?:number;t:Translate;en:boolean};
@@ -83,6 +84,13 @@ function Packages({base,study,t,en,registryRevision=0}:Props){
       const row=await post<Result>(endpoint+'/packages',body,crypto.randomUUID());setResult(row);update(v=>v+1);
     }catch(e){setErr(e instanceof Error?e.message:explain(e,en));}finally{setBusy(false);}
   }
+  async function admitReviewedSource(){
+    setBusy(true);setErr('');
+    try{
+      const row=await post<Result>(endpoint+'/reviewed-source',{},crypto.randomUUID());
+      setResult(row);update(v=>v+1);
+    }catch(e){setErr(e instanceof Error?e.message:explain(e,en));}finally{setBusy(false);}
+  }
   const rows=result?[result,...(data?.packages??[]).filter(p=>p.id!==result.id)]:(data?.packages??[]);
   return <section><h3>{t('准备预测输入','Prepare prediction inputs')}</h3>
     <div><label>{t('分子','Molecule')} <select value={selected} onChange={e=>setMol(e.target.value)}>
@@ -112,7 +120,8 @@ function Packages({base,study,t,en,registryRevision=0}:Props){
       {([['Recycling',rec,setRec],['Sampling steps',sampling,setSampling],['Diffusion samples',samples,setSamples],['Affinity sampling steps',affSampling,setAffSampling],['Affinity samples',affN,setAffN]] as const).map(([name,v,set])=><label key={name}>{name} <input type="number" min={1} value={v} onChange={e=>set(Number(e.target.value))}/></label>)}
       <label><input type="checkbox" checked={pot} onChange={e=>setPot(e.target.checked)}/>Structure potentials</label>
       <label><input type="checkbox" checked={mw} onChange={e=>setMw(e.target.checked)}/>MW correction</label></details>}
-    <button disabled={busy||!selected||!selectedConstruct} onClick={create}>{t('生成预测输入包','Generate prediction package')}</button>
+    {data?.external_source_phase==='INPUT_ONLY'&&<button disabled={busy} onClick={admitReviewedSource}>{t('登记已审核外部输入来源','Register reviewed external input')}</button>}
+    {!data?.external_source_phase&&<button disabled={busy||!selected||!selectedConstruct} onClick={create}>{t('生成预测输入包','Generate prediction package')}</button>}
     {!ids.length&&data&&<p>{t('请先登记完整化学身份。','Register a fully specified molecule first.')}</p>}
     {(err||readError)&&<p role="alert">{err||readError}</p>}
     {!!rows.length&&<ul>{rows.map(p=><li key={p.id}>{p.protocol} · {p.guidance} · Seed {p.seed}{p.protocol==='STANDARD'&&typeof p.potentials==='boolean'&&<>{' · '}Structure potentials {p.potentials?'On':'Off'}</>} · {p.qualification==='DEPENDENCY_REQUIRED'?t('外部D2运行条件待核验','External D2 runtime prerequisites outstanding'):p.qualification==='D2_EXTERNAL_INPUT_VERIFIED'?t('D2 外部输入已核验','D2 external input verified'):p.qualification==='RECONSTRUCTED_INPUT'?t('重建输入','Reconstructed input'):t('版本合同已验证','Version contract checked')}{' '}

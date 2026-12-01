@@ -20,7 +20,8 @@ from ..scientific.contracts import digest
 CAMPAIGN = "p2y14r-fresh-01"
 PIN = "M22_FRESH_DEPLOYMENT"
 LEDGER = "M22_FRESH_RESERVATION"
-PORTS = {"candidate": (35770, 35771, 35872), "formal": (20770, 20771, 20872)}
+PORTS = {"candidate": (35770, 35771, 35872), "formal": (20770, 20771, 20872),
+         "formal-rehearsal": (39270, 39271, 39272)}
 LIMITS = {"run": 1, "pose": 1, "molecule": 0, "study": 0, "construct": 1,
           "distance": 1, "plip": 1, "global": 1, "pocket": 1, "pair": 1,
           "threshold": 4, "plip_pair": 0, "snapshot": 1, "report_files": 8,
@@ -38,6 +39,11 @@ def require(ok, reason="FRESH_SCOPE_NOT_AUTHORIZED"):
 
 REVISION_KEYS = {"number", "change", "original_grant_sha256", "original_package_sha256",
                  "original_specification_sha256", "construct_id"}
+
+
+SOURCE_SCHEMA = "assign.m22.reviewed-external-source-grant.v1"
+SOURCE_KEYS = {"pinset_sha256", "package_sha256", "specification_sha256", "native_sha256",
+               "p3_sha256", "reviewer_sha256", "external_research_id", "attempt_id", "release_sha"}
 
 
 ANALYSIS_SCHEMA = "assign.m22.fresh-grant.v3"
@@ -172,7 +178,21 @@ def validate(data, expected):
     require(is_analysis == (data.get("phase") == ANALYSIS_PHASE), "FRESH_GRANT_SCHEMA")
     if is_analysis:
         extra = {"analysis_binding", "result_members_sha256", "result_transfer_sha256"}
-    revision = checked_revision(data, expected)
+    source = data.get("schema") == SOURCE_SCHEMA
+    if source:
+        binding = data.get("external_source")
+        require(expected in {"formal-rehearsal", "formal"} and data.get("environment") == expected
+                and data.get("phase") in {"INPUT_ONLY", "REVIEWED_RESULT", "CLOSED"} and data.get("methods") == []
+                and isinstance(binding, dict) and set(binding) == SOURCE_KEYS
+                and all(isinstance(binding[k], str) and SHA.fullmatch(binding[k]) for k in SOURCE_KEYS if k.endswith("sha256"))
+                and re.fullmatch("[0-9a-f]{40}", binding["release_sha"] or "")
+                and str(UUID(binding["external_research_id"])) == binding["external_research_id"]
+                and re.fullmatch("[A-Za-z0-9_.:-]{1,160}", binding["attempt_id"] or ""),
+                "FRESH_EXTERNAL_SOURCE_SCHEMA")
+        extra |= {"external_source"}
+    else:
+        require(expected != "formal-rehearsal", "FRESH_EXTERNAL_SOURCE_ONLY")
+    revision = None if source else checked_revision(data, expected)
     if revision:
         extra = extra | {"input_revision"}
     require(isinstance(data, dict) and set(data) == extra | set(IDENTITY) | {
@@ -201,11 +221,14 @@ def validate(data, expected):
                 "FRESH_REVIEWED_RESULT_HASHES_REQUIRED")
         proof = data["execution"]
         hash_keys = {"package_sha256", "input_yaml_sha256", "receipt_sha256"}
-        if revision:
+        if revision or source:
             hash_keys.add("specification_sha256")
         require(isinstance(proof, dict) and set(proof) == hash_keys | {"attempt_id", "run_id"})
         require(all(SHA.fullmatch(proof[k]) for k in hash_keys)
                 and all(re.fullmatch("[A-Za-z0-9_.:-]{1,160}", proof[k]) for k in ("attempt_id", "run_id")))
+        if source:
+            require(all(proof[k] == binding[k] for k in ("package_sha256", "specification_sha256", "attempt_id")),
+                    "FRESH_EXTERNAL_EXECUTION_SCOPE")
     expires = datetime.fromisoformat(data["expires_at"])
     require(expires.tzinfo is not None, "FRESH_EXPIRY_REQUIRED")
     if is_analysis:
@@ -244,6 +267,9 @@ def active(*, check_time=True):
     g = _read(path, pinned, os.environ.get("ASSIGN_M22_ACCEPTANCE"))
     require(os.environ.get("ASSIGN_M2_VALIDATION_PROFILE") == g["environment"]
             and os.environ.get("ASSIGN_DISCOVERY_RECOVER_ON_START") == "0", "FRESH_VALIDATION_PROFILE_REQUIRED")
+    if g.get("external_source"):
+        require(os.environ.get("ASSIGN_RELEASE_SHA") == g["external_source"]["release_sha"],
+                "FRESH_EXTERNAL_RELEASE_BINDING")
     if g["phase"] == ANALYSIS_PHASE:
         try:
             protected = analysis_evidence(g)
@@ -287,6 +313,7 @@ def activate(db):
         if not current:
             require(not revision and g["phase"] == "INPUT_ONLY" and g["previous_grant_sha256"] is None, "FRESH_INPUT_GRANT_REQUIRED_FIRST")
         else:
+            require(current.get("external_source") == g.get("external_source"), "FRESH_EXTERNAL_SOURCE_CHANGED")
             previous = current["phase"]
             require(current["grant_sha256"] == g["previous_grant_sha256"] and current["scope"] == scope
                     and previous != "CLOSED", "FRESH_GRANT_REPLACEMENT_DENIED")
@@ -312,13 +339,14 @@ def activate(db):
         if g["phase"] == "REVIEWED_RESULT":
             pin = package_pin(c, g, revised=bool(revision))
             require(pin and pin["package_sha256"] == g["execution"]["package_sha256"]
-                    and (not revision or pin["specification_sha256"] == g["execution"]["specification_sha256"]),
+                    and (not (revision or g.get("external_source")) or pin["specification_sha256"] == g["execution"]["specification_sha256"]),
                     "FRESH_EXECUTION_ORIGINAL_PACKAGE_REQUIRED")
         active()
         ticket(c, g["research_id"], PIN, g["sha256"], {"grant_sha256":g["sha256"], "scope":scope,
                "environment":g["environment"], "phase":g["phase"], "campaign":CAMPAIGN,
                "expires_at":g["expires_at"], "previous_grant_sha256":g["previous_grant_sha256"],
-               "reconciliation_sha256":g.get("reconciliation_sha256"), "input_revision":revision})
+               "reconciliation_sha256":g.get("reconciliation_sha256"), "input_revision":revision,
+               "external_source":g.get("external_source")})
 
 
 def verify_close(c, g):
@@ -389,6 +417,15 @@ def http_write(path, method):
             return
         require(False, "FRESH_ROUTE_NOT_AUTHORIZED")
     # Context selection is UI state. Granting it never grants another research or capability.
+    if g.get("external_source"):
+        if resource == "context":
+            return
+        if resource == "binding-predictions/reviewed-source":
+            require(g["phase"] == "INPUT_ONLY", "FRESH_EXTERNAL_SOURCE_OPERATION_ONLY")
+            return
+        allowed = re.fullmatch(r"binding-predictions/(?:uploads(?:/[0-9a-f-]{36}/(?:parts|cancel))?|imports/[0-9a-f-]{36}/(?:validate|commit))", resource)
+        require(g["phase"] == "REVIEWED_RESULT" and allowed, "FRESH_EXTERNAL_SOURCE_OPERATION_ONLY")
+        return
     if resource in ("context", "binding-predictions/packages"):
         return
     if re.fullmatch(r"binding-predictions/(?:uploads(?:/[0-9a-f-]{36}/(?:parts|cancel))?|imports/[0-9a-f-]{36}/validate)", resource):
@@ -503,6 +540,9 @@ def upload(c, rid, kind, files):
     if original_zip(c, rid, g, files):
         return
     require(g["phase"] == "REVIEWED_RESULT", "FRESH_ORIGINAL_ZIP_REQUIRED")
+    if g.get("external_source"):
+        require(len(files) == 1 and files[0]["sha256"] == g["external_source"]["native_sha256"],
+                "FRESH_EXTERNAL_NATIVE_ZIP_REQUIRED")
     inventory = {f["name"]:{"size":f["size"],"sha256":f["sha256"]} for f in files}
     require(len(inventory) == len(files) and digest(inventory) == g["result_transfer_sha256"],
             "FRESH_RESULT_TRANSFER_NOT_REVIEWED")
@@ -528,6 +568,10 @@ def verified_run(g, r):
     proof = g["execution"]
     evidence = r.get("execution_evidence") or {}
     spec = r.get("registered_specification") or {}
+    if g.get("external_source") and (not proof or evidence.get("standard_witness_verified") is not True
+            or spec.get("specification_sha256") != g["external_source"]["specification_sha256"]
+            or any((p.get("native_chemistry") or {}).get("evidence_version") != 2 for p in r.get("poses", []))):
+        return False
     if g.get("input_revision"):
         if (not proof or r.get("construct_id") != g["input_revision"]["construct_id"]
                 or evidence.get("standard_witness_verified") is not True
