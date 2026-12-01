@@ -10,3 +10,6 @@
 .research-agent details { margin-top: 1.1rem; }
 .research-agent summary { cursor: pointer; }
 .research-agent li { margin: .5rem 0; }
+
+.ra-provider { display: flex; gap: .6rem; flex-wrap: wrap; align-items: center; margin-top: 1rem; }
+.ra-provider input { min-width: 0; max-width: 100%; font: inherit; }

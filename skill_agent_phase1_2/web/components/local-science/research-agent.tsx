@@ -6,7 +6,7 @@ import {currentContext} from './navigation';
 
 type Status='READY'|'PLANNING'|'PAUSED'|'COMPLETE'|'REVOKED'|'RECONCILE'|'BLOCKED';
 type Entry={id:string;status:Status;objective:string;updated_at:string};
-type Index={research_id:string;enabled:boolean;provider_ready:boolean;runs:Entry[]};
+type Index={research_id:string;enabled:boolean;provider_ready:boolean;credential_mode?:'session-vault'|'configured-reference';runs:Entry[]};
 type Evidence={id:string;label:string;text:string;href:string};
 type Run=Entry & {research_id:string;objective_version:number;plan:string[];
   receipts:{tool:string;evidence_ids:string[];summary:string}[]; evidence:Evidence[];
@@ -41,6 +41,8 @@ export default function ResearchAgent({study,en}:{study:string;en:boolean}){
   const [question,setQuestion]=useState(''),[error,setError]=useState(''),[working,setWorking]=useState(false);
   const life=useRef(0),sequence=useRef(0),busy=useRef(false),selected=useRef(''),control=useRef(false);
   const createKey=useRef({question:'',key:''});
+  const credentialInput=useRef<HTMLInputElement>(null);
+  const [configuring,setConfiguring]=useState(false);
   const t=(zh:string,english:string)=>en?english:zh;
   const live=(token:number)=>token===life.current&&currentContext().study===study;
   function choose(id:string){
@@ -125,6 +127,21 @@ export default function ResearchAgent({study,en}:{study:string;en:boolean}){
     }catch(e){if(live(token)&&seq===sequence.current)setError(explain(e,en));}
     finally{if(live(token)&&seq===sequence.current){control.current=false;busy.current=false;setWorking(false);}}
   }
+  async function configureSession(event:FormEvent){
+    event.preventDefault();
+    const token=life.current,input=credentialInput.current;
+    if(!input||!input.value.trim()||configuring||!index?.enabled||index.credential_mode!=='session-vault')return;
+    setConfiguring(true);setError('');
+    try{
+      const saved=post<{configured:boolean}>('/providers/deepseek/configure',{key:input.value.trim()},crypto.randomUUID());
+      input.value='';
+      const result=await saved;
+      if(!result.configured)throw new Error('Session configuration failed');
+      const current=await get<Index>(base);
+      if(live(token)&&current.research_id===study)setIndex(current);
+    }catch{if(live(token))setError(t('本次会话配置失败。请核对凭据后再试。','Session configuration failed. Check the credential and try again.'));}
+    finally{if(live(token))setConfiguring(false);}
+  }
   const sources=new Map(run?.evidence.map(e=>[e.id,e])||[]);
   function refs(ids:string[]){
     return ids.map(id=>{const ev=sources.get(id),url=ev&&evidenceHref(ev.href,study);
@@ -140,7 +157,12 @@ export default function ResearchAgent({study,en}:{study:string;en:boolean}){
         <div className="ra-actions"><button className="primary" disabled={!question.trim()||!index?.enabled||!index.provider_ready||working}>{t('确认目标并开始','Confirm goal and start')}</button>
         <span>{t('仅查阅当前研究的已保存证据','Reads saved evidence in this study')}</span></div>
       </form>
-      {index&&!index.provider_ready&&<p role="status">{t('模型调用尚未就绪，已有研判仍可查看。','Model calls are unavailable. Saved runs are available below.')}</p>}
+      {index?.enabled&&!index.provider_ready&&index.credential_mode==='session-vault'?
+        <form className="ra-provider" onSubmit={e=>void configureSession(e)}>
+          <label htmlFor="ra-provider-key">{t('本次会话的 DeepSeek API Key','DeepSeek API key for this session')}</label>
+          <input ref={credentialInput} id="ra-provider-key" type="password" autoComplete="off" spellCheck={false} maxLength={512} required />
+          <button disabled={configuring}>{t('配置本机会话','Configure local session')}</button>
+        </form>:index&&!index.provider_ready&&<p role="status">{t('模型调用尚未就绪，已有研判仍可查看。','Model calls are unavailable. Saved runs are available below.')}</p>}
     </section>
     {error&&<p role="alert" className="error">{error}</p>}
     {!index&&!error&&<p role="status">{t('正在读取已有研判…','Loading saved runs…')}</p>}
