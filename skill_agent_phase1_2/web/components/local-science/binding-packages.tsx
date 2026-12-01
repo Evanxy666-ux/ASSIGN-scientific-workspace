@@ -121,6 +121,8 @@ function Packages({base,study,t,en,registryRevision=0}:Props){
       <label><input type="checkbox" checked={pot} onChange={e=>setPot(e.target.checked)}/>Structure potentials</label>
       <label><input type="checkbox" checked={mw} onChange={e=>setMw(e.target.checked)}/>MW correction</label></details>}
     {data?.external_source_phase==='INPUT_ONLY'&&<button disabled={busy} onClick={admitReviewedSource}>{t('登记已审核外部输入来源','Register reviewed external input')}</button>}
+    {data?.external_source_phase==='EXPIRED'&&<p role="status">{t('外部来源登记授权已到期。已登记的预测包仍可查看和下载。','External source authorization has expired. Registered packages remain available to view and download.')}</p>}
+    {data?.external_source_phase==='SOURCE_REGISTERED'&&<p role="status">{t('已登记外部输入来源。结果授权启用后，可在“导入资产或预测结果”中登记原生结果。','External input source registered. Once result admission is authorized, use Import assets or prediction results.')}</p>}
     {!data?.external_source_phase&&<button disabled={busy||!selected||!selectedConstruct} onClick={create}>{t('生成预测输入包','Generate prediction package')}</button>}
     {!ids.length&&data&&<p>{t('请先登记完整化学身份。','Register a fully specified molecule first.')}</p>}
     {(err||readError)&&<p role="alert">{err||readError}</p>}

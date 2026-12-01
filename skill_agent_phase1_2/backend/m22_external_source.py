@@ -104,6 +104,15 @@ def resolve_local(study, molecules, constructs, grant, manifest, incoming):
     return matches[0], related[0] if related else None
 
 
+def original_registration(proposed, stored):
+    # A renewal can change the current grant's digest. The immutable row retains its first authorization.
+    existing = stored.get("external_origin")
+    fresh.require(isinstance(existing, dict) and fresh.SHA.fullmatch(existing.get("source_grant_sha256") or "")
+                  and {k:v for k,v in existing.items() if k != "source_grant_sha256"} == proposed,
+                  "FRESH_SOURCE_REGISTRATION_CONFLICT")
+    return existing["source_grant_sha256"]
+
+
 def admit(conn, rid):
     grant = fresh.current(conn, rid)
     fresh.require(grant and grant["phase"] == "INPUT_ONLY" and grant.get("external_source"),
@@ -121,20 +130,21 @@ def admit(conn, rid):
         local = ticket(conn, rid, m2_historical_assets.CONSTRUCT, key, incoming)[0]
     origin = {"research_id":manifest["research_id"], "molecule_id":manifest["molecule"]["id"],
               "construct_id":handoff["registered_construct_id"], "package_id":handoff["package_id"],
-              "handoff_sha256":put_blob(raw_handoff), "operator_source":grant["external_source"],
-              "source_grant_sha256":grant["sha256"]}
+              "handoff_sha256":put_blob(raw_handoff), "operator_source":grant["external_source"]}
     archive = put_blob(package)
     row, _ = ticket(conn, rid, m2_packages.PACKAGE, archive, {
         "package_sha256":archive, "contract":manifest["schema"], "construct_id":local["id"], "molecule_id":molecule["id"],
         "input_yaml_sha256":manifest["member_hashes"]["input.yaml"], "protocol":"STANDARD", "seed":manifest["seed"],
         "guidance":manifest["guidance"]["mode"], "qualification":manifest["qualification"], "limits":manifest["limits"],
         "warnings":manifest["scientific_warnings"], "potentials":True, "specification_version":2,
-        "gpu_execution":manifest["gpu_execution"], "external_origin":origin})
-    fresh.require(row.get("external_origin") == origin and row["construct_id"] == local["id"]
+        "gpu_execution":manifest["gpu_execution"], "external_origin":{**origin,"source_grant_sha256":grant["sha256"]}})
+    first_grant = original_registration(origin, row)
+    fresh.require(row["construct_id"] == local["id"]
                   and row["molecule_id"] == molecule["id"], "FRESH_SOURCE_REGISTRATION_CONFLICT")
     pin, _ = ticket(conn, rid, fresh.PACKAGE, fresh.pin_key(grant, False),
                     {"package_sha256":archive, "specification_sha256":handoff["specification_sha256"],
                      "construct_id":local["id"], "grant_sha256":grant["sha256"]})
-    fresh.require(pin.get("construct_id") == local["id"] and pin.get("package_sha256") == archive
+    fresh.require(pin.get("grant_sha256") == first_grant and pin.get("construct_id") == local["id"]
+                  and pin.get("package_sha256") == archive
                   and pin.get("specification_sha256") == handoff["specification_sha256"], "FRESH_SOURCE_PIN_CONFLICT")
     return row

@@ -95,3 +95,38 @@ def test_local_browser_boundary_passes_only_the_exact_reviewed_source_action():
             assert client.post(route+"-other",headers={"x-csrf-token":csrf}).status_code==403
         with patch.object(fresh,"active",return_value=grant()):
             assert client.post(route,headers={"x-csrf-token":csrf}).status_code==403
+
+
+@pytest.mark.parametrize("expired,registered,expected", [(False,False,"INPUT_ONLY"),(True,False,"EXPIRED"),
+                                                         (False,True,"SOURCE_REGISTERED"),(True,True,"EXPIRED")])
+def test_package_page_discloses_source_phase_without_showing_an_expired_action(monkeypatch,expired,registered,expected):
+    from contextlib import nullcontext
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from skill_agent_phase1_2.backend import m2_packages
+
+    g=source_grant()
+    g["expires_at"]=(datetime.now(timezone.utc)+timedelta(hours=-1 if expired else 1)).isoformat()
+    monkeypatch.setenv("ASSIGN_M22_ACCEPTANCE","formal-rehearsal")
+    monkeypatch.setattr(fresh,"active",lambda **kw:g)
+    monkeypatch.setattr(m2_packages,"available",lambda c,rid:({}, {}, []))
+    records=[{"package_sha256":g["external_source"]["package_sha256"],"external_origin":{"operator_source":g["external_source"]}}] if registered else []
+    monkeypatch.setattr(m2_packages,"package_summaries",lambda c,rid:records)
+    app=FastAPI()
+    app.include_router(m2_packages.router(SimpleNamespace(transaction=lambda:nullcontext(None)),None))
+    with TestClient(app) as client:
+        response=client.get(f"/api/v1/researches/{g['research_id']}/cpu/binding-predictions/package-inputs")
+        assert response.status_code==200 and response.json()["external_source_phase"]==expected
+        assert response.json()["packages"]==records
+
+
+def test_renewal_preserves_first_source_and_refuses_a_changed_origin():
+    origin={"research_id":"external-study","operator_source":source_grant()["external_source"]}
+    first="1"*64
+    stored={"external_origin":{**origin,"source_grant_sha256":first}}
+    assert source.original_registration(origin,stored)==first
+    with pytest.raises(HTTPException, match="FRESH_SOURCE_REGISTRATION_CONFLICT"):
+        source.original_registration({**origin,"research_id":"wrong"},stored)
+    assert stored["external_origin"]["source_grant_sha256"]==first

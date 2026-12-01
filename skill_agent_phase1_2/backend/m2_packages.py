@@ -1,6 +1,7 @@
 """Research-authorized offline prediction package preparation."""
 import base64
 import binascii
+from datetime import datetime, timezone
 import csv
 import gzip
 import json
@@ -238,14 +239,21 @@ def router(db,mutate):
     def inputs(rid:UUID):
         with db.transaction() as c:
             _,molecules,constructs=available(c,rid)
+            packages = package_summaries(c, rid)
             source_mode = None
             if os.environ.get("ASSIGN_M22_ACCEPTANCE") in {"formal", "formal-rehearsal"}:
                 deployed = fresh.active(check_time=False)
                 if deployed and deployed.get("external_source") and deployed["research_id"] == str(rid):
-                    source_mode = deployed["phase"]
+                    expires = datetime.fromisoformat(deployed["expires_at"])
+                    source_mode = deployed["phase"] if datetime.now(timezone.utc) < expires else "EXPIRED"
+                    if source_mode == "INPUT_ONLY" and any(
+                        row.get("external_origin", {}).get("operator_source") == deployed["external_source"]
+                        and row["package_sha256"] == deployed["external_source"]["package_sha256"] for row in packages
+                    ):
+                        source_mode = "SOURCE_REGISTERED"
             return {"external_source_phase":source_mode, "molecules":[{k:m.get(k) for k in ("id","name","role","grade","full_inchikey","identity_hash","version_id")} for m in molecules.values()],
                     "constructs":[{k:o[k] for k in ("id","accession","type","sequence_sha256","canonical_positions")} for o in constructs],
-                    "packages":package_summaries(c,rid)}
+                    "packages":packages}
     @api.post("/reviewed-source")
     async def reviewed_source(rid:UUID,request:Request):
         from .m22_external_source import admit
