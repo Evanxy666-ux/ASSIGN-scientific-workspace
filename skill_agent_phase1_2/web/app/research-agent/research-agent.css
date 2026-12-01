@@ -1,0 +1,12 @@
+.research-agent { max-width: 960px; }
+.research-agent textarea, .research-agent select { width: 100%; max-width: 100%; font: inherit; }
+.research-agent textarea { resize: vertical; padding: .75rem; }
+.research-agent .panel + .panel { margin-top: 1rem; }
+.ra-actions, .ra-sources { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; margin-top: .6rem; }
+.ra-actions span { color: var(--muted); font-size: .9rem; }
+.ra-claim { border-inline-start: 2px solid var(--teal); padding: .1rem 1rem .6rem; margin: .75rem 0; }
+.ra-claim p { margin: .25rem 0; }
+.ra-source { text-decoration: underline; text-underline-offset: .15em; overflow-wrap: anywhere; }
+.research-agent details { margin-top: 1.1rem; }
+.research-agent summary { cursor: pointer; }
+.research-agent li { margin: .5rem 0; }

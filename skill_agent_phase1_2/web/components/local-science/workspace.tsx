@@ -7,6 +7,7 @@ import {Navigation,contextEvent,currentContext,destination,label,scopedDate} fro
 import type {View} from './navigation';
 import {Activity} from './activity';
 import ScienceWorkspace from './science-workspace';
+import ResearchAgent from './research-agent';
 
 type Study = {id:string; name:string; display_name?:string; target_accession:string; created_at?:string;species?:string;target_name?:string;objective?:string;archived?:boolean;study_purpose?:'QA_DEMO'|'RESEARCH'|'UNCLASSIFIED';accepted_derivative_count?:number};
 type Capability = {id:string; status:string; version?:string|null; reason?:string|null; verified?:boolean};
@@ -68,7 +69,7 @@ export default function Workspace({view}:{view:View}){
   }
   function move(id:string){
     const url=new URL(location.href);
-    for(const key of ['study','research','run','task','source','version','view','candidate','derivative','construct','pose','reference','parent','generation','proposal','mode','tab'])url.searchParams.delete(key);
+    for(const key of ['study','research','run','agentRun','task','source','version','view','candidate','derivative','construct','pose','reference','parent','generation','proposal','mode','tab'])url.searchParams.delete(key);
     for(const key of Array.from(url.searchParams.keys()))if(/^bp[A-Z]/.test(key))url.searchParams.delete(key);
     if(id)url.searchParams.set('study',id);
     history.pushState(null,'',url);window.dispatchEvent(new Event(contextEvent));
@@ -142,7 +143,7 @@ export default function Workspace({view}:{view:View}){
       <div className="actions"><button type="submit" className="primary" disabled={!name.trim()||!target.trim()}>{t('保存研究','Save study')}</button><button type="button" onClick={resetForm}>{t('取消','Cancel')}</button></div>
     </fieldset></form></section>:
     study?<section><div className="study-meta">{!index&&<><strong>{displayName}</strong> · </>}{t('靶点','Target')} <strong>{study.target_accession}</strong>{study.species&&' · '+study.species} · {t('创建于','Created')} {scopedDate(study.created_at,en)}{study.objective&&index&&<p>{study.objective}</p>}</div>
-      {activity?guardScope(<Activity mode={view==='tasks'?'tasks':'history'} key={study.id} study={study.id} en={en} t={t}/>):
+      {view==='research-agent'?<ResearchAgent key={study.id} study={study.id} en={en}/>:activity?guardScope(<Activity mode={view==='tasks'?'tasks':'history'} key={study.id} study={study.id} en={en} t={t}/>):
        external?guardScope(<section className="panel"><h2>{t('当前可用范围','Current availability')}</h2><p>{view==='replay'?t('已完成的外部预测可在结合预测工作台导入。','Import completed external predictions in Binding prediction.'):t('此 CPU 实例的外部计算授权和机构审核尚未配置。','External compute authorization and institutional review are unconfigured in this CPU instance.')}</p><a href={destination(view==='approvals'?'system':view==='replay'?'binding-predictions':'evidence',study.id)}>{view==='approvals'?t('查看工具状态','View tool status'):view==='replay'?t('结合预测','Binding prediction'):t('查看科学证据','View scientific evidence')}</a></section>):
        <ScienceWorkspace key={study.id+view+scope} view={view} study={study.id} en={en} admetAvailable={caps.some(c=>c.id==='admet'&&c.status==='AVAILABLE')}/>}</section>:
     <section><h2>{t('已保存的研究','Saved studies')}</h2>{!index&&<p>{t('请选择要查看的研究。','Select a study to open this stage.')}</p>}

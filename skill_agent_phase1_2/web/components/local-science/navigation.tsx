@@ -8,6 +8,7 @@ export {contextEvent} from './research-context';
 
 const routes={
   overview:['研究工作台','Research workspace','dashboard'],
+  'research-agent':['研究 Agent','Research Agent','search'],
   cases:['科研案例库','Case library','report'],
   tasks:['任务中心','Task center','workflow'],
   research:['研究管理','Study management','table'],
@@ -84,7 +85,7 @@ export function Navigation({view,study,studyName,resolvingStudy=false,t,en,onLan
   const link = (item:View) => resolvingStudy
     ? {role:'link' as const,'aria-disabled':true as const,tabIndex:-1}
     : {href:destination(item,study)};
-  const groups:View[][]=[['overview','cases','tasks','research','workflow'],['candidates','nominations'],['constructs','binding-predictions','interactions','admet'],['target-fishing','syncraft'],['reports','evidence'],['history','literature','approvals','replay','system']];
+  const groups:View[][]=[['overview',...(study?['research-agent' as const]:[]),'cases','tasks','research','workflow'],['candidates','nominations'],['constructs','binding-predictions','interactions','admet'],['target-fishing','syncraft'],['reports','evidence'],['history','literature','approvals','replay','system']];
   return <div className="research-shell"><a href="#main" className="skip-link">{t('跳到内容','Skip to content')}</a>
     {open&&<button className="research-scrim" aria-label={t('关闭菜单','Close navigation')} onClick={()=>{setOpen(false);menu.current?.focus();}}/>}
     <aside className={'research-nav '+(open?'is-open':'')} id="research-navigation" ref={drawer}>
