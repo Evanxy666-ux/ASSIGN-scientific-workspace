@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 
-from . import m23_agent_policy as policy
+from . import m23_agent_policy as policy, m23_ab_scope as ab_scope, m23_ab_budget as ab_budget
 from . import m23_reviewed_decision as planner
 from . import m23_reviewed_scope as scope
 from .db import json_value
@@ -69,7 +69,20 @@ def verify_increment_history(c, predecessors):
         policy.reject(not rows_for_budget(c,campaign,False)["unsettled"], "AGENT_UNRECONCILED_DISPATCH",409)
 
 
-def reserve(c, state, body):
+def reserve(c, state, body, settings=None):
+    if state["campaign"].startswith(ab_scope.FAMILY+"."):
+        aid=str(uuid4())
+        step=state["call_count"]+1
+        ticket=ab_budget.reserve_in(c,settings,"A",state["id"],f"A:{step}",body,state["research_id"],state["view"],
+                                    invocation_id=aid)
+        state.update(pending=aid,status="PLANNING",call_count=step)
+        c.execute("INSERT INTO m23_agent_invocation(id,campaign,run_id,ordinal,state,prompt_sha,reserve_tokens,"
+                  "reserve_micro_cny) VALUES (%s,%s,%s,%s,'DISPATCHED',%s,%s,%s)",
+                  (aid,state["campaign"],state["id"],step,digest(body),ticket["input_bound"]+ticket["output_bound"],
+                   ticket["reserved_micro_cny"]))
+        save(c,state,"DISPATCH",{"invocation_id":aid,"ordinal":step,"request_sha256":digest(body),
+                                 "max_output_tokens":body["max_tokens"],**wire_inventory(body,state)})
+        return aid
     batch = rows_for_budget(c, state["campaign"], False)
     policy.reject(not batch["unsettled"], "AGENT_UNRECONCILED_DISPATCH", 409)
     policy.reject(state["call_count"] < CALLS_PER_RUN and batch["calls"] < 15
@@ -96,7 +109,9 @@ def reserve(c, state, body):
 
 def load_run(c, rid, aid):
     row = c.execute("SELECT state,view_name,campaign,grant_sha FROM m23_agent_run WHERE research_id=%s AND id=%s "
-                    "AND campaign=ANY(%s)", (rid, aid, [scope.MAIN, scope.REMEDY, scope.INCREMENT, OLD_CAMPAIGN])).fetchone()
+                    "AND (campaign=ANY(%s) OR left(campaign,%s)=%s)",
+                    (rid,aid,[scope.MAIN,scope.REMEDY,scope.INCREMENT,OLD_CAMPAIGN],
+                     len(ab_scope.FAMILY)+1,ab_scope.FAMILY+".")).fetchone()
     policy.reject(row, "AGENT_RUN_NOT_FOUND", 404)
     return row
 
@@ -130,7 +145,7 @@ def create(db, rid, view, question, key):
     archived = scope.archive_scope(db.settings, rid, view)
     grant, pin = scope.current_grant(db.settings, rid, view)
     campaign = grant["campaign"]
-    policy.reject(campaign in (scope.MAIN, scope.REMEDY, scope.INCREMENT), "AGENT_CAMPAIGN_NOT_AUTHORIZED")
+    policy.reject(campaign in (scope.MAIN, scope.REMEDY, scope.INCREMENT) or campaign.startswith(ab_scope.FAMILY+"."), "AGENT_CAMPAIGN_NOT_AUTHORIZED")
     objective = question.strip()
     policy.reject(sha256(objective.encode()).hexdigest() in grant["objectives_sha256"], "AGENT_OBJECTIVE_NOT_APPROVED")
     with audit(db.settings) as c:
@@ -155,6 +170,12 @@ def create(db, rid, view, question, key):
                                             "evidence_ids": [], "summary": "已核对本版本的登记清单"}],
                  "decisions": [], "evidence": [], "claims": [], "limitations": [], "rejected_claims": [],
                  "call_count": 0, "max_calls": CALLS_PER_RUN, "checkpoint": 0, "pending": None, "reason": None}
+        if campaign.startswith(ab_scope.FAMILY+"."):
+            with_limit=grant["limits"]["A"]
+            state.update(max_calls=with_limit["max_calls"],input_limit=with_limit["input_bound"],
+                         output_limit=with_limit["output_bound"])
+            ab_budget.check_database(c,grant["mode"])
+            ab_budget.bind_case(c,grant,pin,"A",aid,rid,view)
         if campaign == scope.INCREMENT:
             state["predecessors"] = grant["predecessors"]
         c.execute("INSERT INTO m23_agent_run(id,research_id,view_name,campaign,grant_sha,state) VALUES "
@@ -171,6 +192,17 @@ def record_response(db, rid, aid, invocation, answer, *, offered_functions=None)
     accounting.update(usage or {})
     classification = "LIMIT_EXCEEDED" if receipt["over_limit"] else "ACCOUNTED" if usage is not None else "USAGE_UNKNOWN"
     with audit(db.settings) as c:
+        state=load_run(c,rid,aid)["state"]
+        if state["campaign"].startswith(ab_scope.FAMILY+"."):
+            duplicate=c.execute("SELECT state FROM m23_agent_invocation WHERE id=%s AND run_id=%s FOR UPDATE",
+                                (invocation,aid)).fetchone()
+            if not duplicate or duplicate["state"]!="DISPATCHED":
+                return
+            shared=ab_budget.finish_in(c,invocation,answer)
+            classification=shared["state"]
+            accounting.update(shared_reserved_micro_cny=shared["reserved_micro_cny"],
+                              shared_charged_micro_cny=shared["conservative_micro_cny"],
+                              over_limit=classification=="LIMIT_EXCEEDED")
         row = c.execute("UPDATE m23_agent_invocation SET state=%s,accounting=%s,response_sha=%s "
                         "WHERE id=%s AND run_id=%s AND state='DISPATCHED' RETURNING id",
                         (classification, json_value(accounting), receipt["response_sha256"], invocation, aid)).fetchone()
@@ -178,14 +210,14 @@ def record_response(db, rid, aid, invocation, answer, *, offered_functions=None)
             return
         state = load_run(c, rid, aid)["state"]
         if state["status"] == "REVOKED" or state.get("pending") != invocation:
-            if state.get("pending") == invocation and classification == "ACCOUNTED":
+            if state.get("pending") == invocation and classification in ab_budget.SETTLED:
                 state["pending"] = None
             save(c, state, "LATE_RESPONSE_DISCARDED", {"id": invocation, "accounting": accounting})
             return
         # This transaction commits before any decision, citation, or tool validation.
         state["received"] = {"invocation": invocation, "format_issue": receipt["format_issue"],
                              "candidate": receipt["candidate"]}
-        if classification != "ACCOUNTED":
+        if classification not in ab_budget.SETTLED:
             state.update(status="RECONCILE", reason="AGENT_" + classification)
         elif state["status"] != "PAUSED":
             state.update(status="VERIFYING", reason=None)
@@ -199,7 +231,7 @@ def verify_response(db, rid, aid):
             return
         verify_current(db.settings, rid, state)
         received = state["received"]
-        prior = dict(state, call_count=state["call_count"] - 1, remaining=CALLS_PER_RUN - state["call_count"] + 1)
+        prior = dict(state, call_count=state["call_count"] - 1, remaining=state.get("max_calls",CALLS_PER_RUN) - state["call_count"] + 1)
         issue = received["format_issue"]
         if issue:
             decision = {"status": "INVALID_RESPONSE", "action": None, "summary": "", "feedback": issue}
@@ -217,7 +249,7 @@ def verify_response(db, rid, aid):
         if outcome == "TOOL":
             name = decision["tool"]
             already = [r["tool"] for r in state["receipts"] if r["origin"] == "model"]
-            policy.reject(name not in already and len(already) < MAX_TOOLS and state["call_count"] < CALLS_PER_RUN,
+            policy.reject(name not in already and len(already) < MAX_TOOLS and state["call_count"] < state.get("max_calls",CALLS_PER_RUN),
                           "AGENT_TOOL_LIMIT", 409)
             facts, partial = scope.read_science(db, rid, state["view"], name)
             known = {e["id"]: e for e in state["evidence"]}
@@ -237,10 +269,12 @@ def verify_response(db, rid, aid):
             state["rejected_claims"].extend(decision.get("rejected_claims", []))
             if outcome == "COMPLETE" and not decision.get("rejected_claims"):
                 state["status"] = "COMPLETE"
-            elif outcome == "REVIEW" or issue == "PROVIDER_MODEL_MISMATCH" or state["call_count"] >= CALLS_PER_RUN:
+            elif outcome == "REVIEW" or issue == "PROVIDER_MODEL_MISMATCH" or state["call_count"] >= state.get("max_calls",CALLS_PER_RUN):
                 state.update(status="BLOCKED", reason=decision.get("feedback") or outcome)
             else:
                 state.update(status="READY", reason=decision.get("feedback") or outcome)
+        if state["status"] in TERMINAL and state["campaign"].startswith(ab_scope.FAMILY+"."):
+            c.execute("UPDATE m23_ab_case SET case_state=%s WHERE run_id=%s AND case_state='OPEN'",(state["status"],aid))
         state.update(pending=None)
         state.pop("received", None)
         save(c, state, "DECISION_VERIFIED", {"id": received["invocation"], "result": outcome, "status": state["status"]})
@@ -264,6 +298,10 @@ class Runner:
     def fail(self, rid, aid, code):
         with audit(self.db.settings) as c:
             state = load_run(c, rid, aid)["state"]
+            if state["campaign"].startswith(ab_scope.FAMILY+".") and state.get("pending") and not state.get("received"):
+                pending=c.execute("SELECT state FROM m23_ab_call WHERE id=%s FOR UPDATE",(state["pending"],)).fetchone()
+                if pending and pending["state"]=="DISPATCHED":
+                    ab_budget.finish_in(c,state["pending"],None)
             if state["status"] == "REVOKED" and state.get("pending"):
                 unknown = c.execute("UPDATE m23_agent_invocation SET state='UNKNOWN' WHERE id=%s AND run_id=%s "
                                     "AND state='DISPATCHED' RETURNING id", (state["pending"], aid)).fetchone()
@@ -285,6 +323,9 @@ class Runner:
                 state.update(status="WAITING_SESSION", reason="AGENT_SESSION_EXPIRED")
             else:
                 state.update(status="BLOCKED", reason=code)
+            if state["status"] in TERMINAL and state["campaign"].startswith(ab_scope.FAMILY+"."):
+                c.execute("UPDATE m23_ab_case SET case_state=%s WHERE run_id=%s AND case_state='OPEN'",
+                          (state["status"],aid))
             save(c, state, "STOP", {"reason": state["reason"]})
 
     def drive(self, rid, aid, sid):
@@ -301,17 +342,18 @@ class Runner:
                 policy.reject(self.vault.status(sid)["configured"], "AGENT_SESSION_CREDENTIAL_REQUIRED", 409)
                 def resolve(_):
                     return self.vault.acquire(sid)
-                policy.provider_probe(resolve)
+                if not state["campaign"].startswith(ab_scope.FAMILY+"."):
+                    policy.provider_probe(resolve)
                 with audit(self.db.settings) as c:
                     state = load_run(c, rid, aid)["state"]
                     if state["status"] != "READY" or state.get("pending"):
                         return
                     verify_current(self.db.settings, rid, state)
-                    body = planner.request_body(dict(state, remaining=CALLS_PER_RUN - state["call_count"]))
-                    policy.reject(body["max_tokens"] == policy.OUTPUT_LIMIT and
-                                  len(planner.compact(body).encode("utf-8")) + planner.CHAT_OVERHEAD <= policy.INPUT_LIMIT,
+                    body = planner.request_body(dict(state, remaining=state.get("max_calls",CALLS_PER_RUN) - state["call_count"]))
+                    policy.reject(body["max_tokens"] == state.get("output_limit",policy.OUTPUT_LIMIT) and
+                                  len(planner.compact(body).encode("utf-8")) + planner.CHAT_OVERHEAD <= state.get("input_limit",policy.INPUT_LIMIT),
                                   "AGENT_REQUEST_SIZE", 409)
-                    invocation = reserve(c, state, body)
+                    invocation = reserve(c, state, body, self.db.settings)
                 answer = policy.call_provider(resolve, body, invocation)
                 offered = offered_contract(body)
                 record_response(self.db, rid, aid, invocation, answer, offered_functions=offered)

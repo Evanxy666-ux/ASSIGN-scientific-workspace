@@ -38,6 +38,7 @@ def audit(settings,write=True):
 def install_schema(settings):
     with audit(settings) as c:
         c.execute(Path(__file__).with_name("m23_agent_schema.sql").read_text("utf-8"))
+        c.execute(Path(__file__).with_name("m23_ab_budget.sql").read_text("utf-8"))
 
 
 class Objective(StrictModel):

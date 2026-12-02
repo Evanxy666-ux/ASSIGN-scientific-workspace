@@ -214,6 +214,11 @@ def _increment_grant(reg, reg_pin, rid, view):
 
 
 def current_grant(settings, rid, view):
+    from . import m23_ab_scope as shared
+    if shared.active():
+        grant,pin=shared.authorized(settings,"A",rid,view)
+        return {**grant,"release_sha":grant["track_sites"]["A"]["release_sha"],
+                "objectives_sha256":[grant["objective_sha256"]]},pin
     reg, reg_pin = _registry(settings)
     _study_view(rid, view, reg)
     # This build accepts the v2 execution path only for the original offline harness.

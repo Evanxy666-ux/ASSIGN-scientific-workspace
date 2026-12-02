@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from pydantic import Field
 
-from . import m23_reviewed_scope as scope
+from . import m23_reviewed_scope as scope, m23_ab_scope as ab_scope
 from . import m23_agent_policy as policy
 from .m23_research_agent import ROOT, audit, claim_command, command_key, save
 from .m23_reviewed_runtime import OLD_CAMPAIGN, TERMINAL, Runner, create, load_run, verify_current
@@ -47,6 +47,7 @@ def visible_run(db, rid, row, c):
                       "offered_functions": dispatch.get("offered_functions"),
                       "visible_sources": dispatch.get("visible_sources"),
                       "format_issue": info.get("format_issue"), "function_shape": info.get("function_shape"),
+                                      "accounted_upper_micro_cny":info.get("shared_charged_micro_cny") if x["state"]=="ACCOUNTED_UPPER" else None,
                       "finish_reason": info.get("finish_reason"), "actual_model": info.get("actual_model"),
                       "provider_id_sha256": info.get("provider_id_sha256"), "response_sha256": info.get("response_sha256"),
                       "reserved_ceiling_tokens": x["reserve_tokens"], "reserved_ceiling_micro_CNY": x["reserve_micro_cny"]})
@@ -78,8 +79,8 @@ def router(db, runner: Runner):
         if datasets:
             with audit(db.settings, False) as c:
                 rows = c.execute("SELECT state,campaign,view_name FROM m23_agent_run WHERE research_id=%s "
-                                 "AND view_name=ANY(%s) AND campaign=ANY(%s) ORDER BY updated_at DESC",
-                                 (rid, [d["view"] for d in datasets], [OLD_CAMPAIGN, scope.MAIN, scope.REMEDY, scope.INCREMENT])).fetchall()
+                                 "AND view_name=ANY(%s) AND (campaign=ANY(%s) OR left(campaign,%s)=%s) ORDER BY updated_at DESC",
+                                 (rid, [d["view"] for d in datasets], [OLD_CAMPAIGN, scope.MAIN, scope.REMEDY, scope.INCREMENT],len(ab_scope.FAMILY)+1,ab_scope.FAMILY+".")).fetchall()
                 for row in rows:
                     s = row["state"]
                     data.append({**{k:s[k] for k in ("id", "objective", "status", "updated_at")},
@@ -110,7 +111,7 @@ def router(db, runner: Runner):
                 with runner.lock:
                     active = str(aid) in runner.active
                 item["can_resume"] = (not item["legacy"] and not active and
-                                      (not scope.increment_only(db.settings) or row["campaign"] == scope.INCREMENT) and
+                                      (not scope.increment_only(db.settings) or (row["campaign"] == scope.INCREMENT or row["campaign"].startswith(ab_scope.FAMILY+"."))) and
                                       item["status"] in ("READY","VERIFYING","WAITING_SESSION","PAUSED") and
                                       (not row["state"].get("pending") or bool(row["state"].get("received"))))
                 if item["can_resume"]:
@@ -151,8 +152,10 @@ def router(db, runner: Runner):
             row = load_run(c, rid, aid)
             s = row["state"]
             scope.archive_scope(db.settings, rid, row["view_name"])
+            if ab_scope.active():
+                policy.reject(row["campaign"].startswith(ab_scope.FAMILY+"."),"AGENT_HISTORY_READ_ONLY")
             policy.reject(row["campaign"] != OLD_CAMPAIGN and (
-                not scope.increment_only(db.settings) or row["campaign"] == scope.INCREMENT), "AGENT_HISTORY_READ_ONLY")
+                not scope.increment_only(db.settings) or (row["campaign"] == scope.INCREMENT or row["campaign"].startswith(ab_scope.FAMILY+"."))), "AGENT_HISTORY_READ_ONLY")
             if claim_command(c, aid, operation, key, {}):
                 if operation == "revoke":
                     s.update(status="REVOKED", reason="AGENT_RUN_REVOKED")
