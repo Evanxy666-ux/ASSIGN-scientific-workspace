@@ -27,6 +27,10 @@ def reader_app(native, view, environment):
         allowed.add(reg["studies"]["ror1"])
     readers = {v["reader_origin"] for v in reg["views"].values()}
     valid_origins = readers | {main.origin}
+    return scoped_reader_app(native,cfg,main,spec,allowed,valid_origins)
+
+
+def scoped_reader_app(native,cfg,main,spec,allowed,valid_origins):
     host = urlsplit(cfg.origin).netloc
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     allowed_common = {"/api/v1/session", "/api/v1/health/local-review", "/api/v1/health/live",
