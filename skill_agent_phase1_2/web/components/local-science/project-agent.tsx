@@ -6,7 +6,7 @@ import ContactAgent from './contact-agent';
 type History={id:string;study:string;objective:string;status:string;updated_at:string};
 type Index={enabled:boolean;provider_ready:boolean;runs:History[]};
 type Decision={id:string;action:string;why:string;summary?:string;next_step?:string;basis?:string[]};
-type Evidence={label:string;href:string|null;sha256?:string};
+type Evidence={kind:string;label:string;href:string|null;sha256?:string};
 type Observation={ref:string;action:string;decision_id:string;operation_ack?:boolean;job_id?:string;receipt_id?:string;
   raw?:{status:string;observed_at?:string;latest_event_at?:string;job_id?:string;registration_state?:string;facts:Record<string,number|boolean|string>;
     tasks:{type:string;status:string;count:number}[];pending:{code:string;count:number}[];evidence:Evidence[]}};
@@ -18,6 +18,25 @@ const action:Record<string,string>={inspect_progress:'查看研究进度',track_
   recover_registration:'恢复原任务的结果登记',readback:'重新读取原任务',report_progress:'报告结论和下一步',request_review:'请求人工判断'};
 const taskLabels:Record<string,string>={scientific_analysis:'科研分析',research_workflow:'工作流任务',COMPLETED:'已登记完成',RESULT_COMPUTED_REGISTRATION_PENDING:'计算完成，终态登记待恢复',UNRESOLVED:'状态待对账',PENDING:'待核对',RUNNING:'执行中',BLOCKED:'受阻',NOT_STARTED:'尚未开始',FAILED:'失败'};
 const example='检查当前研究做到哪一步了，有哪些任务卡住？能安全恢复的请处理，完成后告诉我依据和下一步。';
+const flagLabels:Record<string,[string,string]>={
+ goal_present:['研究已有登记目标','研究尚无登记目标'],result_present:['已找到保存的结果','本次未找到保存的结果'],
+ registration_complete:['终态已登记','终态尚未登记'],interrupted_registration:['登记曾中断','当前没有登记中断'],
+ recoverable:['当前可安全恢复','当前无可自动恢复项']};
+const terms:Record<string,string>={RESULT_COMPUTED_REGISTRATION_PENDING:'计算已完成、终态待登记',INTERRUPTED_REGISTRATION:'结果登记中断',
+ RECOVERED:'恢复已核实',COMPLETED:'已登记完成',NORMAL_PROGRESS:'登记状态正常',recover_registration:'恢复结果登记',readback:'重新读取原任务'};
+function readableModel(text:string){
+ return text.replace(/\s*[（(](?:goal_present|result_present|registration_complete|interrupted_registration|recoverable)=(?:true|false)[）)]/g,'')
+ .replace(/\b(goal_present|result_present|registration_complete|interrupted_registration|recoverable)=(true|false)\b/g,(_,k,v)=>flagLabels[k][v==='true'?0:1])
+ .replace(/\bregistered_completed_jobs=(\d+)\b/g,'已登记完成的科研任务为 $1 个')
+ .replace(/\b(RESULT_COMPUTED_REGISTRATION_PENDING|INTERRUPTED_REGISTRATION|NORMAL_PROGRESS|RECOVERED|COMPLETED|recover_registration|readback)\b/g,m=>terms[m]);
+}
+function confirmedFiles(files:Evidence[]){
+ const groups=new Map<string,Set<string>>();
+ const labels:Record<string,string>={analysis:'分析结果',pair:'距离比较',report:'报告文件'};
+ for(const f of files){if(!f.sha256)continue;
+  const name=labels[f.kind]||'科研文件',found=groups.get(name)||new Set<string>();found.add(f.sha256);groups.set(name,found);}
+ return [...groups].map(([k,v])=>k+' '+v.size+' 份').join('、');
+}
 function detailLink(id:string){const u=new URL(location.href);u.searchParams.set('projectRun',id);u.searchParams.delete('agentCase');u.searchParams.delete('agentRun');history.replaceState(history.state,'',u);}
 
 function Progress({study,en}:{study:string;en:boolean}){
@@ -56,15 +75,22 @@ function Progress({study,en}:{study:string;en:boolean}){
  {error&&<p role="alert">{error}</p>}
  {run&&<section className="panel ra-reading" aria-label="研究检查结果">
    <h3>{tr('研究检查结果','Study review')}</h3><p><strong>{status[run.status]||run.status}</strong> · {run.objective}</p>
-   {conclusion?<><p data-testid="project-conclusion">{conclusion.summary||conclusion.why}</p>
-   {conclusion.next_step&&<p><strong>{tr('下一步','Next step')}</strong>　{conclusion.next_step}</p>}</>:
+   {conclusion?<><p data-testid="project-conclusion">{en?(conclusion.summary||conclusion.why):readableModel(conclusion.summary||conclusion.why)}</p>
+   {conclusion.next_step&&<p><strong>{tr('下一步','Next step')}</strong>　{en?conclusion.next_step:readableModel(conclusion.next_step)}</p>}</>:
    <p role="status">{run.reason||action[run.decisions.at(-1)?.action||'']||tr('等待读取研究记录','Waiting to read study records')}</p>}
    {last&&<p>{tr('已登记预测 Run','Registered prediction runs')} {last.facts.registered_prediction_runs??'—'} ·
    {tr(' 已登记构象',' Registered poses')} {last.facts.registered_poses??'—'} ·
    {tr(' 状态待对账的科研任务',' Scientific jobs requiring reconciliation')} {last.facts.unresolved_science_jobs??'—'}</p>}
+   {last&&<div aria-label="本次核验范围">
+     <p>{tr('已核对的原件','Verified source files')} · {confirmedFiles(last.evidence)||tr('本次未逐文件核验','No file hashes were verified in this observation')}{typeof last.facts.registered_report_snapshots==='number'&&<>。{tr('已登记报告快照','Registered report snapshots')} {last.facts.registered_report_snapshots} {tr('个','')}</>}。</p>
+     {last.evidence.some(e=>e.kind==='report')&&!last.evidence.some(e=>e.kind==='report'&&e.sha256)&&
+        <p>{tr('报告链接来自快照登记。本次未逐份复核报告导出文件。','The report link identifies the registered snapshot. Its individual exports were outside this check.')}</p>}
+     <p>{tr('未开始的步骤及整体完成度需对照完整项目计划。本次只能确认已登记的目标、任务和结果。','A complete project plan is needed to identify unstarted steps and overall completion. This review covers registered goals, tasks and results.')}</p>
+   </div>}
    {!!last?.evidence?.length&&<div className="actions">{last.evidence.filter(e=>e.href).map((e,i)=>
       <a key={i} className="ra-source" target="_blank" rel="noreferrer" href={e.href!}>{e.label}</a>)}</div>}
    <details><summary>{tr('查看决策、任务及依据','Decisions, jobs and evidence')} · {run.decisions.length}</summary>
+   {conclusion&&<div><strong>{tr('模型原文','Original model submission')}</strong><p data-testid="project-model-original">{conclusion.summary||conclusion.why}</p><p>{conclusion.next_step}</p></div>}
    <ol>{run.decisions.map(d=>{const o=run.observations.find(v=>v.decision_id===d.id);
      return <li key={d.id}><strong>{action[d.action]||d.action}</strong>　{d.why}
        {o&&<p>{o.ref} · {o.operation_ack?tr('登记回执已保存','Registration receipt saved'):o.raw?.registration_state||o.raw?.status}
