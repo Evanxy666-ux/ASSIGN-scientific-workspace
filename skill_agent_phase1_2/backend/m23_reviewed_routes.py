@@ -30,16 +30,23 @@ def visible_run(db, rid, row, c):
     base = f"{ROOT.format(rid=rid)}/reviewed/runs/{state['id']}/sources"
     public["evidence"] = [{**e, "href": base + "/" + e["id"]} for e in state["evidence"]]
     invocations = c.execute(
-        "SELECT ordinal,id::text,state,accounting,reserve_tokens,reserve_micro_cny, "
-        "now()-started_at > interval '120 seconds' AS stale FROM m23_agent_invocation "
-        "WHERE campaign=%s AND run_id=%s ORDER BY ordinal", (row["campaign"], state["id"])).fetchall()
+        "SELECT i.ordinal,i.id::text,i.state,i.accounting,i.reserve_tokens,i.reserve_micro_cny, "
+        "now()-i.started_at > interval '120 seconds' AS stale, e.record AS dispatch "
+        "FROM m23_agent_invocation i LEFT JOIN m23_agent_event e ON e.run_id=i.run_id "
+        "AND e.action='DISPATCH' AND e.record->>'invocation_id'=i.id::text "
+        "WHERE i.campaign=%s AND i.run_id=%s ORDER BY i.ordinal", (row["campaign"], state["id"])).fetchall()
     items = []
     for x in invocations:
         info = x["accounting"] or {}
+        dispatch = x["dispatch"] or {}
         usage = ({k: info[k] for k in ("input_tokens", "output_tokens", "conservative_cost_micro_CNY")}
                  if all(type(info.get(k)) is int for k in ("input_tokens","output_tokens","conservative_cost_micro_CNY"))
                  else None)
         items.append({"id": x["id"], "ordinal": x["ordinal"], "state": x["state"], "usage": usage,
+                      "available_reads": dispatch.get("available_reads"),
+                      "offered_functions": dispatch.get("offered_functions"),
+                      "visible_sources": dispatch.get("visible_sources"),
+                      "format_issue": info.get("format_issue"), "function_shape": info.get("function_shape"),
                       "finish_reason": info.get("finish_reason"), "actual_model": info.get("actual_model"),
                       "provider_id_sha256": info.get("provider_id_sha256"), "response_sha256": info.get("response_sha256"),
                       "reserved_ceiling_tokens": x["reserve_tokens"], "reserved_ceiling_micro_CNY": x["reserve_micro_cny"]})
@@ -72,7 +79,7 @@ def router(db, runner: Runner):
             with audit(db.settings, False) as c:
                 rows = c.execute("SELECT state,campaign,view_name FROM m23_agent_run WHERE research_id=%s "
                                  "AND view_name=ANY(%s) AND campaign=ANY(%s) ORDER BY updated_at DESC",
-                                 (rid, [d["view"] for d in datasets], [OLD_CAMPAIGN, scope.MAIN, scope.REMEDY])).fetchall()
+                                 (rid, [d["view"] for d in datasets], [OLD_CAMPAIGN, scope.MAIN, scope.REMEDY, scope.INCREMENT])).fetchall()
                 for row in rows:
                     s = row["state"]
                     data.append({**{k:s[k] for k in ("id", "objective", "status", "updated_at")},
@@ -103,8 +110,14 @@ def router(db, runner: Runner):
                 with runner.lock:
                     active = str(aid) in runner.active
                 item["can_resume"] = (not item["legacy"] and not active and
+                                      (not scope.increment_only(db.settings) or row["campaign"] == scope.INCREMENT) and
                                       item["status"] in ("READY","VERIFYING","WAITING_SESSION","PAUSED") and
                                       (not row["state"].get("pending") or bool(row["state"].get("received"))))
+                if item["can_resume"]:
+                    try:
+                        verify_current(db.settings, rid, row["state"])
+                    except HTTPException:
+                        item["can_resume"] = False
                 return item
         except HTTPException as error:
             if error.detail != "AGENT_RUN_NOT_FOUND":
@@ -123,7 +136,8 @@ def router(db, runner: Runner):
             item = next((e for e in s["evidence"] if e["id"] == eid), None)
             tool = next((r["tool"] for r in s["receipts"] if eid in r["evidence_ids"]), None)
             policy.reject(item and tool, "AGENT_SOURCE_NOT_FOUND", 404)
-        facts, _ = scope.read_science(db, rid, row["view_name"], tool, legacy=row["campaign"] == OLD_CAMPAIGN)
+        facts, _ = scope.read_science(db, rid, row["view_name"], tool, legacy=row["campaign"] == OLD_CAMPAIGN,
+                                      evidence_id=eid)
         policy.reject(any(f == item for f in facts), "AGENT_SOURCE_VERSION_CHANGED", 409)
         return RedirectResponse(scope.source_destination(db.settings, rid, row["view_name"], item["href"]), status_code=303)
 
@@ -137,7 +151,8 @@ def router(db, runner: Runner):
             row = load_run(c, rid, aid)
             s = row["state"]
             scope.archive_scope(db.settings, rid, row["view_name"])
-            policy.reject(row["campaign"] != OLD_CAMPAIGN, "AGENT_HISTORY_READ_ONLY")
+            policy.reject(row["campaign"] != OLD_CAMPAIGN and (
+                not scope.increment_only(db.settings) or row["campaign"] == scope.INCREMENT), "AGENT_HISTORY_READ_ONLY")
             if claim_command(c, aid, operation, key, {}):
                 if operation == "revoke":
                     s.update(status="REVOKED", reason="AGENT_RUN_REVOKED")

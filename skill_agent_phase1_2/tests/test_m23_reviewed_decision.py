@@ -160,13 +160,12 @@ class ReviewedPlannerTests(unittest.TestCase):
         for state,expected in ((s,{"run_sources","seed_comparison","report_sources","pair_evidence"}),
                               (init(1),{"run_sources","report_sources","pair_evidence"})):
             body=planner.request_body(state)
-            self.assertEqual(body["tool_choice"],"required")
+            self.assertEqual(body["tool_choice"],{"type":"function","function":{"name":"read_sources"}})
             self.assertNotIn("response_format",body)
-            names={f["function"]["name"] for f in body["tools"]}
-            self.assertEqual(names,expected)
-            for tool in body["tools"]:
-                self.assertEqual(tool["type"],"function")
-                self.assertEqual(tool["function"]["parameters"]["required"],["summary"])
+            self.assertEqual(len(body["tools"]),1)
+            schema=body["tools"][0]["function"]["parameters"]
+            self.assertEqual(set(schema["properties"]["source"]["enum"]),expected)
+            self.assertEqual(set(schema["required"]),{"source","why"})
         s["receipts"]=[{"tool":x} for x in ("run_sources","seed_comparison","report_sources","pair_evidence")]
         s["call_count"]=4;s["evidence"]=[evidence(1,"seeds","当前无法评估跨 Seed 波动。")]
         body=planner.request_body(s)
@@ -187,7 +186,7 @@ class ReviewedPlannerTests(unittest.TestCase):
         def item(text,source):return {"text":text,"evidence_ids":[source["id"]]}
         reply={"action":"COMPLETE","summary":"比较。","claims":[item(s,known) for s in known["statements"][:2]]+
                [item(unrelated["statements"][0],unrelated)],"limitations":[item(limit["text"],limit)]}
-        self.assertIn("同一对",planner.validate(reply,s)["feedback"])
+        self.assertEqual(planner.validate(reply,s)["status"],"CORRECTABLE")
         reply["claims"]=[item("在 4.0 Å 重原子距离阈值下，甲与乙的交集/并集为 15/28，共同可判定位点为 265 个，Jaccard 为 0.5357。",known)]
         self.assertEqual(planner.validate(reply,s)["status"],"ACCEPTED")
 
@@ -261,6 +260,62 @@ class ReviewedPlannerTests(unittest.TestCase):
         omitted=next(e for e in s["evidence"] if e["id"] not in shown)
         _,why=planner.examine({"text":"一项观测。","evidence_ids":[omitted["id"]]},shown,False)
         self.assertEqual(why,"EVIDENCE_NOT_PRESENT_IN_THIS_CALL")
+
+    def test_compact_scientific_claim_binding_after_final_alias_resolution(self):
+        e=evidence(2,"affinity","甲（Seed 7） 的Run 级模型预测 IC50-like 为 12.5 nM。",
+                   "甲（Seed 7） 的模型预测无法单独证实实验活性。")
+        s=init();s["call_count"]=2;s["evidence"]=[e]
+        s["receipts"]=[{"tool":t} for t in ("pair_evidence","run_sources","report_sources")]
+        body,shown=planner.projection(s)
+        self.assertEqual(shown[e["id"]]["id"],"S1")
+        self.assertNotIn(e["id"],planner.compact(body))
+        obj={"action":"COMPLETE","s":"已核对。","f":["S1|甲·Seed 7：Run 级模型预测 IC50-like 12.5 nM。"],
+             "l":["S1|甲·Seed 7：模型预测无法证实实验活性。"]}
+        d=planner.validate(obj,s)
+        self.assertEqual(d["status"],"ACCEPTED",d)
+        self.assertEqual(d["claims"],[{"text":obj["f"][0].split("|")[1],"evidence_ids":[e["id"]]}])
+        for wrong in ("S2|甲·Seed 7：Run 级模型预测 IC50-like 12.5 nM。",
+                      "S1|甲·Seed 7：实验 IC50 12.5 nM。","S1|乙·Seed 7：Run 级模型预测 IC50-like 12.5 nM。"):
+            self.assertEqual(planner.validate({**obj,"f":[wrong]},s)["status"],"CORRECTABLE")
+
+    def test_objective_and_actual_thresholds_control_projection_without_case_constants(self):
+        s=init(3)
+        s["objective"]="打开已有报告，核对导出。"
+        self.assertEqual(planner.coverage(s),["report_sources"])
+        s["receipts"]=[{"tool":"report_sources"}]
+        s["evidence"]=[evidence(99,"report","本研究已保存科研报告。")]
+        self.assertIn("pair_evidence",planner.options(s)[1])
+        self.assertEqual({f["function"]["name"] for f in planner.request_body(s)["tools"]},{"read_sources","submit_findings"})
+        for i,v in enumerate((1.75,3.25,8.5,9)):
+            e=evidence(i+1,"contacts",f"甲 与 乙的{v:g} Å 重原子距离 Jaccard 为 0.25。")
+            e["threshold"]=v;s["evidence"].append(e)
+        s["objective"]="比较本研究的结构接触。"
+        self.assertEqual(planner.selected_thresholds(s),{1.75,3.25,8.5,9})
+        s["objective"]="比较本研究 8.5 Å 和 9 Å 的结构接触。"
+        self.assertEqual(planner.selected_thresholds(s),{8.5,9})
+        self.assertEqual(planner.coverage(s),["pair_evidence"])
+
+    def test_withdrawn_alias_is_never_reassigned(self):
+        s=init();s["call_count"]=3
+        s["evidence"]=[evidence(9,"affinity","预测来源。"),evidence(7,"report","档案来源。"),evidence(5,"fit","拟合来源。")]
+        s["receipts"]=[{"tool":t,"evidence_ids":[e["id"]]} for e,t in zip(s["evidence"],("run_sources","report_sources","pair_evidence"))]
+        self.assertEqual(list(planner.source_aliases(s).values()),["S1","S2","S3"])
+        s["capability_allowlist"]=["run_sources","pair_evidence"]
+        self.assertEqual(planner.source_aliases(s),{s["evidence"][0]["id"]:"S1",s["evidence"][2]["id"]:"S3"})
+        obj={"action":"COMPLETE","s":"核对。","f":["S2|拟合来源。"],"l":[]}
+        self.assertEqual(planner.validate(obj,s)["rejected_claims"][0]["reason"],"EVIDENCE_NOT_PRESENT_IN_THIS_CALL")
+
+    def test_independent_compact_readings_cover_all_fields_without_cross_source_inference(self):
+        cases=[(["甲 与 乙的3.25 Å 重原子距离接触交集/并集为 3/7。","甲 与 乙的3.25 Å 重原子距离共同可判定位点为 18 个。",
+                 "甲 与 乙的3.25 Å 重原子距离 Jaccard 为 0.4286。"],"Jaccard 0.4286","Jaccard 0.9"),
+               (["甲 的跨 Seed 模型预测 IC50-like 中位数为 12 nM。","甲 的跨 Seed 模型预测 IC50-like 范围为 3–19 nM。"],"中位12","中位13"),
+               (["甲 与 乙 的 GLOBAL 受体拟合使用 31 个 Cα，RMSD 为 0.545 Å。"],"受体GLOBAL","配体GLOBAL")]
+        for atoms,expected,bad in cases:
+            compact=planner.evidence_excerpt(atoms)
+            self.assertEqual(len(compact),1)
+            self.assertIn(expected,compact[0])
+            self.assertEqual(planner.proven_atoms(compact[0],atoms),set(atoms))
+            self.assertFalse(planner.proven_atoms(compact[0].replace(expected,bad),atoms))
 
     def test_report_count_is_eight_files_not_two_locales(self):
         import hashlib

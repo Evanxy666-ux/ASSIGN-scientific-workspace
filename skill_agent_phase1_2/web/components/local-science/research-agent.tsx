@@ -12,7 +12,7 @@ type Evidence = {id:string; label:string; text:string; href:string};
 type Statement = {text:string; evidence_ids:string[]; reason?:string};
 type Receipt = {tool:string; origin?:string; evidence_ids:string[]; summary:string};
 type Decision = {action?:string; tool?:string; summary?:string; feedback?:string; status?:string; evidence_ids?:string[]};
-type Invocation = {ordinal:number; state:string; usage?:{input_tokens?:number; output_tokens?:number; conservative_cost_micro_CNY?:number}|null};
+type Invocation = {ordinal:number; state:string; available_reads?:string[]|null; visible_sources?:Record<string,string>|null; format_issue?:string|null; usage?:{input_tokens?:number; output_tokens?:number; conservative_cost_micro_CNY?:number}|null};
 type Run = Entry & {research_id:string; dataset_version:string; can_resume?:boolean; plan:string[]; receipts:Receipt[]; evidence:Evidence[]; claims:Statement[];
   limitations?:Statement[]; rejected_claims?:Statement[]; decisions?:Decision[]; invocations?:Invocation[]; reason?:string};
 
@@ -240,6 +240,12 @@ export default function ResearchAgent({study,en}:{study:string;en:boolean}){
         {run.reason&&<><dt>{t('状态原因','Status reason')}</dt><dd>{reasons[run.reason]?.[en?1:0]||run.reason}</dd></>}
       </dl>{!!run.invocations?.length&&<ol>{run.invocations.map((inv,i)=><li key={i}>
         {t('模型调用','Model call')} {inv.ordinal} · {inv.state}
+        {inv.available_reads&&<div>{t('当轮可选读取','Reads offered this turn')} · {inv.available_reads.length
+          ?inv.available_reads.map(name=>tools[name]?.[en?1:0]||name).join(en?', ':'、')
+          :t('无','None')}</div>}
+        {inv.visible_sources&&Object.keys(inv.visible_sources).length>0&&<div className="ra-sources">
+          {refs(Object.values(inv.visible_sources))}</div>}
+        {inv.format_issue&&<div>{reasons[inv.format_issue]?.[en?1:0]||inv.format_issue}</div>}
         {inv.usage&&<span> · {t('输入 / 输出 token','Input / output tokens')} {inv.usage.input_tokens??'—'} / {inv.usage.output_tokens??'—'}</span>}
       </li>)}</ol>}</details>
     </section>}

@@ -33,6 +33,15 @@ GRANT_FIELDS = {"version", "family", "campaign", "release_sha", "registry_sha256
                 "provider", "model", "endpoint", "credential_reference", "allowed_fields", "budget",
                 "main_grant_sha256", "remediation", "environment"}
 
+INCREMENT = "assign.m23a.increment.a.v3"
+INCREMENT_FAMILY = "assign.m23a.increment.v3"
+INCREMENT_BUDGET = {
+    "batch_cases": 3, "batch_invocations": 15, "batch_tokens": 105000, "batch_micro_cny": 1215000,
+    "per_case_calls": 5, "per_case_tools": 4, "preloads": 1, "concurrency": 1, "paid_retries": 0,
+    "input_tokens": 6000, "output_tokens": 1000,
+}
+INCREMENT_FIELDS = (GRANT_FIELDS - {"main_grant_sha256", "remediation"}) | {"predecessors"}
+
 
 def require(value, name, status=403):
     if not value:
@@ -150,9 +159,66 @@ def _eligible(g, reg):
     return eligible
 
 
+def increment_only(settings):
+    return (settings.origin == "http://127.0.0.1:39770"
+            or bool(os.environ.get("ASSIGN_M23_INCREMENT_GRANT_FILE")))
+
+
+def _increment_grant(reg, reg_pin, rid, view):
+    g, pin = read_pinned("ASSIGN_M23_INCREMENT_GRANT")
+    require(set(g) == INCREMENT_FIELDS and g["version"] == "assign.m23.increment-grant.v3"
+            and g["family"] == INCREMENT_FAMILY and g["campaign"] == INCREMENT
+            and g["environment"] == reg["environment"] and g["registry_sha256"] == reg_pin
+            and g["budget"] == INCREMENT_BUDGET, "INCREMENT_CONTRACT_INVALID")
+    approval, _ = read_pinned("ASSIGN_M23_INCREMENT_OPERATOR_APPROVAL")
+    require(approval == {"version": "assign.m23.increment-approval.v1", "decision": "APPROVED",
+                         "campaign": INCREMENT, "environment": reg["environment"], "grant_sha256": pin,
+                         "release_sha": g["release_sha"]}, "INCREMENT_SEPARATE_APPROVAL_REQUIRED")
+    main, main_pin = read_pinned("ASSIGN_M23_REVIEWED_MAIN")
+    remedy, remedy_pin = read_pinned("ASSIGN_M23_INCREMENT_PREVIOUS_REMEDY")
+    require(g["predecessors"] == {MAIN: main_pin, REMEDY: remedy_pin} and main_pin != remedy_pin
+            and main.get("campaign") == MAIN and remedy.get("campaign") == REMEDY
+            and remedy.get("main_grant_sha256") == main_pin, "INCREMENT_PREDECESSOR_PIN_MISMATCH")
+    for prior in (main, remedy):
+        require(set(prior) == GRANT_FIELDS and prior["version"] == "assign.m23.reviewed-grant.v2"
+                and prior["family"] == FAMILY and prior["environment"] == reg["environment"]
+                and prior["registry_sha256"] == reg_pin and prior["release_sha"] != g["release_sha"]
+                and prior["objectives_sha256"] == g["objectives_sha256"], "INCREMENT_PREDECESSOR_SCOPE_MISMATCH")
+    require(g["release_sha"] == os.environ.get("ASSIGN_RELEASE_SHA")
+            and isinstance(g["release_sha"], str) and re.fullmatch(r"[0-9a-f]{40}",g["release_sha"]),
+            "INCREMENT_BUILD_MISMATCH")
+    require(g["provider"] == "DeepSeek Official API" and g["model"] == policy.official.MODEL_ID
+            and g["endpoint"] == policy.official.ENDPOINT and g["credential_reference"] == "session-vault"
+            and g["allowed_fields"] == sorted(policy.FIELDS)
+            and isinstance(g["objectives_sha256"],list) and len(g["objectives_sha256"]) == 1
+            and hex_digest(g["objectives_sha256"][0]), "INCREMENT_PROVIDER_OR_OBJECTIVE_MISMATCH")
+    eligible = _eligible(g, reg)
+    require(len(eligible) == 3 and (view,str(rid)) in eligible and eligible == _eligible(main,reg),
+            "INCREMENT_ALL_THREE_FROZEN_CASES_REQUIRED")
+    if reg["environment"] == "engineering":
+        require(getattr(policy.call_provider, "_assign_offline_no_egress", False),
+                "REVIEWED_ENGINEERING_PROVIDER_REQUIRED")
+    qpath = os.environ.get("ASSIGN_M23_REVIEWED_PRICE_FILE", "")
+    require(Path(qpath).is_absolute(), "REVIEWED_PRICE_EVIDENCE_REQUIRED")
+    try:
+        quote = policy.read_price_evidence(qpath)
+        start, end, priced = (datetime.fromisoformat(g[k]) for k in ("approved_at","expires_at","price_verified_at"))
+        now = datetime.now(timezone.utc)
+        require(all(t.tzinfo is not None for t in (start,end,priced)) and start <= now < end
+                and timedelta() < end-start <= timedelta(hours=48) and priced <= start
+                and now-priced < timedelta(hours=48) and quote["verified_at"] == g["price_verified_at"]
+                and quote["sha256"] == g["price_evidence_sha256"], "INCREMENT_PRICE_OR_WINDOW_INVALID")
+    except (OSError, KeyError, TypeError, ValueError):
+        raise HTTPException(403,"INCREMENT_PRICE_OR_WINDOW_INVALID") from None
+    return g, pin
+
+
 def current_grant(settings, rid, view):
     reg, reg_pin = _registry(settings)
     _study_view(rid, view, reg)
+    # This build accepts the v2 execution path only for the original offline harness.
+    if reg["environment"] == "candidate" or increment_only(settings):
+        return _increment_grant(reg, reg_pin, rid, view)
     g, pin = read_pinned("ASSIGN_M23_REVIEWED_ACTIVE")
     require(set(g) == GRANT_FIELDS and g["version"] == "assign.m23.reviewed-grant.v2" and g["family"] == FAMILY
             and g["campaign"] in (MAIN, REMEDY) and g["environment"] == reg["environment"]
@@ -212,7 +278,7 @@ def _read_blob(root, checksum):
     return raw
 
 
-def read_science(db, rid, view, tool, *, legacy=False):
+def read_science(db, rid, view, tool, *, legacy=False, evidence_id=None):
     reg,_ = _registry(db.settings)
     spec = _study_view(rid,view,reg)
     address = urlsplit(db.settings.dsn)
@@ -224,7 +290,8 @@ def read_science(db, rid, view, tool, *, legacy=False):
     else:
         from . import m23_reviewed_evidence as projection
     return projection.read_tool(reader,rid,tool,reg["bindings"].get(str(rid)),
-                                blob_loader=lambda digest: _read_blob(artifact_root,digest))
+                                blob_loader=lambda digest: _read_blob(artifact_root,digest),
+                                **({"evidence_id": evidence_id} if evidence_id and not legacy else {}))
 
 
 def source_destination(settings, rid, view, href):

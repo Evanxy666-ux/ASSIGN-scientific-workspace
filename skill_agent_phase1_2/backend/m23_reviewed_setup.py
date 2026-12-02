@@ -69,6 +69,28 @@ def prepare(registry, registry_pin, price, release, start, *, main=None, repairs
     return payload
 
 
+def prepare_increment(registry, registry_pin, price, release, start, main, remedy):
+    """Build candidate fields for a later independent approval. This does not issue the operator approval."""
+    grant = prepare(registry, registry_pin, price, release, start)
+    previous, main_pin = main
+    last, remedy_pin = remedy
+    if (not scope.hex_digest(main_pin) or not scope.hex_digest(remedy_pin) or main_pin == remedy_pin
+            or previous.get("campaign") != scope.MAIN or last.get("campaign") != scope.REMEDY
+            or last.get("main_grant_sha256") != main_pin):
+        raise ValueError("INCREMENT_PREDECESSOR_PIN_MISMATCH")
+    for prior in (previous,last):
+        if (prior.get("environment") != registry["environment"] or prior.get("registry_sha256") != registry_pin
+                or prior.get("release_sha") == release or prior.get("objectives_sha256") != grant["objectives_sha256"]):
+            raise ValueError("INCREMENT_PREDECESSOR_SCOPE_MISMATCH")
+    if scope._eligible(previous,registry) != scope._eligible(grant,registry):
+        raise ValueError("INCREMENT_FROZEN_CASES_CHANGED")
+    del grant["main_grant_sha256"], grant["remediation"]
+    grant.update(version="assign.m23.increment-grant.v3", family=scope.INCREMENT_FAMILY,
+                 campaign=scope.INCREMENT, budget=dict(scope.INCREMENT_BUDGET),
+                 predecessors={scope.MAIN:main_pin, scope.REMEDY:remedy_pin})
+    return grant
+
+
 def main():
     cli=argparse.ArgumentParser(description=__doc__)
     for key in ("registry","registry-pin","price","price-pin","release","out"):
@@ -76,18 +98,28 @@ def main():
     cli.add_argument("--main")
     cli.add_argument("--main-pin")
     cli.add_argument("--repairs")
+    cli.add_argument("--increment-previous-remedy", help="Draft v3 only; cannot produce its independent approval.")
+    cli.add_argument("--increment-previous-remedy-pin")
     a=cli.parse_args()
     reg,pin=load(a.registry)
     quote=policy.read_price_evidence(a.price)
     if pin!=a.registry_pin or quote["sha256"]!=a.price_pin:
         cli.error("input pins differ")
-    if any([a.main,a.main_pin,a.repairs]) and not all([a.main,a.main_pin,a.repairs]):
+    if a.increment_previous_remedy or a.increment_previous_remedy_pin:
+        if not all((a.main,a.main_pin,a.increment_previous_remedy,a.increment_previous_remedy_pin)) or a.repairs:
+            cli.error("increment requires both pinned historical grants and excludes v2 repair inputs")
+        main_grant, old_remedy = load(a.main), load(a.increment_previous_remedy)
+        if main_grant[1] != a.main_pin or old_remedy[1] != a.increment_previous_remedy_pin:
+            cli.error("historical grant hashes differ")
+        value = prepare_increment(reg,pin,quote,a.release,datetime.now(timezone.utc).isoformat(),main_grant,old_remedy)
+    elif any([a.main,a.main_pin,a.repairs]) and not all([a.main,a.main_pin,a.repairs]):
         cli.error("remedy requires original grant/pin and reviewed repairs")
-    predecessor=load(a.main) if a.main else None
-    if predecessor and predecessor[1]!=a.main_pin:
-        cli.error("main pin differs")
-    value=prepare(reg,pin,quote,a.release,datetime.now(timezone.utc).isoformat(),main=predecessor,
-                  repairs=load(a.repairs)[0] if a.repairs else None)
+    else:
+        predecessor=load(a.main) if a.main else None
+        if predecessor and predecessor[1]!=a.main_pin:
+            cli.error("main pin differs")
+        value=prepare(reg,pin,quote,a.release,datetime.now(timezone.utc).isoformat(),main=predecessor,
+                      repairs=load(a.repairs)[0] if a.repairs else None)
     raw=(json.dumps(value,ensure_ascii=False,indent=2)+"\n").encode()
     with Path(a.out).open("xb") as f:
         f.write(raw)

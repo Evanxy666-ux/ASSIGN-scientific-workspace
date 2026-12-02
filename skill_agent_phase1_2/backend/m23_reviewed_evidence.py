@@ -6,8 +6,7 @@ from fastapi import HTTPException
 
 from . import m21_study_views as views, m23_agent_evidence as old, m2_prediction_results, research_management
 
-
-THRESHOLDS = (3.5, 4.0, 4.5, 5.0)
+from ..scientific.geometry_contacts import THRESHOLDS
 
 
 def observation(label, link, source, domain, statements):
@@ -253,13 +252,18 @@ def pair_observations(c, rid, focus, load):
                 if method not in done:
                     out.append(observation(method+"缺口", old.href(rid,"residues" if domain=="plip" else "structure"),
                                            [str(rid),focus,method],domain,[f"该配对的 {method} 正式结果尚未登记。"]))
-    # In a large historical study give representative 4 Å, fitted and PLIP results a turn
-    # before additional thresholds. Keep deterministic source order inside a priority.
-    out.sort(key=lambda e: (0 if e.get("threshold")==4 or e["domain"] in {"plip_limit","fit","plip"} else 1))
+    # Retain scarce structure/method records and a breadth of observed distances before the source cap.
+    priority=[e for e in out if e["domain"] in {"plip_limit","fit","plip"}]
+    comparisons={}
+    for e in out:
+        if e["domain"] not in {"plip_limit","fit","plip"}:
+            comparisons.setdefault(e.get("threshold"),[]).append(e)
+    out=priority+[bucket[i] for i in range(max(map(len,comparisons.values()),default=0))
+                  for bucket in comparisons.values() if i<len(bucket)]
     return out, truncated
 
 
-def read_tool(db, rid, tool, focus=None, *, blob_loader):
+def read_tool(db, rid, tool, focus=None, *, blob_loader, evidence_id=None):
     with db.transaction() as c:
         c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         research_management.lookup(c,rid)
@@ -273,4 +277,7 @@ def read_tool(db, rid, tool, focus=None, *, blob_loader):
             entries, cut = report_observations(c,rid,focus,blob_loader)
         else:
             raise HTTPException(403,"AGENT_TOOL_NOT_AUTHORIZED")
+    if evidence_id is not None:
+        # Reopen a previously delivered item independently of today's menu order.
+        return [entry for entry in entries if entry["id"] == evidence_id], cut
     return entries[:24], cut or len(entries)>24

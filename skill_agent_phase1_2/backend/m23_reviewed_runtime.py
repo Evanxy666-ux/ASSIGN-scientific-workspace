@@ -1,6 +1,7 @@
 """Candidate-only research run execution. Browser polling never starts a model call."""
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
+import json
 from threading import Lock
 from uuid import UUID, uuid4
 
@@ -27,20 +28,60 @@ def rows_for_budget(c, campaign, family):
     calls = c.execute(
         "SELECT count(*) AS calls,coalesce(sum(reserve_tokens),0) AS tokens,"
         "coalesce(sum(reserve_micro_cny),0) AS money,count(*) FILTER "
-        "(WHERE state IN ('INTENT','DISPATCHED','UNKNOWN','USAGE_UNKNOWN','LIMIT_EXCEEDED')) AS unsettled "
+        "(WHERE state NOT IN ('ACCOUNTED','CANCELLED_BEFORE_SEND')) AS unsettled "
         "FROM m23_agent_invocation WHERE " + condition, (arg,)).fetchone()
     return calls
 
 
+def offered_contract(body):
+    if "tools" not in body:
+        return None
+    contract = {}
+    for tool in body["tools"]:
+        fn = tool["function"]
+        contract[fn["name"]] = set(fn["parameters"]["properties"].get("source", {}).get("enum", []))
+    return contract
+
+
+def wire_inventory(body, state):
+    """Trace exactly what was offered without copying prompts, credentials or source text."""
+    menu = offered_contract(body) or {}
+    result = {"offered_functions": list(menu), "available_reads": sorted(menu.get("read_sources", ())),
+              "visible_sources": {}, "remaining_including_this": None}
+    if not menu:
+        return result
+    context = json.loads(body["messages"][-1]["content"])
+    visible = {label for label, _ in context["observations"]}
+    result["remaining_including_this"] = context["remaining"]
+    result["visible_sources"] = {alias: eid for eid, alias in planner.source_aliases(state).items() if alias in visible}
+    return result
+
+
+def verify_increment_history(c, predecessors):
+    # The same advisory transaction lock serializes every audited campaign on this database.
+    rows = c.execute(
+        "SELECT campaign,grant_sha,state->>'status' AS status,state->>'pending' AS pending "
+        "FROM m23_agent_run WHERE campaign=ANY(%s)", ([scope.MAIN, scope.REMEDY],)).fetchall()
+    policy.reject({r["campaign"] for r in rows} == {scope.MAIN, scope.REMEDY} and all(
+        r["grant_sha"] == predecessors.get(r["campaign"]) and r["status"] in TERMINAL
+        and not r["pending"] for r in rows), "INCREMENT_PREDECESSOR_LEDGER_NOT_SETTLED", 409)
+    for campaign in (OLD_CAMPAIGN, scope.MAIN, scope.REMEDY):
+        policy.reject(not rows_for_budget(c,campaign,False)["unsettled"], "AGENT_UNRECONCILED_DISPATCH",409)
+
+
 def reserve(c, state, body):
-    family = rows_for_budget(c, state["campaign"], True)
     batch = rows_for_budget(c, state["campaign"], False)
-    policy.reject(family["unsettled"] == 0, "AGENT_UNRECONCILED_DISPATCH", 409)
-    policy.reject(state["call_count"] < CALLS_PER_RUN and batch["calls"] < 15 and family["calls"] < 30
+    policy.reject(not batch["unsettled"], "AGENT_UNRECONCILED_DISPATCH", 409)
+    policy.reject(state["call_count"] < CALLS_PER_RUN and batch["calls"] < 15
                   and batch["tokens"] + policy.TOKEN_RESERVE <= 105000
-                  and family["tokens"] + policy.TOKEN_RESERVE <= 210000
-                  and batch["money"] + policy.MICRO_YUAN_RESERVE <= 1215000
-                  and family["money"] + policy.MICRO_YUAN_RESERVE <= 2430000, "AGENT_RESOURCE_LIMIT", 409)
+                  and batch["money"] + policy.MICRO_YUAN_RESERVE <= 1215000, "AGENT_RESOURCE_LIMIT",409)
+    if state["campaign"] == scope.INCREMENT:
+        verify_increment_history(c, state["predecessors"])
+    else:
+        family = rows_for_budget(c, state["campaign"], True)
+        policy.reject(not family["unsettled"], "AGENT_UNRECONCILED_DISPATCH",409)
+        policy.reject(family["calls"] < 30 and family["tokens"] + policy.TOKEN_RESERVE <= 210000
+                      and family["money"] + policy.MICRO_YUAN_RESERVE <= 2430000, "AGENT_RESOURCE_LIMIT",409)
     aid = str(uuid4())
     state.update(pending=aid, status="PLANNING", call_count=state["call_count"] + 1)
     c.execute("INSERT INTO m23_agent_invocation(id,campaign,run_id,ordinal,state,prompt_sha,reserve_tokens,"
@@ -48,13 +89,14 @@ def reserve(c, state, body):
               (aid, state["campaign"], state["id"], state["call_count"], digest(body),
                policy.TOKEN_RESERVE, policy.MICRO_YUAN_RESERVE))
     save(c, state, "DISPATCH", {"invocation_id": aid, "ordinal": state["call_count"],
-                                "request_sha256": digest(body), "max_output_tokens": body["max_tokens"]})
+                                "request_sha256": digest(body), "max_output_tokens": body["max_tokens"],
+                                **wire_inventory(body, state)})
     return aid
 
 
 def load_run(c, rid, aid):
     row = c.execute("SELECT state,view_name,campaign,grant_sha FROM m23_agent_run WHERE research_id=%s AND id=%s "
-                    "AND campaign=ANY(%s)", (rid, aid, [scope.MAIN, scope.REMEDY, OLD_CAMPAIGN])).fetchone()
+                    "AND campaign=ANY(%s)", (rid, aid, [scope.MAIN, scope.REMEDY, scope.INCREMENT, OLD_CAMPAIGN])).fetchone()
     policy.reject(row, "AGENT_RUN_NOT_FOUND", 404)
     return row
 
@@ -88,7 +130,7 @@ def create(db, rid, view, question, key):
     archived = scope.archive_scope(db.settings, rid, view)
     grant, pin = scope.current_grant(db.settings, rid, view)
     campaign = grant["campaign"]
-    policy.reject(campaign in (scope.MAIN, scope.REMEDY), "AGENT_CAMPAIGN_NOT_AUTHORIZED")
+    policy.reject(campaign in (scope.MAIN, scope.REMEDY, scope.INCREMENT), "AGENT_CAMPAIGN_NOT_AUTHORIZED")
     objective = question.strip()
     policy.reject(sha256(objective.encode()).hexdigest() in grant["objectives_sha256"], "AGENT_OBJECTIVE_NOT_APPROVED")
     with audit(db.settings) as c:
@@ -98,6 +140,8 @@ def create(db, rid, view, question, key):
             policy.reject(row["grant_sha"] == pin and row["state"]["objective"] == objective,
                           "AGENT_CASE_ALREADY_CLAIMED", 409)
             return row["state"], False
+        if campaign == scope.INCREMENT:
+            verify_increment_history(c, grant["predecessors"])
         if campaign == scope.REMEDY:
             verify_remedy_ledger(c, grant, rid, view)
         count = c.execute("SELECT count(*) AS n FROM m23_agent_run WHERE campaign=%s", (campaign,)).fetchone()["n"]
@@ -111,6 +155,8 @@ def create(db, rid, view, question, key):
                                             "evidence_ids": [], "summary": "已核对本版本的登记清单"}],
                  "decisions": [], "evidence": [], "claims": [], "limitations": [], "rejected_claims": [],
                  "call_count": 0, "max_calls": CALLS_PER_RUN, "checkpoint": 0, "pending": None, "reason": None}
+        if campaign == scope.INCREMENT:
+            state["predecessors"] = grant["predecessors"]
         c.execute("INSERT INTO m23_agent_run(id,research_id,view_name,campaign,grant_sha,state) VALUES "
                   "(%s,%s,%s,%s,%s,%s)", (aid, rid, view, campaign, pin, json_value(state)))
         claim_command(c, aid, "create", key, {"objective": objective, "view": view})
@@ -267,7 +313,7 @@ class Runner:
                                   "AGENT_REQUEST_SIZE", 409)
                     invocation = reserve(c, state, body)
                 answer = policy.call_provider(resolve, body, invocation)
-                offered = {t["function"]["name"] for t in body["tools"]} if "tools" in body else None
+                offered = offered_contract(body)
                 record_response(self.db, rid, aid, invocation, answer, offered_functions=offered)
         except HTTPException as error:
             self.fail(rid, aid, str(error.detail))

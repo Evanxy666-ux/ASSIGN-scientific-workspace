@@ -25,7 +25,7 @@ def safe_decision_value(value, depth=0):
         return {"unexpected_shape": True}
     if isinstance(value, dict):
         allowed = {"action", "summary", "tool", "arguments", "claims", "limitations",
-                   "text", "evidence_ids", "reason", "kind"}
+                   "text", "evidence_ids", "reason", "kind", "source", "why", "s", "f", "l"}
         item = {key: safe_decision_value(v, depth + 1) for key, v in value.items() if key in allowed}
         if value.keys() - allowed:
             item["unexpected_field"] = True
@@ -40,6 +40,23 @@ def safe_decision_value(value, depth=0):
             return {"redacted_external_reference": True}
         return cleaned
     return value if value is None or isinstance(value, (bool, float, int)) else {"unexpected_type": True}
+
+
+def function_shape(message, offered):
+    """Record bounded structural evidence even when a response is truncated."""
+    if not isinstance(message, dict) or "tool_calls" not in message:
+        return {"kind": "missing", "count": None, "items": []}
+    calls = message["tool_calls"]
+    if not isinstance(calls, list):
+        return {"kind": "invalid", "count": None, "items": []}
+    items = []
+    for item in calls[:4]:
+        fn = item.get("function") if isinstance(item, dict) else None
+        fn = fn if isinstance(fn, dict) else {}
+        name, arguments = fn.get("name"), fn.get("arguments")
+        items.append({"name": name if isinstance(name, str) and name in offered else None,
+                      "argument_bytes": len(arguments.encode("utf-8", "replace")) if isinstance(arguments, str) else None})
+    return {"kind": "list", "count": len(calls), "items": items}
 
 
 def read_function_call(message, offered):
@@ -61,9 +78,16 @@ def read_function_call(message, offered):
         return "PROVIDER_FUNCTION_ARGUMENTS_INVALID", None
     if not isinstance(args, dict):
         return "PROVIDER_FUNCTION_ARGUMENTS_INVALID", None
+    if name == "read_sources" and set(args) == {"source", "why"}:
+        source = args["source"]
+        if not isinstance(offered, dict) or not isinstance(source, str) or source not in offered[name] or source not in TOOLS:
+            return "PROVIDER_SOURCE_NOT_OFFERED", None
+        return None, {"action": "TOOL", "tool": source, "arguments": {}, "summary": args["why"]}
     if name in TOOLS and set(args) == {"summary"}:
         return None, {"action": "TOOL", "tool": name, "arguments": {}, "summary": args["summary"]}
-    if name == "submit_findings" and set(args) == {"summary", "claims", "limitations"}:
+    # A name-only menu identifies a persisted v2 wire fixture or historical reader.
+    final_fields = {"s", "f", "l"} if isinstance(offered, dict) else {"summary", "claims", "limitations"}
+    if name == "submit_findings" and set(args) == final_fields:
         if message.get("content") not in (None, "") and str(message["content"]).strip():
             return "PROVIDER_FINAL_HAS_UNVERIFIED_TEXT", {"action": "COMPLETE", **args}
         return None, {"action": "COMPLETE", **args}
@@ -121,4 +145,5 @@ def response_receipt(answer, *, offered_functions=None):
     return {"received_at": policy.timestamp(), "provider_id_sha256": sha256(rid.encode()).hexdigest()
             if isinstance(rid, str) and rid else None, "actual_model": model, "finish_reason": finish,
             "usage": usage, "over_limit": over, "response_sha256": fingerprint,
-            "format_issue": issue, "candidate": decision}
+            "format_issue": issue, "candidate": decision,
+            "function_shape": function_shape(msg, offered_functions or ())}
