@@ -186,6 +186,7 @@ def test_after_observation_is_bound_to_executor_output_and_a_new_decision_budget
     sha = sha256(payload).hexdigest()
     c = Mock()
     c.execute.return_value.fetchone.return_value = None
+    c.execute.return_value.fetchall.return_value = []
     store = {"runs": [], "results": [], "pairs": [], "frames": []}
     monkeypatch.setattr(evidence.old, "rows", lambda conn, research, kind: (store[kind], False))
     focus = {"pose_id": "native", "reference_pose_id": "reference"}
