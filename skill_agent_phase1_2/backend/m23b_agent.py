@@ -182,14 +182,16 @@ class Runner:
         accounting=packet["accounting"]
         inv=str(UUID(str(packet["invocation_id"])))
         check(accounting.get("state") in {"ACCOUNTED","ACCOUNTED_UPPER"},"CONTACT_PROVIDER_RECONCILE")
+        rejected=None
         try: proposal=decode(body,packet["answer"],obs);error=None
-        except HTTPException as failure: proposal=None;error=str(failure.detail)
+        except HTTPException as failure:
+            proposal=None;error=str(failure.detail);rejected=getattr(failure,"submitted",None)
         def record(c,state):
             check(state["pending"]["key"]==key,"CONTACT_PENDING_CHANGED")
             state["pending"]=None
             state["requests"].append({"ordinal":ordinal,"step_key":key,"invocation_id":inv,"accounting":accounting,
                                       "offered":body["tools"][0]["function"]["parameters"]["properties"]["action"]["enum"],
-                                      "observation_id":obs["observation_id"],"error":error})
+                                      "observation_id":obs["observation_id"],"error":error,"rejected_action":rejected})
             if error:
                 # A second identical format error needs an engineering correction before another paid turn.
                 repeat=any(r.get("error")==error for r in state["requests"][:-1])

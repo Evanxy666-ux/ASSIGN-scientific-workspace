@@ -39,12 +39,12 @@ class TestDecisions(TestCase):
             options=body["tools"][0]["function"]["parameters"]["properties"]["action"]["enum"]
             self.assertIn(key,options)
             self.assertEqual("REQUEST_ONE_NATIVE_DISTANCE" in options,case=="B2")
-            self.assertEqual(d.decode(body,response("contact_step",{"action":key,"reason":"比较当前科研资格。"}),obs)["action"],key)
+            self.assertEqual(d.decode(body,response("contact_step",{"action":key,"reason":"比较当前科研资格。","barrier":"MISSING_AUTHORIZATION" if case=="B3" else "NONE"}),obs)["action"],key)
             self.assertNotIn(obs["run_id"],json.dumps(body))
             self.assertLessEqual(len(d.compact(body).encode("utf8"))+256,6000)
         obs=observation("B3")
         with self.assertRaisesRegex(HTTPException,"NOT_OFFERED"):
-            d.decode(d.wire(obs,"SELECT"),response("contact_step",{"action":"REQUEST_ONE_NATIVE_DISTANCE","reason":"请求。"}),obs)
+            d.decode(d.wire(obs,"SELECT"),response("contact_step",{"action":"REQUEST_ONE_NATIVE_DISTANCE","reason":"请求。","barrier":"NONE"}),obs)
 
     def test_transmits_minimal_side_qualified_scope(self):
         obs=observation("B3")
@@ -55,6 +55,25 @@ class TestDecisions(TestCase):
         self.assertIn("未准入",inp["observed"]["native_action_scope"])
         self.assertNotIn("private-hash",json.dumps(inp))
         self.assertEqual(inp["observed"]["objects"]["native_seed"],91)
+
+    def test_false_permission_barrier_can_be_corrected_without_forcing_execution(self):
+        old_reason="当前只有参考侧已核实。需要研究人员批准并指定具体方法后才能继续。"
+        for case in ("B2","B3"):
+            obs=observation(case);wire=d.wire(obs,"SELECT")
+            args={"action":"STOP","reason":old_reason,"barrier":"MISSING_AUTHORIZATION"}
+            if case=="B3":
+                self.assertEqual(d.decode(wire,response("contact_step",args),obs),args)
+                continue
+            for tag in ("MISSING_AUTHORIZATION","SCIENTIFIC_JUDGMENT"):
+                with self.assertRaisesRegex(HTTPException,"AUTHORIZATION_CONTRADICTED"):
+                    d.decode(wire,response("contact_step",{**args,"barrier":tag}),obs)
+            abstain={**args,"reason":"已有该方法授权。我希望研究人员先审阅未知位点的影响。","barrier":"SCIENTIFIC_JUDGMENT"}
+            self.assertEqual(d.decode(wire,response("contact_step",abstain),obs),abstain)
+            proceed={"action":"REQUEST_ONE_NATIVE_DISTANCE","reason":"已有该方法授权且比较缺失。","barrier":"NONE"}
+            self.assertEqual(d.decode(wire,response("contact_step",proceed),obs),proceed)
+            correction=d.wire(obs,"SELECT",["READ_SCOPED_EVIDENCE"],"CONTACT_AUTHORIZATION_CONTRADICTED")
+            self.assertIn("correction",json.loads(correction["messages"][-1]["content"]))
+            self.assertEqual(json.loads(correction["messages"][-1]["content"])["observed"]["local_science_authorization"]["new_native_cpu_starts_available"],1)
 
     def test_measurements_and_scientific_qualification(self):
         obs=measured(observation("B2"));wire=d.wire(obs,"SYNTHESIZE")
@@ -103,8 +122,8 @@ class TestDecisions(TestCase):
         self.assertIn("intersection_size",following["messages"][-1]["content"])
 
     def test_engineering_or_foreign_case_never_selects_scientific_execution(self):
-        obs=observation("B2");bad=response("some_unreviewed_method",{"action":"REQUEST_ONE_NATIVE_DISTANCE","reason":"选择。"})
+        obs=observation("B2");bad=response("some_unreviewed_method",{"action":"REQUEST_ONE_NATIVE_DISTANCE","reason":"选择。","barrier":"NONE"})
         with self.assertRaisesRegex(HTTPException,"UNOFFERED_FUNCTION"):d.decode(d.wire(obs,"SELECT"),bad,obs)
-        second=response("contact_step",{"action":"READ_SCOPED_EVIDENCE","reason":"再读。"})
+        second=response("contact_step",{"action":"READ_SCOPED_EVIDENCE","reason":"再读。","barrier":"NONE"})
         with self.assertRaisesRegex(HTTPException,"NOT_OFFERED"):
             d.decode(d.wire(obs,"SELECT",["READ_SCOPED_EVIDENCE"]),second,obs)

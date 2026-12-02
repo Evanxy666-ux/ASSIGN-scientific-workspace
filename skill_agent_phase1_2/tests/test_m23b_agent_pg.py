@@ -23,7 +23,10 @@ class FixtureMeter:
             if view=="B2" and "REQUEST_ONE_NATIVE_DISTANCE" in json.loads(wire["messages"][-1]["content"])["prior_actions"]:
                 assert json.loads(wire["messages"][-1]["content"])["observed"]["evidence"] is None
                 step="READ_EXISTING_COMPARISON"
-            args={"action":step,"reason":"按当前位置的已保存比较、缺口及授权选择。"}
+            args={"action":step,"reason":"按当前位置的已保存比较、缺口及授权选择。","barrier":"MISSING_AUTHORIZATION" if view=="B3" else "NONE"}
+            ctx=json.loads(wire["messages"][-1]["content"])
+            if view=="B2" and not ctx["prior_actions"] and not ctx.get("previous_validation"):
+                args={"action":"STOP","reason":"需要研究人员批准后才能继续。","barrier":"SCIENTIFIC_JUDGMENT"}
         else:
             args={"action":"REPORT","finding":"3 项共有接触，Jaccard 为 0.25。",
                   "limit":"受体距离接触不能证明实验亲和力。","common_decidable":81,
@@ -99,12 +102,15 @@ def test_persistent_three_case_selection_and_reopen_without_resubmission(cluster
                 assert time.monotonic()<deadline
                 time.sleep(.025)
             assert s["status"]==("AWAIT_HUMAN" if case=="B3" else "COMPLETE"),(s["reason"],failures,s["checkpoint"])
-            assert len(s["requests"])=={"B1":2,"B2":3,"B3":1}[case]
+            assert len(s["requests"])=={"B1":2,"B2":4,"B3":1}[case]
             assert all(d["source"]=="ENGINEERING_FIXTURE" for d in s["decisions"])
             if case=="B2":
+                assert s["requests"][0]["error"]=="CONTACT_AUTHORIZATION_CONTRADICTED"
+                assert s["requests"][0]["rejected_action"]["action"]=="STOP"
+                assert "批准" in s["requests"][0]["rejected_action"]["reason"]
                 assert s["observation"]["threshold_4"]["common_decidable"]==81
                 assert [d["action"] for d in s["decisions"]]==["REQUEST_ONE_NATIVE_DISTANCE","READ_EXISTING_COMPARISON","REPORT"]
             with core.control(cfg,True) as c:
                 assert c.execute("SELECT count(*) AS n FROM m23b_agent_event WHERE run_id=%s",(aid,)).fetchone()["n"]==s["checkpoint"]
-        assert len(science.calls)==1 and len(meter.records)==6
+        assert len(science.calls)==1 and len(meter.records)==7
     finally:science.finish.set();runner.shutdown()

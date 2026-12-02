@@ -44,6 +44,37 @@ def menu(obs, already):
     return actions
 
 
+def barriers(obs):
+    options={"NONE":"执行读操作或本地科研工具时选 NONE。",
+             "SCIENTIFIC_JUDGMENT":"模型选择保留判断。指出尚待科研判断的具体问题，并准确陈述已有权限。"}
+    state=obs["scientific_state"]
+    if state=="AUTHORIZATION_REQUIRED":
+        options["MISSING_AUTHORIZATION"]="本观察明确显示该缺失方法未获执行授权。"
+    if state in {"QUALIFICATION_BLOCKED","FAILED"}:
+        options["METHOD_UNAVAILABLE"]="当前科学资格或实际任务失败回执阻止执行。"
+    if state in {"RECONCILE","QUEUED","RUNNING"}:
+        options["UNRESOLVED_OPERATION"]="原任务仍在进行或状态待对账。"
+    if state in {"COMPLETED","CACHE_HIT"}:
+        options["RESULT_REQUIRES_REVIEW"]="已保存的结果存在需要人工解释的科研限制。"
+    return options
+
+
+def contradicts_permission(text):
+    # Only reject concrete factual contradictions. The model can abstain or ask about interpretation.
+    clauses=re.split(r"[。；;，,]",text)
+    for clause in clauses:
+        if re.search(r"(无需|不需要|不必|不用|不须|不需|无须).{0,18}(授权|批准|许可|审批)",clause):
+            continue
+        if re.search(r"(需(?:要)?|须|等待|待|要求).{0,24}(批准|授权|审批|许可)|"
+                     r"(未获|未授|没有|尚无|缺少|缺乏|缺失|未取得|未具备|无|未经).{0,10}(授权|许可|权限|批准)|"
+                     r"(授权|权限|许可).{0,12}(不足|缺失|未开放|未准入|尚未建立)|"
+                     r"(need(?:s)?|require(?:s)?|lack(?:s)?|pending).{0,25}(authorization|approval|permission)",
+                     clause,flags=re.I):
+            return True
+    return False
+
+
+
 def number(value):
     return type(value) in (int,float) and math.isfinite(value)
 
@@ -58,8 +89,10 @@ def scientific_projection(obs,include_result):
     reference=bool(proof.get("experimental_result_id") and proof.get("experimental_result_sha256"))
     native=bool(proof.get("native_result_id") and proof.get("native_result_sha256"))
     can_start="REQUEST_ONE_NATIVE_DISTANCE" in obs["allowed_actions"]
-    scope="已有 Native 距离结果" if native else ("允许一次 Native 距离计算" if can_start else "当前权限未准入新 Native 距离计算")
-    return {"reference_distance_verified":reference,"native_distance_present":native,"native_action_scope":scope,
+    scope="已有 Native 距离结果" if native else ("已授予一次本地 Native 距离计算，现可依研究目标自行选择，无需再次人工批准" if can_start else "当前权限未准入新 Native 距离计算")
+    quota={"new_native_cpu_starts_available":int(can_start),"new_experimental_cpu_starts_allowed":0,
+           "new_gpu_jobs_allowed":0,"method":"HEAVY_ATOM_DISTANCE"}
+    return {"reference_distance_verified":reference,"native_distance_present":native,"native_action_scope":scope,"local_science_authorization":quota,
             "measurement":"受体重原子距离接触","cutoff_angstrom":4.0,"objects":{key:identity[key] for key in keys},
             "scientific_state":obs["scientific_state"],"task_on_record":bool(obs.get("task_id")),
             "approved_scientific_action":"REQUEST_ONE_NATIVE_DISTANCE" in obs.get("allowed_actions",[]),
@@ -73,7 +106,8 @@ def wire(obs,phase,already=(),feedback=""):
         actions=menu(obs,already)
         check(actions,"CONTACT_NO_PERMITTED_ACTION")
         key="contact_step"; description="Choose a single action, justified by observed availability, permissions and objective."
-        schema=object_schema({"action":{"type":"string","enum":actions},"reason":{"type":"string"}})
+        schema=object_schema({"action":{"type":"string","enum":actions},"reason":{"type":"string"},
+                              "barrier":{"type":"string","enum":list(barriers(obs))}})
         instructions={a:ACTIONS[a] for a in actions}
     else:
         check(phase=="SYNTHESIZE" and bool(obs.get("threshold_4")),"CONTACT_NO_RESULT_EVIDENCE")
@@ -84,7 +118,13 @@ def wire(obs,phase,already=(),feedback=""):
         instructions={"REPORT":"以网页可核验的读数概述重合程度；保留分母为空、共同域不足与真实0的区别。",
                       "ASK_RESEARCHER":"若缺乏可判定的资料，请明确指出所限。","STOP":"根据真实结果说明停止的理由。"}
     context={"question":QUESTION,"observed":scientific_projection(obs,phase=="SYNTHESIZE"),"actions":instructions,"prior_actions":list(already)[-6:]}
-    if feedback:context["previous_validation"]=text_value(feedback,160)
+    if phase=="SELECT":
+        context["barriers"]=barriers(obs)
+        context["scope_rule"]="Use STOP/ASK for a specific observed barrier or voluntary scientific judgment. A granted method needs no further permission. A missing result is eligible when the scope expressly authorizes a local method. Decide which action serves the requested comparison."
+    if feedback:
+        context["previous_validation"]=text_value(feedback,160)
+        if feedback=="CONTACT_AUTHORIZATION_CONTRADICTED":
+            context["correction"]="Your previous reason contradicted the current authorization. Re-evaluate the actual observed permissions. You may still stop on a supported scientific ground."
     sys="You are a study-scoped scientific reviewer. Choose exactly ONE provided function per call. Write brief Chinese. " \
         "Use only this observation. Check for a saved comparison before spending. A missing result is unknown, not zero. " \
         "Comparing observed heavy atom contacts does not establish a binding mode, affinity, efficacy, or PLIP interaction."
@@ -108,7 +148,23 @@ def decode(body,answer,obs):
     check(isinstance(args,dict) and set(args)==set(fn["parameters"]["required"]),"CONTACT_INVALID_ARGUMENTS")
     check(args["action"] in fn["parameters"]["properties"]["action"]["enum"],"CONTACT_ACTION_NOT_OFFERED")
     if fn["name"]=="contact_step":
-        return {"action":args["action"],"reason":text_value(args["reason"],250)}
+        reason=text_value(args["reason"],250)
+        barrier=args["barrier"]
+        stop=args["action"] in {"STOP","ASK_RESEARCHER"}
+        granted="REQUEST_ONE_NATIVE_DISTANCE" in obs.get("allowed_actions",[])
+        action={"action":args["action"],"reason":reason,"barrier":barrier}
+        invalid=None
+        if stop and granted and (barrier=="MISSING_AUTHORIZATION" or contradicts_permission(reason)):
+            invalid="CONTACT_AUTHORIZATION_CONTRADICTED"
+        elif (not isinstance(barrier,str) or barrier not in barriers(obs)
+              or (stop and barrier=="NONE") or (not stop and barrier!="NONE")):
+            invalid="CONTACT_BARRIER_NOT_SUPPORTED"
+        if invalid:
+            failure=HTTPException(409,invalid)
+            # Preserve only bounded, submitted action arguments; never store the full provider response.
+            failure.submitted={**action,"barrier":barrier if isinstance(barrier,str) and barrier in barriers(obs) else "UNSUPPORTED"}
+            raise failure
+        return action
     result=obs["threshold_4"]
     for field in ("common_decidable","intersection_size","union_size"):
         check(type(args[field]) is int and args[field]==result[field],"CONTACT_METRIC_MISMATCH")
