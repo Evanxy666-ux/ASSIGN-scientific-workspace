@@ -14,6 +14,7 @@ from psycopg.rows import dict_row
 from .db import bounded_connection, json_value
 from .m23b_agent_decision import QUESTION, STUDY, CASES, scoped, wire, decode, check
 from ..scientific.contracts import digest
+from ..providers.openai_compatible import TransportUnknown
 from ..runtime_windows import RUNTIME, LockBusy, file_lease
 
 TERMINAL = {"COMPLETE","STOPPED","AWAIT_HUMAN","BLOCKED","RECONCILE"}
@@ -268,7 +269,8 @@ class Runner:
             pending=state.get("pending")
             existing=self.meter.lookup(self.settings,aid,pending["key"]) if pending else None
             status="RECONCILE" if existing or "RECONCIL" in code or code=="CONTACT_WORKER_INTERRUPTED" else "BLOCKED"
-            self.set(aid,"SAFE_STOP",status=status,reason=code,accounting=existing)
+            details = {"transport": error.diagnostic} if isinstance(error, TransportUnknown) else {}
+            self.set(aid,"SAFE_STOP",status=status,reason=code,accounting=existing,**details)
             if status=="BLOCKED":
                 self.meter.mark_terminal(self.settings,"B",aid,"BLOCKED",rid=STUDY,view=state["case_id"])
         finally:

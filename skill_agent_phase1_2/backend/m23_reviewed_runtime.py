@@ -14,6 +14,7 @@ from .db import json_value
 from .m23_research_agent import audit, claim_command, save
 from .m23_reviewed_receipt import response_receipt
 from ..scientific.contracts import digest
+from ..providers.openai_compatible import TransportUnknown
 
 CASES_PER_BATCH = 3
 CALLS_PER_RUN = 5
@@ -295,7 +296,7 @@ class Runner:
             self.active.add(aid)
             self.pool.submit(self.drive, rid, aid, sid)
 
-    def fail(self, rid, aid, code):
+    def fail(self, rid, aid, code, transport=None):
         with audit(self.db.settings) as c:
             state = load_run(c, rid, aid)["state"]
             if state["campaign"].startswith(ab_scope.FAMILY+".") and state.get("pending") and not state.get("received"):
@@ -326,7 +327,10 @@ class Runner:
             if state["status"] in TERMINAL and state["campaign"].startswith(ab_scope.FAMILY+"."):
                 c.execute("UPDATE m23_ab_case SET case_state=%s WHERE run_id=%s AND case_state='OPEN'",
                           (state["status"],aid))
-            save(c, state, "STOP", {"reason": state["reason"]})
+            stop = {"reason": state["reason"]}
+            if transport is not None:
+                stop["transport"] = transport
+            save(c, state, "STOP", stop)
 
     def drive(self, rid, aid, sid):
         try:
@@ -359,6 +363,8 @@ class Runner:
                 record_response(self.db, rid, aid, invocation, answer, offered_functions=offered)
         except HTTPException as error:
             self.fail(rid, aid, str(error.detail))
+        except TransportUnknown as error:
+            self.fail(rid, aid, "AGENT_PROVIDER_UNKNOWN_NO_RESEND", error.diagnostic)
         except Exception:
             self.fail(rid, aid, "AGENT_WORKER_INTERRUPTED")
         finally:
