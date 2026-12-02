@@ -21,7 +21,7 @@ def exposed(s):
     for i,v in enumerate(s["observations"]):
         if v.get("operation_ack"):observations.append({**v,"ref":"O"+str(i+1)});continue
         raw=v["raw"]
-        pub={k:raw.get(k) for k in ("stage","status","observed_at","latest_status_at","tasks","pending","facts","permissions","job_id","operation_id",
+        pub={k:raw.get(k) for k in ("stage","status","observed_at","latest_event_at","tasks","pending","facts","permissions","job_id","operation_id",
              "result_id","result_sha256","registration_state","registration_receipt_id","observation_id")}
         pub["evidence"]=[{"kind":e.get("kind"),"label":e.get("label"),"sha256":e.get("sha256"),
                           "href":prefix+str(i)+"/"+str(j) if e.get("href") else None} for j,e in enumerate(raw.get("links") or raw.get("evidence") or [])]

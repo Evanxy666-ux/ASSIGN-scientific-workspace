@@ -8,7 +8,7 @@ type Index={enabled:boolean;provider_ready:boolean;runs:History[]};
 type Decision={id:string;action:string;why:string;summary?:string;next_step?:string;basis?:string[]};
 type Evidence={label:string;href:string|null;sha256?:string};
 type Observation={ref:string;action:string;decision_id:string;operation_ack?:boolean;job_id?:string;receipt_id?:string;
-  raw?:{status:string;observed_at?:string;latest_status_at?:string;job_id?:string;registration_state?:string;facts:Record<string,number|boolean|string>;
+  raw?:{status:string;observed_at?:string;latest_event_at?:string;job_id?:string;registration_state?:string;facts:Record<string,number|boolean|string>;
     tasks:{type:string;status:string;count:number}[];pending:{code:string;count:number}[];evidence:Evidence[]}};
 type Run=History&{version:string;reason?:string;checkpoint:number;conclusion?:Decision;decisions:Decision[];
   observations:Observation[];calls:{step_key:string;invocation_id:string;offered:string[];accounting:{state:string}}[]};
@@ -16,6 +16,7 @@ const status:Record<string,string>={READY:'已排队',RUNNING:'正在检查',WAI
   BLOCKED:'执行受限',COMPLETE:'已完成',AWAIT_HUMAN:'需要人工判断'};
 const action:Record<string,string>={inspect_progress:'查看研究进度',track_job:'核对原任务',reconcile_job:'对账任务与产物',
   recover_registration:'恢复原任务的结果登记',readback:'重新读取原任务',report_progress:'报告结论和下一步',request_review:'请求人工判断'};
+const taskLabels:Record<string,string>={scientific_analysis:'科研分析',research_workflow:'工作流任务',COMPLETED:'已登记完成',RESULT_COMPUTED_REGISTRATION_PENDING:'计算完成，终态登记待恢复',UNRESOLVED:'状态待对账',PENDING:'待核对',RUNNING:'执行中',BLOCKED:'受阻',NOT_STARTED:'尚未开始',FAILED:'失败'};
 const example='检查当前研究做到哪一步了，有哪些任务卡住？能安全恢复的请处理，完成后告诉我依据和下一步。';
 function detailLink(id:string){const u=new URL(location.href);u.searchParams.set('projectRun',id);u.searchParams.delete('agentCase');u.searchParams.delete('agentRun');history.replaceState(history.state,'',u);}
 
@@ -60,7 +61,7 @@ function Progress({study,en}:{study:string;en:boolean}){
    <p role="status">{run.reason||action[run.decisions.at(-1)?.action||'']||tr('等待读取研究记录','Waiting to read study records')}</p>}
    {last&&<p>{tr('已登记预测 Run','Registered prediction runs')} {last.facts.registered_prediction_runs??'—'} ·
    {tr(' 已登记构象',' Registered poses')} {last.facts.registered_poses??'—'} ·
-   {tr(' 缺终态回执的科研任务',' Scientific jobs awaiting a terminal receipt')} {last.facts.inflight_science_jobs??'—'}</p>}
+   {tr(' 状态待对账的科研任务',' Scientific jobs requiring reconciliation')} {last.facts.unresolved_science_jobs??'—'}</p>}
    {!!last?.evidence?.length&&<div className="actions">{last.evidence.filter(e=>e.href).map((e,i)=>
       <a key={i} className="ra-source" target="_blank" rel="noreferrer" href={e.href!}>{e.label}</a>)}</div>}
    <details><summary>{tr('查看决策、任务及依据','Decisions, jobs and evidence')} · {run.decisions.length}</summary>
@@ -68,8 +69,8 @@ function Progress({study,en}:{study:string;en:boolean}){
      return <li key={d.id}><strong>{action[d.action]||d.action}</strong>　{d.why}
        {o&&<p>{o.ref} · {o.operation_ack?tr('登记回执已保存','Registration receipt saved'):o.raw?.registration_state||o.raw?.status}
        {(o.job_id||o.raw?.job_id)&&<> · Job {o.job_id||o.raw?.job_id}</>}</p>}</li>;})}</ol>
-   {last?.tasks?.map((item,i)=><p key={i}>{item.type} · {item.status} · {item.count}</p>)}
-   {(last?.latest_status_at||last?.observed_at)&&<p>{tr('状态时间','Status time')}　{new Date(last.latest_status_at||last.observed_at!).toLocaleString()}</p>}
+   {last?.tasks?.map((item,i)=><p key={i}>{taskLabels[item.type]||item.type} · {taskLabels[item.status]||item.status} · {item.count}</p>)}
+   {(last?.latest_event_at||last?.observed_at)&&<p>{tr('状态时间','Status time')}　{new Date(last.latest_event_at||last.observed_at!).toLocaleString()}</p>}
    <small>Run {run.id} · {tr('模型调用','Model calls')} {run.calls.length} · {tr('检查点','Checkpoint')} {run.checkpoint}</small>
    </details>
    {run.status==='WAITING_SESSION'&&<button disabled={busy||!index?.provider_ready} onClick={()=>void handle(async()=>{await post(base+'/runs/'+run.id+'/resume',{},crypto.randomUUID());await select(run.id,version.current);})}>续接原检查</button>}

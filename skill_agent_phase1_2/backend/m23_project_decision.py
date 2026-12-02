@@ -8,12 +8,12 @@ READ_ACTIONS = {"inspect_progress", "track_job", "reconcile_job", "readback"}
 ACTIONS = READ_ACTIONS | {"recover_registration", "report_progress", "request_review"}
 GOALS = {"progress","blockers","safe_recovery","next_step","existing_result"}
 COUNTS = {"registered_prediction_runs","registered_poses","completed_science_jobs","inflight_science_jobs",
-          "verified_artifact_count","workflow_task_count","registered_report_snapshots"}
+          "verified_artifact_count","workflow_task_count","registered_report_snapshots","registered_completed_jobs","unresolved_science_jobs","running_workflow_tasks"}
 FLAGS = {"goal_present","interrupted_registration","registration_complete","result_present","recoverable"}
 STATES = {"NORMAL_PROGRESS","INTERRUPTED_REGISTRATION","RECOVERED","RECONCILE"}
 TASK_GROUPS={"scientific_analysis","research_workflow"}
 TASK_STATES={"COMPLETED","COMPLETE","PENDING","RUNNING","CLAIMED","QUEUED","BLOCKED","FAILED","SUCCEEDED","CANCELLED",
-             "READY","WAITING","SKIPPED","UNKNOWN","NOT_STARTED","SUCCESS","DONE"}
+             "READY","WAITING","RESULT_COMPUTED_REGISTRATION_PENDING","UNRESOLVED","SKIPPED","UNKNOWN","NOT_STARTED","SUCCESS","DONE"}
 PERMISSIONS = {"read_progress","track_tasks","reconcile_state","read_result","recover_registration","scientific_compute"}
 SYSTEM = ("你是研究内的进度助手。每次调用一个 project_action。根据目标、实际观察、权限选择本轮动作。"
           "inspect_progress 查看当前研究已有记录；track_job 核对原任务及其产物；reconcile_job 核对状态不一致；"
@@ -21,7 +21,7 @@ SYSTEM = ("你是研究内的进度助手。每次调用一个 project_action。
           "report_progress 提交你的中文结论和下一步；request_review 交由用户判断具体限制。"
           "如果安全可恢复且用户要求处理，可自行选工具；操作回执之后请重新取证，再评价完成情况。"
           "存在未知时说明影响范围，继续检查独立证据。缺数据不等于故障，不推断完成比例。"
-          "PENDING 或 inflight_science_jobs 仅代表没有终态回执；不可据此断言算法正在运行。result_present 和 verified_artifact_count 描述焦点任务的产物检查。没有焦点任务时不能据此否认研究已保存的结果。"
+          "RESULT_COMPUTED_REGISTRATION_PENDING 表示计算已有有效结果、终态登记待恢复。UNRESOLVED 表示尚无足够证据确定当前状态。只有运行租约或执行证据可以支持正在运行。result_present 和 verified_artifact_count 指本次检查的真实产物，不代表全研究全部原件。"
           "goal_present 只说明研究已登记目标，不能据此声称完整项目计划或里程碑。"
           "每次仅发一个函数。why 写一句简短依据。报告填写 summary、next_step 和本次实际观察编号 basis。"
           "普通动作不需要结论字段。所有来源索引、数值与权限均来自当前研究。")
@@ -153,6 +153,12 @@ def decode(answer,s):
         last=s["observations"][-1];require(not last.get("operation_ack"),"PROJECT_RECOVERY_NOT_VERIFIED")
         facts=last["raw"]["facts"]; state=last["raw"]["status"]
         text=row["summary"]+row["next_step"]
+        for key,pattern in (
+                ("registered_prediction_runs",r"(\d+)\s*(?:个|条|项)?(?:已登记的?|已保存的?)?(?:预测\s*Run|预测运行)"),
+                ("registered_poses",r"(\d+)\s*(?:个|条|项)?(?:已登记的?|已保存的?)?(?:构象|Pose)"),
+                ("verified_artifact_count",r"(\d+)\s*(?:个|条|项|份)?已核验的?(?:原件|产物)")):
+            for n in re.findall(pattern,row["summary"],re.I):
+                require(facts.get(key)==int(n),"PROJECT_WRONG_COUNT")
         require(not re.search(r"(?:完成率|完成度|已完成进度|完成百分比)\D{0,5}\d+(?:\.\d+)?\s*%",text),"PROJECT_UNSUPPORTED_PERCENTAGE")
         if "safe_recovery" in s["intents"] and state=="INTERRUPTED_REGISTRATION" and facts.get("recoverable"):
             raise HTTPException(422,"PROJECT_OPEN_RECOVERY")
