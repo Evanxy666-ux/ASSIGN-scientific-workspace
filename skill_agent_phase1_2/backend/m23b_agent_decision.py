@@ -20,8 +20,8 @@ ACTIONS = {
     "READ_EXISTING_COMPARISON":"打开已保存的双方任务和真实距离比较。",
     "REQUEST_ONE_NATIVE_DISTANCE":"请求一次已授权的 Native 重原子距离分析，复用实验侧缓存。",
     "RECONCILE_EXISTING_OPERATION":"核对原任务回执。",
-    "ASK_RESEARCHER":"说明需要研究人员决定的事项。",
-    "STOP":"根据当前数据或权限说明为何应停止。",
+    "ASK_RESEARCHER":"说明已沿用的依据、缺失的一侧及研究人员需要决定的具体方法。",
+    "STOP":"根据两侧实际已有和缺失的资料，说明停止原因和需批准的具体方法。",
 }
 
 
@@ -54,7 +54,13 @@ def scientific_projection(obs,include_result):
     check(all(key in identity for key in keys),"CONTACT_OBJECT_IDENTITIES_REQUIRED")
     result=(obs.get("threshold_4") or {}) if include_result else {}
     counts={k:result.get(k) for k in ("intersection_size","union_size","common_decidable","jaccard","status","reason")}
-    return {"measurement":"受体重原子距离接触","cutoff_angstrom":4.0,"objects":{key:identity[key] for key in keys},
+    proof=obs.get("evidence") or {}
+    reference=bool(proof.get("experimental_result_id") and proof.get("experimental_result_sha256"))
+    native=bool(proof.get("native_result_id") and proof.get("native_result_sha256"))
+    can_start="REQUEST_ONE_NATIVE_DISTANCE" in obs["allowed_actions"]
+    scope="已有 Native 距离结果" if native else ("允许一次 Native 距离计算" if can_start else "当前权限未准入新 Native 距离计算")
+    return {"reference_distance_verified":reference,"native_distance_present":native,"native_action_scope":scope,
+            "measurement":"受体重原子距离接触","cutoff_angstrom":4.0,"objects":{key:identity[key] for key in keys},
             "scientific_state":obs["scientific_state"],"task_on_record":bool(obs.get("task_id")),
             "approved_scientific_action":"REQUEST_ONE_NATIVE_DISTANCE" in obs.get("allowed_actions",[]),
             "available_comparison":"READ_EXISTING_COMPARISON" in obs.get("allowed_actions",[]),

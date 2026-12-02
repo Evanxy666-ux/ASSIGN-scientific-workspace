@@ -46,6 +46,16 @@ class TestDecisions(TestCase):
         with self.assertRaisesRegex(HTTPException,"NOT_OFFERED"):
             d.decode(d.wire(obs,"SELECT"),response("contact_step",{"action":"REQUEST_ONE_NATIVE_DISTANCE","reason":"请求。"}),obs)
 
+    def test_transmits_minimal_side_qualified_scope(self):
+        obs=observation("B3")
+        obs["evidence"]={"experimental_result_id":"fit-ref","experimental_result_sha256":"private-hash","native_result_id":None}
+        inp=json.loads(d.wire(obs,"SELECT")["messages"][-1]["content"])
+        self.assertTrue(inp["observed"]["reference_distance_verified"])
+        self.assertFalse(inp["observed"]["native_distance_present"])
+        self.assertIn("未准入",inp["observed"]["native_action_scope"])
+        self.assertNotIn("private-hash",json.dumps(inp))
+        self.assertEqual(inp["observed"]["objects"]["native_seed"],91)
+
     def test_measurements_and_scientific_qualification(self):
         obs=measured(observation("B2"));wire=d.wire(obs,"SYNTHESIZE")
         args={"action":"REPORT","finding":"共有 3 项接触，重合比例为 0.25。","limit":"接触重合不能证明实验亲和力。",
