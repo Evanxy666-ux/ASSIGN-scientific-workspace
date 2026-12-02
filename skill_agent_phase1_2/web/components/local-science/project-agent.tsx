@@ -1,0 +1,102 @@
+'use client';
+import {useEffect,useRef,useState} from 'react';
+import {get,post,explain} from './api-client';
+import ContactAgent from './contact-agent';
+
+type History={id:string;study:string;objective:string;status:string;updated_at:string};
+type Index={enabled:boolean;provider_ready:boolean;runs:History[]};
+type Decision={id:string;action:string;why:string;summary?:string;next_step?:string;basis?:string[]};
+type Evidence={label:string;href:string|null;sha256?:string};
+type Observation={ref:string;action:string;decision_id:string;operation_ack?:boolean;job_id?:string;receipt_id?:string;
+  raw?:{status:string;observed_at?:string;latest_status_at?:string;job_id?:string;registration_state?:string;facts:Record<string,number|boolean|string>;
+    tasks:{type:string;status:string;count:number}[];pending:{code:string;count:number}[];evidence:Evidence[]}};
+type Run=History&{version:string;reason?:string;checkpoint:number;conclusion?:Decision;decisions:Decision[];
+  observations:Observation[];calls:{step_key:string;invocation_id:string;offered:string[];accounting:{state:string}}[]};
+const status:Record<string,string>={READY:'已排队',RUNNING:'正在检查',WAITING_SESSION:'等待本机会话',RECONCILE:'等待调用对账',
+  BLOCKED:'执行受限',COMPLETE:'已完成',AWAIT_HUMAN:'需要人工判断'};
+const action:Record<string,string>={inspect_progress:'查看研究进度',track_job:'核对原任务',reconcile_job:'对账任务与产物',
+  recover_registration:'恢复原任务的结果登记',readback:'重新读取原任务',report_progress:'报告结论和下一步',request_review:'请求人工判断'};
+const example='检查当前研究做到哪一步了，有哪些任务卡住？能安全恢复的请处理，完成后告诉我依据和下一步。';
+function detailLink(id:string){const u=new URL(location.href);u.searchParams.set('projectRun',id);u.searchParams.delete('agentCase');u.searchParams.delete('agentRun');history.replaceState(history.state,'',u);}
+
+function Progress({study,en}:{study:string;en:boolean}){
+ const base='/researches/'+encodeURIComponent(study)+'/cpu/project-agent';
+ const [index,setIndex]=useState<Index|null>(null),[run,setRun]=useState<Run|null>(null),[text,setText]=useState(''),
+   [error,setError]=useState(''),[busy,setBusy]=useState(false);
+ const selected=useRef(''),version=useRef(0),secret=useRef<HTMLInputElement>(null),locked=useRef(false);
+ const tr=(cn:string,other:string)=>en?other:cn;
+ async function select(id:string,rev:number){
+   selected.current=id;detailLink(id);
+   const value=await get<Run>(base+'/runs/'+id);
+   if(rev===version.current&&selected.current===id&&value.study===study)setRun(value);
+ }
+ useEffect(()=>{const rev=++version.current;selected.current='';setIndex(null);setRun(null);setError('');
+   void get<Index>(base).then(async i=>{if(version.current!==rev)return;setIndex(i);
+     const wanted=new URL(location.href).searchParams.get('projectRun');
+     const saved=wanted?i.runs.find(r=>r.id===wanted):i.runs[0];
+     if(wanted&&!saved)throw Error('当前研究没有此运行');if(saved)await select(saved.id,rev);
+   }).catch(e=>{if(rev===version.current)setError(explain(e,en));});
+   return ()=>{version.current++;selected.current='';};
+   // eslint-disable-next-line react-hooks/exhaustive-deps
+ },[study]);
+ useEffect(()=>{if(!run||!['READY','RUNNING'].includes(run.status))return;
+   const rev=version.current,id=run.id,t=setInterval(()=>{void get<Run>(base+'/runs/'+id).then(s=>{
+     if(rev===version.current&&selected.current===id)setRun(s);
+   }).catch(e=>{if(rev===version.current)setError(explain(e,en));});},1300);return ()=>clearInterval(t);
+ },[base,en,run?.id,run?.status]);
+ async function handle(fn:()=>Promise<void>){if(locked.current)return;locked.current=true;setBusy(true);setError('');
+   try{await fn();}catch(e){setError(explain(e,en));}finally{locked.current=false;setBusy(false);}}
+ async function launch(){await handle(async()=>{const rev=version.current;
+   const s=await post<Run>(base+'/runs',{objective:text.trim()},crypto.randomUUID());if(rev!==version.current)return;
+   selected.current=s.id;detailLink(s.id);setRun(s);setIndex(await get<Index>(base));
+ });}
+ const last=run?.observations.filter(o=>o.raw).at(-1)?.raw;const conclusion=run?.conclusion;
+ return <div className="research-agent">
+ {error&&<p role="alert">{error}</p>}
+ {run&&<section className="panel ra-reading" aria-label="研究检查结果">
+   <h3>{tr('研究检查结果','Study review')}</h3><p><strong>{status[run.status]||run.status}</strong> · {run.objective}</p>
+   {conclusion?<><p data-testid="project-conclusion">{conclusion.summary||conclusion.why}</p>
+   {conclusion.next_step&&<p><strong>{tr('下一步','Next step')}</strong>　{conclusion.next_step}</p>}</>:
+   <p role="status">{run.reason||action[run.decisions.at(-1)?.action||'']||tr('等待读取研究记录','Waiting to read study records')}</p>}
+   {last&&<p>{tr('已登记预测 Run','Registered prediction runs')} {last.facts.registered_prediction_runs??'—'} ·
+   {tr(' 已登记构象',' Registered poses')} {last.facts.registered_poses??'—'} ·
+   {tr(' 缺终态回执的科研任务',' Scientific jobs awaiting a terminal receipt')} {last.facts.inflight_science_jobs??'—'}</p>}
+   {!!last?.evidence?.length&&<div className="actions">{last.evidence.filter(e=>e.href).map((e,i)=>
+      <a key={i} className="ra-source" target="_blank" rel="noreferrer" href={e.href!}>{e.label}</a>)}</div>}
+   <details><summary>{tr('查看决策、任务及依据','Decisions, jobs and evidence')} · {run.decisions.length}</summary>
+   <ol>{run.decisions.map(d=>{const o=run.observations.find(v=>v.decision_id===d.id);
+     return <li key={d.id}><strong>{action[d.action]||d.action}</strong>　{d.why}
+       {o&&<p>{o.ref} · {o.operation_ack?tr('登记回执已保存','Registration receipt saved'):o.raw?.registration_state||o.raw?.status}
+       {(o.job_id||o.raw?.job_id)&&<> · Job {o.job_id||o.raw?.job_id}</>}</p>}</li>;})}</ol>
+   {last?.tasks?.map((item,i)=><p key={i}>{item.type} · {item.status} · {item.count}</p>)}
+   {(last?.latest_status_at||last?.observed_at)&&<p>{tr('状态时间','Status time')}　{new Date(last.latest_status_at||last.observed_at!).toLocaleString()}</p>}
+   <small>Run {run.id} · {tr('模型调用','Model calls')} {run.calls.length} · {tr('检查点','Checkpoint')} {run.checkpoint}</small>
+   </details>
+   {run.status==='WAITING_SESSION'&&<button disabled={busy||!index?.provider_ready} onClick={()=>void handle(async()=>{await post(base+'/runs/'+run.id+'/resume',{},crypto.randomUUID());await select(run.id,version.current);})}>续接原检查</button>}
+ </section>}
+ {index?.enabled&&<section className="panel"><label htmlFor="project-objective">{tr('研究问题','Research goal')}</label>
+   <textarea id="project-objective" maxLength={300} value={text} placeholder={example} onChange={e=>setText(e.target.value)}/>
+   {!index.provider_ready&&<div><label htmlFor="project-key">{tr('本次会话的 DeepSeek API Key','DeepSeek session key')}</label>
+   <input id="project-key" type="password" autoComplete="off" ref={secret}/>
+   <button disabled={busy} onClick={()=>void handle(async()=>{if(!secret.current)return;const value=secret.current.value;secret.current.value='';
+     await post('/providers/deepseek/configure',{key:value},crypto.randomUUID());setIndex(await get<Index>(base));})}>{tr('配置本机会话','Configure session')}</button></div>}
+   <button disabled={busy||!text.trim()||!index.provider_ready} onClick={()=>void launch()}>{tr('开始检查','Start review')}</button>
+ </section>}
+ {index&&!index.enabled&&!run&&<p>{tr('本研究当前没有进度检查授权。','This study has no active progress review authorization.')}</p>}
+ {!!index?.runs.length&&<section className="panel"><label htmlFor="project-history">{tr('已保存的项目检查','Saved reviews')}</label>
+   <select id="project-history" value={run?.id||''} onChange={e=>void select(e.target.value,version.current).catch(e=>setError(explain(e,en)))}>
+   <option disabled value="">—</option>{index.runs.map(r=><option key={r.id} value={r.id}>{r.objective} · {status[r.status]||r.status}</option>)}</select></section>}
+ </div>;
+}
+export default function ProjectAgent({study,en}:{study:string;en:boolean}){
+ const [old,setOld]=useState(false),[ready,setReady]=useState(false);
+ useEffect(()=>{setOld(new URL(location.href).searchParams.has('agentRun'));setReady(true);},[study]);
+ if(!ready)return null;
+ if(old)return <ContactAgent study={study} en={en}/>;
+ return <><Progress study={study} en={en}/><details><summary>{en?'Saved contact reviews':'已保存的接触研判'}</summary><ContactHistory study={study} en={en}/></details></>;
+}
+function ContactHistory({study,en}:{study:string;en:boolean}){
+ const [rows,setRows]=useState<History[]>([]);
+ useEffect(()=>{let live=true;void get<{runs:History[]}>('/researches/'+encodeURIComponent(study)+'/cpu/contact-agent').then(r=>{if(live)setRows(r.runs);}).catch(()=>{});return ()=>{live=false;};},[study]);
+ return rows.length?<ul>{rows.map(r=><li key={r.id}><a href={'/research-agent?study='+encodeURIComponent(study)+'&agentRun='+encodeURIComponent(r.id)}>{r.objective} · {status[r.status]||r.status} · {r.id.slice(0,8)}</a></li>)}</ul>:<p>{en?'No saved contact review':'暂无接触研判记录'}</p>;
+}

@@ -117,6 +117,8 @@ def create_app(settings=None):
                 await timer
             if reviewed_runner is not None:
                 await asyncio.to_thread(reviewed_runner.shutdown)
+            if progress_runner is not None:
+                await asyncio.to_thread(progress_runner.shutdown)
             vault.shutdown()
 
     app = FastAPI(lifespan=lifespan, title="ASSIGN CPU Scientific Workspace", docs_url=None, redoc_url=None,
@@ -126,6 +128,7 @@ def create_app(settings=None):
     from . import case_library, cpu_byok, cpu_syncraft_generation
     vault = cpu_byok.SessionVault(app.state.sessions)
     reviewed_runner = None
+    progress_runner = None
     app.state.contact_agent = os.environ.get("ASSIGN_M23B_ENABLED") == "1"
     app.state.reviewed_agent = app.state.contact_agent or os.environ.get("ASSIGN_M23_REVIEWED_ENABLED") == "1"
     if app.state.contact_agent:
@@ -133,6 +136,11 @@ def create_app(settings=None):
         from .m23b_agent import Runner as ContactRunner
         reviewed_runner = ContactRunner(settings,vault)
         app.include_router(contact_router(settings,reviewed_runner))
+        if os.environ.get("ASSIGN_M23_PROJECT_ENABLED") == "1":
+            from .m23_project_routes import router as project_router
+            from .m23_project_agent import Runner as ProjectRunner
+            progress_runner = ProjectRunner(settings,vault)
+            app.include_router(project_router(settings,progress_runner))
     elif app.state.reviewed_agent:
         from .m23_reviewed_routes import router as reviewed_router
         from .m23_reviewed_runtime import Runner
@@ -271,6 +279,8 @@ def create_app(settings=None):
         for name in ("remote_gpu", "local_gpu"):
             items.append({"id": name, "status": "NOT_IMPLEMENTED" if name in {"local_gpu","syncraft"} else "NOT_CONFIGURED",
                           "version": None, "reason": "NOT_ENABLED_IN_CPU_PROFILE", "verified": False})
+        if progress_runner is not None:
+            items.append({"id":"m23_project","status":"AVAILABLE","version":"1","verified":False,"reason":"ON_DEMAND_PROJECT_REVIEW"})
         if app.state.contact_agent:
             items.append({"id":"m23b_contact","status":"AVAILABLE","verified":False,"version":"1","reason":"STUDY_SCOPED_CONTACT_AGENT"})
         return {"mode": "local-review", "items": items}
