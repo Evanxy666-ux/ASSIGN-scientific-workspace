@@ -99,7 +99,8 @@ def bind_case(c, grant, pin, track, run_id, rid, view):
         trigger = c.execute("SELECT case_state FROM m23_ab_case WHERE run_id=%s AND campaign=%s "
                             "AND grant_sha=%s AND track=%s AND research_id=%s",
                             (repair["trigger_run_id"], predecessor, prior_grant, track, rid)).fetchone()
-        scope.require(trigger and trigger["case_state"] in {"BLOCKED", "FAILED"}, "AB_GENUINE_FAILED_TRIGGER_REQUIRED", 409)
+        valid_states = {"COMPLETE"} if repair["reason"] == "reviewed_finding_defect" else {"BLOCKED", "FAILED"}
+        scope.require(trigger and trigger["case_state"] in valid_states, "AB_GENUINE_FAILED_TRIGGER_REQUIRED", 409)
         other=c.execute("SELECT run_id FROM m23_ab_case WHERE prior_run_id=%s",(prior,)).fetchone()
         scope.require(not other,"AB_REPAIR_ALREADY_CLAIMED",409)
     c.execute("INSERT INTO m23_ab_case(run_id,campaign,track,research_id,view_name,grant_sha,prior_run_id)"

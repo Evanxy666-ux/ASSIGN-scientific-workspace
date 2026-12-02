@@ -75,6 +75,20 @@ def validate_successor(grant, selected):
         state = repair["prior_state"]
         if repair["reason"] == "defect_repair":
             scope.require(prior == trigger and state in {"BLOCKED","FAILED"}, "AB_GENUINE_FAILED_TRIGGER_REQUIRED")
+        elif repair["reason"] == "reviewed_finding_defect":
+            scope.require(key == ("B","p2y14r","B1") and prior == trigger and state == "COMPLETE",
+                          "AB_SCIENCE_REVIEW_SEAT_MISMATCH")
+            review, review_pin = scope.read_pinned("ASSIGN_M23_AB_FINDING_REVIEW")
+            expected = {
+                "decision": "REJECTED_METHODOLOGICAL_CLAIM", "prior_run_id": prior,
+                "prior_grant_sha256": parent_pin, "prior_release_sha":repair["prior_release_sha"],
+                "prior_campaign":repair["prior_campaign"], "research_id":grant["studies"][key[1]],
+                "view":key[2], "track":key[0], "defect_sha256":repair["defect_sha256"],
+                "extra_scientific_starts":0,
+            }
+            scope.require(review_pin == repair["review_sha256"] and isinstance(review,dict)
+                          and all(review.get(field) == value for field,value in expected.items())
+                          and scope.hex_digest(review.get("source_receipt_sha256")), "AB_INDEPENDENT_SCIENCE_REVIEW_REQUIRED")
         else:
             scope.require(repair["reason"] == "affected_acceptance" and prior != trigger and
                           state in {"COMPLETE","BLOCKED"}, "AB_AFFECTED_PRIOR_REQUIRED")

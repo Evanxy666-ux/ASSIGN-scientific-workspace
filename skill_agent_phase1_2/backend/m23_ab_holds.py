@@ -1,4 +1,4 @@
-"""Permit independent local work while one conclusively abandoned dispatch remains fully reserved."""
+"""Permit independent local work while reviewed, abandoned dispatches remain fully reserved."""
 from . import m23_reviewed_scope as scope
 
 HOLD_FIELDS = {"run_id", "invocation_id", "campaign", "step_key", "track", "study", "view", "grant_sha256",
@@ -6,7 +6,8 @@ HOLD_FIELDS = {"run_id", "invocation_id", "campaign", "step_key", "track", "stud
 
 def validate_holds(grant, selected):
     holds = grant["independent_unknown_holds"]
-    scope.require(isinstance(holds, list) and len(holds) <= 1, "AB_UNREVIEWED_UNKNOWN_HOLD")
+    scope.require(isinstance(holds, list) and len(holds) <= 2, "AB_UNREVIEWED_UNKNOWN_HOLD")
+    ids = set()
     for h in holds:
         scope.require(isinstance(h,dict) and set(h)==HOLD_FIELDS
                       and h["track"] == "A" and h["study"] in grant["studies"] and h["view"] in {"before","after"}
@@ -16,6 +17,8 @@ def validate_holds(grant, selected):
                       and type(h["reserved_micro"]) is int and h["reserved_micro"] > 0
                       and h["campaign"].startswith(grant["family"]+".")
                       and h["campaign"] != grant["campaign"], "AB_INVALID_UNKNOWN_HOLD")
+        scope.require(h["invocation_id"] not in ids, "AB_DUPLICATE_UNKNOWN_HOLD")
+        ids.add(h["invocation_id"])
         scope.require((h["track"],h["study"],h["view"]) not in selected, "AB_UNKNOWN_CASE_MUST_REMAIN_SEALED")
 
 def verify_abandoned(c, h, research_id):

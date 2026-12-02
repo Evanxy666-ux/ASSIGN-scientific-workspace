@@ -92,3 +92,44 @@ def test_held_cost_and_scoped_retry_without_second_scientific_claim(cluster,monk
         with pytest.raises(HTTPException):holds.verify_abandoned(c,dict(h,reserved_micro=5),old_rid)
         state=c.execute("SELECT state,charged_micro FROM m23_ab_call WHERE id=%s",(unknown_inv,)).fetchone()
         assert state==dict(state="UNKNOWN",charged_micro=reserve)
+
+def make_reviewed_finding(authority,monkeypatch):
+    g,check,parent=make_successor(authority,monkeypatch)
+    g["cases"]=[row for row in g["cases"] if row["view"]=="B1"]
+    prior=dict(repair("B1"),reason="reviewed_finding_defect",trigger_run_id=B1)
+    g["repairs"]=[prior]
+    cert=dict(decision="REJECTED_METHODOLOGICAL_CLAIM",prior_run_id=B1,prior_grant_sha256=PARENT,
+              prior_release_sha=prior["prior_release_sha"],prior_campaign=prior["prior_campaign"],
+              research_id=g["studies"]["p2y14r"],view="B1",track="B",defect_sha256=prior["defect_sha256"],
+              extra_scientific_starts=0,source_receipt_sha256="7"*64)
+    authority[2]["ASSIGN_M23_AB_FINDING_REVIEW"]=(cert,prior["review_sha256"])
+    return g,check,cert
+
+def test_reviewed_finding_is_one_named_b1_seat(authority,monkeypatch):
+    g,check,report=make_reviewed_finding(authority,monkeypatch)
+    assert check("B","B1")[0] is g
+    for view in ("B2","B3"):
+        with pytest.raises(HTTPException):check("B",view)
+
+@pytest.mark.parametrize("field,value",[
+    ("source_receipt_sha256",""),("prior_run_id",B2),("decision","APPROVED"),
+    ("prior_release_sha","1"*40),("view","B2"),("extra_scientific_starts",1)])
+def test_science_rejection_cannot_be_unsigned_or_substituted(authority,monkeypatch,field,value):
+    _,check,report=make_reviewed_finding(authority,monkeypatch);report[field]=value
+    with pytest.raises(HTTPException):check("B","B1")
+
+def test_only_distinct_named_holds_can_match_two_unknowns(authority,monkeypatch):
+    g,_,_=make_reviewed_finding(authority,monkeypatch)
+    def make(study,ordinal):
+        return dict(run_id=str(uuid4()),invocation_id=str(uuid4()),step_key="A:"+str(ordinal),
+                    campaign=scope.name(1),track="A",study=study,view="before",grant_sha256="a"*64,
+                    prompt_sha256="b"*64,reserved_micro=107613,local_reconciliation_sha256="e"*64)
+    first,second=make("ror1",2),make("p2y14r",4)
+    seats={("B","p2y14r","B1")}
+    g["independent_unknown_holds"]=[first,second]
+    holds.validate_holds(g,seats)
+    with pytest.raises(HTTPException):holds.validate_holds(g,seats|{("A","p2y14r","before")})
+    g["independent_unknown_holds"]=[first,dict(first)]
+    with pytest.raises(HTTPException):holds.validate_holds(g,seats)
+    g["independent_unknown_holds"]=[first,second,make("p2y14r",5)]
+    with pytest.raises(HTTPException):holds.validate_holds(g,seats)
