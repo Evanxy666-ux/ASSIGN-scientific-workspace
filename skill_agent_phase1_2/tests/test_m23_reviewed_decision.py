@@ -52,13 +52,13 @@ class ReviewedPlannerTests(unittest.TestCase):
     def test_early_and_terminal_review_and_readonly_selection(self):
         s=init(3)
         s["receipts"]=[{"tool":"inventory"},{"tool":"report_sources"}]
-        d=planner.validate({"action":"REVIEW","summary":"只有报告，尚缺模型预测。"},s)
+        d=planner.validate({"action":"REVIEW","summary":"只有报告，尚缺模型预测。","evidence_ids":[]},s)
         self.assertEqual(d["status"],"CORRECTABLE")
         self.assertIn("run_sources",d["feedback"])
         with self.assertRaises(HTTPException):
             planner.validate({"action":"TOOL","summary":"继续。","tool":"report_sources","arguments":{}},s)
         s["call_count"]=4
-        self.assertEqual(planner.validate({"action":"REVIEW","summary":"需要人工审查。"},s)["status"],"ACCEPTED")
+        self.assertEqual(planner.validate({"action":"REVIEW","summary":"需要人工审查。","evidence_ids":[]},s)["status"],"ACCEPTED")
         with self.assertRaises(HTTPException):
             planner.validate({"action":"TOOL","summary":"继续。","tool":"pair_evidence","arguments":{}},s)
 
@@ -114,16 +114,65 @@ class ReviewedPlannerTests(unittest.TestCase):
         self.assertNotIn("COMPLETE",payload["allowed_actions"])
         self.assertRaises(HTTPException,planner.validate,{"action":"TOOL","summary":"核对。","tool":"seed_comparison","arguments":{}},s)
 
-    def test_generic_review_after_tool_coverage_gets_one_correction(self):
+    def test_specific_human_decision_requires_grounded_conflict(self):
         s=init();s["call_count"]=3;s["receipts"]=[{"tool":t} for t in ("run_sources","pair_evidence","report_sources")]
         s["evidence"]=[evidence(1,"plip_limit","9J0B 实验侧 PLIP 资格受限，双边 PLIP Jaccard 无可报告数值。")]
-        review={"action":"REVIEW","summary":"缺少数据，需要进一步核对。"}
-        correction=planner.validate(review,s)
-        self.assertEqual(correction["status"],"CORRECTABLE")
-        precise={"action":"REVIEW","summary":"9J0B 实验侧 PLIP 资格受限，需独立专家复核。"}
+        review={"action":"REVIEW","summary":"缺少数据，需要进一步核对。","evidence_ids":[s["evidence"][0]["id"]]}
+        funcs=lambda st:{d["function"]["name"] for d in planner.request_body(st)["tools"]}
+        self.assertEqual(funcs(s),{"submit_findings"})
+        self.assertEqual(planner.validate(review,s)["status"],"CORRECTABLE")
+        conflict=evidence(2,"report","已核实的原始来源冲突，需要独立复核。");s["evidence"].append(conflict)
+        self.assertIn("request_review",funcs(s))
+        precise={"action":"REVIEW","summary":"原始来源冲突，需要独立复核。","evidence_ids":[conflict["id"]]}
         self.assertEqual(planner.validate(precise,s)["status"],"ACCEPTED")
-        s["decisions"]=[correction];s["call_count"]=4
-        self.assertEqual(planner.validate(review,s)["status"],"ACCEPTED")
+        precise["evidence_ids"]=[s["evidence"][0]["id"]]
+        self.assertEqual(planner.validate(precise,s)["status"],"CORRECTABLE")
+
+    def test_report_compound_cannot_borrow_another_snapshots_facts(self):
+        fields=["本配对已保存的科研报告包含 1 个 Run 和 4 项图件。",
+                "本配对的科研报告有 8 份可核对的导出文件。",
+                "本配对的已保存报告收录了 GLOBAL、POCKET 受体拟合。",
+                "本配对的科研摘要与证据档案均有中英文 HTML 和 PDF。"]
+        eid="e000000000001"; second="e000000000002"
+        text="已保存的科研报告包含 1 个 Run、4 项图件、8 份可核对的导出文件，并收录了 GLOBAL 与 POCKET 受体拟合。"
+        claim={"text":text,"evidence_ids":[eid]}
+        snapshots={eid:{"facts":fields}}
+        self.assertIsNone(planner.examine(claim,snapshots,False)[1])
+        self.assertIsNone(planner.examine({**claim,"text":"科研摘要与证据档案均提供中英文 HTML 和 PDF 格式。"},snapshots,False)[1])
+        for bad in (text.replace("8 份","7 份"),"本研究已登记1个Run、1个已知Seed、4个配对的预测结果。"):
+            self.assertEqual(planner.examine({**claim,"text":bad},snapshots,False)[1],"PROPOSITION_NOT_SUPPORTED")
+        divided={eid:{"facts":fields[:1]},second:{"facts":fields[1:]}}
+        self.assertEqual(planner.examine({**claim,"evidence_ids":[eid,second]},divided,False)[1],"PROPOSITION_NOT_SUPPORTED")
+
+    def test_missing_citation_on_one_row_preserves_other_submitted_statements(self):
+        s=init();s["call_count"]=4
+        e=evidence(1,"report","本研究已保存的科研报告包含 1 个 Run 和 4 项图件。")
+        s["evidence"]=[e];s["receipts"]=[{"tool":"report_sources"}]
+        good={"text":e["text"],"evidence_ids":[e["id"]]}
+        bad={"text":"没有工具以读取其他数据。","evidence_ids":[]}
+        d=planner.validate({"action":"COMPLETE","summary":"只查到一份报告。","claims":[good],"limitations":[bad]},s)
+        self.assertEqual(d["claims"],[good])
+        self.assertEqual(d["rejected_claims"][0]["reason"],"CITATION_REQUIRED")
+        self.assertEqual(d["status"],"CORRECTABLE")
+
+    def test_native_opening_dynamic_options_and_budgeted_terminal(self):
+        s=init(3)
+        for state,expected in ((s,{"run_sources","seed_comparison","report_sources","pair_evidence"}),
+                              (init(1),{"run_sources","report_sources","pair_evidence"})):
+            body=planner.request_body(state)
+            self.assertEqual(body["tool_choice"],"required")
+            self.assertNotIn("response_format",body)
+            names={f["function"]["name"] for f in body["tools"]}
+            self.assertEqual(names,expected)
+            for tool in body["tools"]:
+                self.assertEqual(tool["type"],"function")
+                self.assertEqual(tool["function"]["parameters"]["required"],["summary"])
+        s["receipts"]=[{"tool":x} for x in ("run_sources","seed_comparison","report_sources","pair_evidence")]
+        s["call_count"]=4;s["evidence"]=[evidence(1,"seeds","当前无法评估跨 Seed 波动。")]
+        body=planner.request_body(s)
+        self.assertEqual(body["tool_choice"]["function"]["name"],"submit_findings")
+        self.assertEqual(len(body["tools"]),1)
+        self.assertLessEqual(len(planner.compact(body).encode())+planner.CHAT_OVERHEAD,6000)
 
     def test_contacts_require_all_three_metrics_for_one_pair(self):
         s=init()

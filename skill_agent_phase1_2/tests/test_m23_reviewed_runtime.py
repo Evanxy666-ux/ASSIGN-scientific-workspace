@@ -210,3 +210,40 @@ def test_dispatch_after_control_cannot_be_replayed(tmp_path, monkeypatch, cluste
         assert routes_by_name["get"](rid, aid)["call_count"] == 1
     finally:
         agent.shutdown()
+
+def function_response(name, args):
+    reply = response(None, "tool_calls")
+    reply["choices"][0]["message"]["tool_calls"] = [{
+        "id": "synthetic-function-id",
+        "type": "function",
+        "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)},
+    }]
+    return reply
+
+
+@pytest.mark.parametrize("name,args,action", [
+    ("pair_evidence", {"summary": "核对配对来源"}, "TOOL"),
+    ("submit_findings", {"summary": "整理已读证据", "claims": [], "limitations": []}, "COMPLETE"),
+    ("request_review", {"summary": "存在来源冲突", "evidence_ids": ["e123456789012"]}, "REVIEW"),
+])
+def test_metered_single_native_function(name, args, action):
+    result = response_receipt(function_response(name, args), offered_functions={name})
+    assert result["format_issue"] is None
+    assert result["candidate"]["action"] == action
+    assert result["candidate"]["summary"] == args["summary"]
+    assert result["usage"]["total_tokens"] == 20
+    assert "synthetic-function-id" not in json.dumps(result)
+
+
+def test_native_protocol_rejects_unoffered_ambiguous_or_unverified_output():
+    reply = function_response("run_sources", {"summary": "核对"})
+    assert response_receipt(reply, offered_functions={"pair_evidence"})["format_issue"] == "PROVIDER_FUNCTION_NOT_OFFERED"
+    reply["choices"][0]["message"]["tool_calls"] *= 2
+    receipt = response_receipt(reply, offered_functions={"run_sources"})
+    assert receipt["format_issue"] == "PROVIDER_EXPECTED_ONE_FUNCTION" and receipt["usage"]
+    invalid = function_response("run_sources", {"summary": "核对", "research_id": "another"})
+    assert response_receipt(invalid, offered_functions={"run_sources"})["format_issue"] == "PROVIDER_FUNCTION_ARGUMENT_FIELDS_INVALID"
+    other = function_response("submit_findings", {"summary": "核对", "claims": [], "limitations": []})
+    other["choices"][0]["message"]["content"] = "另一项未经核验的断言"
+    assert response_receipt(other, offered_functions={"submit_findings"})["format_issue"] == "PROVIDER_FINAL_HAS_UNVERIFIED_TEXT"
+    assert response_receipt(response('{"action":"REVIEW"}'), offered_functions={"run_sources"})["format_issue"] == "PROVIDER_REQUIRED_FUNCTION_MISSING"

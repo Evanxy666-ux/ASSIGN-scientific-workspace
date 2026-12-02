@@ -7,6 +7,7 @@ from ..providers import deepseek_official as official
 from ..providers.base import scrub_text
 from ..scientific.contracts import digest
 from . import m23_agent_policy as policy
+from .m23_agent_evidence import TOOLS
 
 
 def unique_fields(pairs):
@@ -41,7 +42,37 @@ def safe_decision_value(value, depth=0):
     return value if value is None or isinstance(value, (bool, float, int)) else {"unexpected_type": True}
 
 
-def response_receipt(answer):
+def read_function_call(message, offered):
+    calls = message.get("tool_calls") if isinstance(message, dict) else None
+    if not isinstance(calls, list) or len(calls) != 1:
+        return "PROVIDER_EXPECTED_ONE_FUNCTION", None
+    call = calls[0]
+    if not isinstance(call, dict) or call.get("type") != "function" or not isinstance(call.get("function"), dict):
+        return "PROVIDER_FUNCTION_SHAPE_INVALID", None
+    fn = call["function"]
+    name, raw = fn.get("name"), fn.get("arguments")
+    if not isinstance(name, str) or name not in offered:
+        return "PROVIDER_FUNCTION_NOT_OFFERED", None
+    if not isinstance(raw, str):
+        return "PROVIDER_FUNCTION_ARGUMENTS_INVALID", None
+    try:
+        args = safe_decision_value(json.loads(raw, object_pairs_hook=unique_fields))
+    except (ValueError, RecursionError):
+        return "PROVIDER_FUNCTION_ARGUMENTS_INVALID", None
+    if not isinstance(args, dict):
+        return "PROVIDER_FUNCTION_ARGUMENTS_INVALID", None
+    if name in TOOLS and set(args) == {"summary"}:
+        return None, {"action": "TOOL", "tool": name, "arguments": {}, "summary": args["summary"]}
+    if name == "submit_findings" and set(args) == {"summary", "claims", "limitations"}:
+        if message.get("content") not in (None, "") and str(message["content"]).strip():
+            return "PROVIDER_FINAL_HAS_UNVERIFIED_TEXT", {"action": "COMPLETE", **args}
+        return None, {"action": "COMPLETE", **args}
+    if name == "request_review" and set(args) == {"summary", "evidence_ids"}:
+        return None, {"action": "REVIEW", **args}
+    return "PROVIDER_FUNCTION_ARGUMENT_FIELDS_INVALID", args
+
+
+def response_receipt(answer, *, offered_functions=None):
     """Accounting is independent of the validity of the JSON decision and citations."""
     fingerprint = digest(answer)
     obj = answer if isinstance(answer, dict) else {}
@@ -71,6 +102,10 @@ def response_receipt(answer):
         issue = "RESPONSE_CHOICE_COUNT"
     elif finish == "length":
         issue = "RESPONSE_TRUNCATED"
+    elif offered_functions is not None and finish == "tool_calls":
+        issue, decision = read_function_call(msg, offered_functions)
+    elif offered_functions is not None and finish == "stop" and isinstance(content, str) and content.strip():
+        issue = "PROVIDER_REQUIRED_FUNCTION_MISSING"
     elif content is None or (isinstance(content, str) and not content.strip()):
         issue = "RESPONSE_EMPTY"
     elif finish != "stop":

@@ -118,8 +118,8 @@ def create(db, rid, view, question, key):
         return state, True
 
 
-def record_response(db, rid, aid, invocation, answer):
-    receipt = response_receipt(answer)
+def record_response(db, rid, aid, invocation, answer, *, offered_functions=None):
+    receipt = response_receipt(answer, offered_functions=offered_functions)
     accounting = {k: v for k, v in receipt.items() if k != "candidate"}
     usage = receipt["usage"]
     accounting.update(usage or {})
@@ -263,11 +263,12 @@ class Runner:
                     verify_current(self.db.settings, rid, state)
                     body = planner.request_body(dict(state, remaining=CALLS_PER_RUN - state["call_count"]))
                     policy.reject(body["max_tokens"] == policy.OUTPUT_LIMIT and
-                                  sum(len(m["content"].encode()) for m in body["messages"]) + 128 <= policy.INPUT_LIMIT,
+                                  len(planner.compact(body).encode("utf-8")) + planner.CHAT_OVERHEAD <= policy.INPUT_LIMIT,
                                   "AGENT_REQUEST_SIZE", 409)
                     invocation = reserve(c, state, body)
                 answer = policy.call_provider(resolve, body, invocation)
-                record_response(self.db, rid, aid, invocation, answer)
+                offered = {t["function"]["name"] for t in body["tools"]} if "tools" in body else None
+                record_response(self.db, rid, aid, invocation, answer, offered_functions=offered)
         except HTTPException as error:
             self.fail(rid, aid, str(error.detail))
         except Exception:
