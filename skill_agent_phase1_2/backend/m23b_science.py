@@ -100,11 +100,14 @@ def _grant(settings, case):
     return {"grant_sha256":pin, "expires_at":g["expires_at"]}
 
 
+def _active_authority(settings, case_id):
+    # Archived runs are opened from their existing checkpoint. A new Agent observation
+    # always records its own current grant, including seats with no CPU execution.
+    return _grant(settings, case_id) if os.environ.get("ASSIGN_M23_AB_GRANT_FILE") else {}
+
+
 def inspect(settings, case_id):
-    authority = {}
-    if case_id == "B2" and os.environ.get("ASSIGN_M23_AB_GRANT_FILE"):
-        authority = _grant(settings, case_id)
-    return _request(settings, case_id, "inspect", authority)
+    return _request(settings, case_id, "inspect", _active_authority(settings, case_id))
 
 
 def submit(settings, case_id, *, agent_run_id, decision_id, observation_id):
@@ -132,8 +135,8 @@ def submit(settings, case_id, *, agent_run_id, decision_id, observation_id):
 
 
 def status(settings, case_id, *, task_id):
-    return _request(settings,case_id,"status",{"task_id":str(UUID(str(task_id)))})
+    return _request(settings,case_id,"status",{**_active_authority(settings, case_id), "task_id":str(UUID(str(task_id)))})
 
 
 def read(settings, case_id, *, task_id):
-    return _request(settings,case_id,"read",{"task_id":str(UUID(str(task_id)))})
+    return _request(settings,case_id,"read",{**_active_authority(settings, case_id), "task_id":str(UUID(str(task_id)))})

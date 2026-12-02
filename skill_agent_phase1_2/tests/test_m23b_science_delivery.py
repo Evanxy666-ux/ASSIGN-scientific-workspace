@@ -87,3 +87,33 @@ def test_b_links_never_borrow_other_clone_results():
         items=worker.links(case,{"reader_origin":origin},"owned-job","owned-result","owned-pair")
         assert all(entry["href"].startswith(origin+"/") for entry in items)
         assert any("bpContactJob=owned-job" in entry["href"] and "bpThreshold=4" in entry["href"] for entry in items)
+
+
+@pytest.mark.parametrize("case", ["B1", "B2", "B3"])
+def test_current_grant_is_bound_to_each_live_scientific_observation(monkeypatch, case):
+    task = str(uuid4())
+    authority = {"grant_sha256": "reviewed-successor", "expires_at": "fixed-window"}
+    monkeypatch.setenv("ASSIGN_M23_AB_GRANT_FILE", "local-pinned-contract")
+    grant = Mock(return_value=authority)
+    monkeypatch.setattr(s, "_grant", grant)
+    request = Mock(side_effect=lambda settings, case_id, action, body: (case_id, action, body))
+    monkeypatch.setattr(s, "_request", request)
+    assert s.inspect(None, case) == (case, "inspect", authority)
+    for read in (s.status, s.read):
+        case_id, action, body = read(None, case, task_id=task)
+        assert case_id == case and action in ("status", "read")
+        assert body == {**authority, "task_id": task}
+    assert grant.call_count == 3
+    if case != "B2":
+        with pytest.raises(HTTPException, match="B_CASE_READ_ONLY"):
+            s.submit(None, case, agent_run_id="unused", decision_id="unused", observation_id="unused")
+        assert request.call_count == 3
+
+
+def test_unauthorized_engineering_read_has_no_active_scientific_pin(monkeypatch):
+    monkeypatch.delenv("ASSIGN_M23_AB_GRANT_FILE", raising=False)
+    grant = Mock(side_effect=AssertionError("pregrant use"))
+    monkeypatch.setattr(s, "_grant", grant)
+    monkeypatch.setattr(s, "_request", lambda settings, case_id, action, body: body)
+    assert s.inspect(None, "B2") == {}
+    grant.assert_not_called()
