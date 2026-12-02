@@ -90,10 +90,16 @@ def bind_case(c, grant, pin, track, run_id, rid, view):
         scope.require(not other,"AB_EXISTING_CASE_REQUIRES_REVIEWED_REPAIR",409)
     else:
         prior=repair["prior_run_id"]
-        row=c.execute("SELECT campaign,case_state FROM m23_ab_case WHERE run_id=%s AND track=%s AND "
-                      "research_id=%s AND view_name=%s",(prior,track,rid,view)).fetchone()
-        scope.require(row and row["case_state"] in {"FAILED","BLOCKED"} and row["campaign"]!=grant["campaign"],
-                      "AB_REPAIR_PARENT_NOT_FAILED",409)
+        predecessor = repair["prior_campaign"]
+        prior_grant = repair["prior_grant_sha256"]
+        row = c.execute("SELECT campaign, grant_sha, case_state FROM m23_ab_case WHERE run_id=%s AND "
+                        "track=%s AND research_id=%s AND view_name=%s", (prior, track, rid, view)).fetchone()
+        scope.require(row and row["case_state"] == repair["prior_state"] and row["grant_sha"] == prior_grant
+                      and row["campaign"] == predecessor, "AB_REPAIR_PARENT_MISMATCH", 409)
+        trigger = c.execute("SELECT case_state FROM m23_ab_case WHERE run_id=%s AND campaign=%s "
+                            "AND grant_sha=%s AND track=%s AND research_id=%s",
+                            (repair["trigger_run_id"], predecessor, prior_grant, track, rid)).fetchone()
+        scope.require(trigger and trigger["case_state"] in {"BLOCKED", "FAILED"}, "AB_GENUINE_FAILED_TRIGGER_REQUIRED", 409)
         other=c.execute("SELECT run_id FROM m23_ab_case WHERE prior_run_id=%s",(prior,)).fetchone()
         scope.require(not other,"AB_REPAIR_ALREADY_CLAIMED",409)
     c.execute("INSERT INTO m23_ab_case(run_id,campaign,track,research_id,view_name,grant_sha,prior_run_id)"
@@ -133,7 +139,8 @@ def reserve_in(c, settings, track, run_id, step_key, body, rid, view, *, invocat
     scope.require(count<authority.LIMITS[track]["max_calls"],"AB_CASE_CALL_LIMIT",409)
     inp,out,reserved=wire_cost(body,track)
     balance=account(c)
-    scope.require(not balance["unsettled"],"AB_PREVIOUS_CALL_REQUIRES_RECONCILIATION",409)
+    from .m23_ab_holds import admit_independent
+    admit_independent(c, grant, balance, str(run_id), track, str(rid), view)
     scope.require(balance["total_charged_or_reserved_micro_cny"]+reserved<=grant["family_micro_cny"],
                   "AB_SHARED_CNY_CAP",409)
     uid=invocation_id or str(uuid4())

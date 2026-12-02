@@ -35,12 +35,58 @@ def _iso(text):
     except (ValueError,TypeError):
         scope.require(False,"AB_TIME_INVALID")
 
+def validate_successor(grant, selected):
+    predecessor, parent_pin = scope.read_pinned("ASSIGN_M23_AB_PARENT_GRANT")
+    scope.require(scope.hex_digest(parent_pin) and parent_pin == grant["parent_grant_sha256"]
+                  and predecessor["campaign"] == name(predecessor["revision"])
+                  and predecessor["revision"] < grant["revision"], "AB_WRONG_PREDECESSOR")
+    changeable = {"campaign", "revision", "parent_grant_sha256", "repairs", "cases", "track_sites"}
+    for key in FIELDS - changeable:
+        scope.require(predecessor.get(key) == grant[key], "AB_SUCCESSOR_CHANGED_ORIGINAL_CONTRACT")
+    scopes = {(c["track"], c["study"], c["view"]): c for c in predecessor["cases"]}
+    for case in grant["cases"]:
+        key = case["track"], case["study"], case["view"]
+        scope.require(scopes.get(key) == case, "AB_SUCCESSOR_CHANGED_CASE")
+    for track, site in grant["track_sites"].items():
+        prior = predecessor["track_sites"][track]
+        if any(k[0] == track for k in selected):
+            scope.require(site["release_sha"] != prior["release_sha"]
+                          and all(site[k] == prior[k] for k in ("origin", "api_host", "science_pg_port")),
+                          "AB_SUCCESSOR_BUILD_REQUIRED")
+        else:
+            scope.require(site == prior, "AB_UNRELATED_SITE_CHANGED")
+    keys = {"track", "study", "view", "prior_run_id", "trigger_run_id", "reason", "prior_state", "prior_grant_sha256",
+            "prior_release_sha", "prior_campaign", "defect_sha256", "review_sha256", "impact_sha256"}
+    repairs = grant["repairs"]
+    scope.require(isinstance(repairs,list) and len(repairs) == len(selected), "AB_REPAIR_REVIEW_REQUIRED")
+    cited = set()
+    for repair in repairs:
+        scope.require(isinstance(repair,dict) and set(repair) == keys, "AB_REPAIR_REVIEW_REQUIRED")
+        key = repair["track"], repair["study"], repair["view"]
+        scope.require(key in selected and key not in cited, "AB_REPAIR_REVIEW_REQUIRED")
+        cited.add(key)
+        scope.require(all(scope.canonical_uuid(repair[k]) for k in ("prior_run_id","trigger_run_id"))
+                      and all(scope.hex_digest(repair[k]) for k in ("defect_sha256","review_sha256","impact_sha256"))
+                      and repair["prior_campaign"] == predecessor["campaign"] and repair["prior_grant_sha256"] == parent_pin
+                      and repair["prior_release_sha"] == predecessor["track_sites"][key[0]]["release_sha"],
+                      "AB_REPAIR_REVIEW_REQUIRED")
+        prior = repair["prior_run_id"]
+        trigger = repair["trigger_run_id"]
+        state = repair["prior_state"]
+        if repair["reason"] == "defect_repair":
+            scope.require(prior == trigger and state in {"BLOCKED","FAILED"}, "AB_GENUINE_FAILED_TRIGGER_REQUIRED")
+        else:
+            scope.require(repair["reason"] == "affected_acceptance" and prior != trigger and
+                          state in {"COMPLETE","BLOCKED"}, "AB_AFFECTED_PRIOR_REQUIRED")
+
+
 def authorized(settings, track, rid, view):
     """Check the active grant/approval pair and the current track's own immutable site binding."""
     scope.require(track in SITES,"AB_TRACK_INVALID")
     g,pin=scope.read_pinned("ASSIGN_M23_AB_GRANT")
     approval,_=scope.read_pinned("ASSIGN_M23_AB_OPERATOR_APPROVAL")
-    scope.require(set(g)==FIELDS and g["version"]=="assign.m23.ab-grant.v4" and g["family"]==FAMILY
+    fields = FIELDS | ({"parent_grant_sha256", "independent_unknown_holds"} if type(g.get("revision")) is int and g["revision"] > 1 else set())
+    scope.require(set(g)==fields and g["version"]=="assign.m23.ab-grant.v4" and g["family"]==FAMILY
                   and g["campaign"]==name(g["revision"]) and g["mode"] in {"candidate","engineering"},
                   "AB_GRANT_SCHEMA")
     scope.require(approval=={"version":"assign.m23.ab-activation.v4","decision":"APPROVED",
@@ -99,15 +145,9 @@ def authorized(settings, track, rid, view):
     if g["revision"]==1:
         scope.require(selected==FIXED_SEATS and g["repairs"]==[],"AB_INITIAL_CASE_SET")
     else:
-        repairs=g["repairs"]
-        scope.require(isinstance(repairs,list) and 1<=len(repairs)<=len(selected), "AB_REPAIR_REVIEW_REQUIRED")
-        cited=set()
-        for r in repairs:
-            scope.require(isinstance(r,dict) and set(r)=={"track","study","view","prior_run_id","defect_sha256","review_sha256"}
-                          and scope.canonical_uuid(r["prior_run_id"]) and scope.hex_digest(r["defect_sha256"])
-                          and scope.hex_digest(r["review_sha256"]), "AB_REPAIR_REVIEW_REQUIRED")
-            cited.add((r["track"],r["study"],r["view"]))
-        scope.require(cited<=selected and len(cited)==len(repairs),"AB_REPAIR_REVIEW_REQUIRED")
+        validate_successor(g, selected)
+        from .m23_ab_holds import validate_holds
+        validate_holds(g, selected)
     own=next((c for c in cases if c["track"]==track and studies[c["study"]]==str(rid) and c["view"]==view),None)
     scope.require(own,"AB_CASE_NOT_AUTHORIZED")
     if track=="A":
