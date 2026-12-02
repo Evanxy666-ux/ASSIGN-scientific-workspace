@@ -79,6 +79,42 @@ def number(value):
     return type(value) in (int,float) and math.isfinite(value)
 
 
+def jaccard_basis(result):
+    """Verify archived values against contact_comparison.compare_scoped without recomputing contacts."""
+    shared,union,domain=(result.get(k) for k in ("intersection_size","union_size","common_decidable"))
+    check(all(type(x) is int for x in (shared,union,domain)) and 0<=shared<=union<=domain,
+          "CONTACT_ARCHIVED_COUNTS_INCONSISTENT")
+    value=result.get("jaccard")
+    check((union==0 and value is None) or (union>0 and number(value) and
+          math.isclose(value,shared/union,rel_tol=1e-10,abs_tol=1e-10)),"CONTACT_ARCHIVED_JACCARD_INCONSISTENT")
+    return {"scope_field":"common_decidable","numerator_field":"intersection_size","denominator_field":"union_size",
+            "denominator_value":union,"definition":"DEFINED" if union else "UNDEFINED_EMPTY_UNION"}
+
+
+def false_domain_denominator(text):
+    """Detect a stated sufficient condition or formula that replaces the union by the comparable domain."""
+    domain=r"(?:共同(?:可判定|覆盖|判定)?(?:域|位点|位置|残基)?|common (?:decidable |comparable )?(?:domain|scope|positions))"
+    coefficient=r"(?:jaccard|杰卡德|杰卡尔|相似系数)"
+    valid=r"(?:有意义|有定义|可定义|可以定义|已定义|可计算|有效|defined|calculable|meaningful|valid)"
+    scope_nonempty=r"(?:非空|不为空|大于\s*0|存在|non.?empty|positive|[1-9]\d*)"
+    positive_union=r"(?:并集|union)(?:大小|数|size|集合|为|是|有|达|=|\s){0,12}(?:非空|不为空|大于\s*0|[1-9]\d*|non.?empty|positive|greater than (?:zero|0))|(?:非空|non.?empty)\s*(?:的)?\s*(?:并集|union)"
+    for clause in re.split(r"[。;；!?！？\n]",text.lower()):
+        if not re.search(domain,clause) or not re.search(coefficient,clause):
+            continue
+        if re.search(r"(不是|并非|不是由|不能仅|不足以|不能因此|cannot alone|not sufficient|not the denominator)",clause):
+            continue
+        wrong_formula=re.search(coefficient+r".{0,28}(?:分母(?:为|是)|除以|除|/|divided by|denominator (?:is|equals))\s*"+domain,clause)
+        if wrong_formula:
+            return True
+        cause=re.search(domain+r".{0,28}"+scope_nonempty+r".{0,16}(?:故|所以|因此|因而|只要|则|即可|就|therefore|so|thus|hence).{0,22}"+coefficient+r".{0,14}"+valid,clause)
+        reverse=re.search(coefficient+r".{0,14}"+valid+r".{0,22}(?:因为|由于|取决于|只需|because|as long as).{0,10}"+domain+r".{0,28}"+scope_nonempty,clause)
+        just=re.search(r"(?:只要|只需|仅凭|as long as).{0,8}"+domain+r".{0,22}"+scope_nonempty+r".{0,24}"+coefficient+r".{0,12}"+valid,clause)
+        if (cause or reverse or just) and not re.search(positive_union,clause):
+            return True
+    return False
+
+
+
 def scientific_projection(obs,include_result):
     identity=obs.get("objects") or {}
     keys=("native_parent_label","native_seed","reference_structure","reference_ligand")
@@ -118,6 +154,11 @@ def wire(obs,phase,already=(),feedback=""):
         instructions={"REPORT":"以网页可核验的读数概述重合程度；保留分母为空、共同域不足与真实0的区别。",
                       "ASK_RESEARCHER":"若缺乏可判定的资料，请明确指出所限。","STOP":"根据真实结果说明停止的理由。"}
     context={"question":QUESTION,"observed":scientific_projection(obs,phase=="SYNTHESIZE"),"actions":instructions,"prior_actions":list(already)[-6:]}
+    if phase=="SYNTHESIZE":
+        context["metric_definition"]=jaccard_basis(obs["threshold_4"])
+        context["metric_instruction"]="The comparable domain filters both contact sets. Jaccard divides the intersection by the union of positive contacts. A positive union defines the ratio; an empty union gives null even when comparable residues exist. Use the verified union_size and jaccard in the answer."
+        if feedback=="CONTACT_JACCARD_DOMAIN_AS_DENOMINATOR":
+            context["correction"]="The reported denominator condition was wrong. Check the positive contact union, not merely a nonempty comparable domain."
     if phase=="SELECT":
         context["barriers"]=barriers(obs)
         context["scope_rule"]="Use STOP/ASK for a specific observed barrier or voluntary scientific judgment. A granted method needs no further permission. A missing result is eligible when the scope expressly authorizes a local method. Decide which action serves the requested comparison."
@@ -172,6 +213,11 @@ def decode(body,answer,obs):
     check((value is None and expected is None) or
           (number(value) and number(expected) and abs(value-expected)<=0.00005),"CONTACT_JACCARD_MISMATCH")
     for key in ("finding","limit"):args[key]=text_value(args[key],300)
+    jaccard_basis(result)
+    if any(false_domain_denominator(args[key]) for key in ("finding","limit")):
+        failure=HTTPException(409,"CONTACT_JACCARD_DOMAIN_AS_DENOMINATOR")
+        failure.submitted={k:args[k] for k in ("action","finding","limit","intersection_size","union_size","common_decidable","jaccard")}
+        raise failure
     # Distinguish a limitation from a positive experimental claim, even if all metrics copied correctly.
     check(bool(re.search(r"限|仅|不能|不足|不可|无法|并非|不代表|不等于|不证明|未|不直接|未知|需|缺",args["limit"])),"CONTACT_LIMIT_REQUIRED")
     positive=re.compile(r"(证实|证明|确定|验证)(了)?(其|二者|两者)?(实验(活性|亲和力)|药效|相同(的)?结合模式)")

@@ -86,6 +86,26 @@ class TestDecisions(TestCase):
         revised={**args,"finding":"接触并集为空，Jaccard 未定义。","intersection_size":0,"union_size":0,"jaccard":None}
         self.assertEqual(d.decode(d.wire(obs,"SYNTHESIZE"),response("contact_conclusion",revised),obs),revised)
 
+    def test_union_is_the_denominator_even_for_a_nonempty_comparable_domain(self):
+        obs=measured(observation("B2"))
+        truth={"action":"REPORT","finding":"在共同可判定域计算交集 3、并集 12，Jaccard 为 0.25。",
+               "limit":"重原子距离接触不能证明结合模式。","common_decidable":81,"intersection_size":3,"union_size":12,"jaccard":0.25}
+        wire=d.wire(obs,"SYNTHESIZE")
+        self.assertEqual(json.loads(wire["messages"][-1]["content"])["metric_definition"]["denominator_value"],12)
+        for wrong in ("共同可判定域为 81（非空），故该 Jaccard 有意义。","Jaccard 可定义，因为共同域非空。",
+                      "Jaccard 的分母是共同可判定位点数。","只要共同域非空，Jaccard 就有定义。"):
+            with self.assertRaisesRegex(HTTPException,"DOMAIN_AS_DENOMINATOR"):
+                d.decode(wire,response("contact_conclusion",{**truth,"finding":wrong}),obs)
+        for right in ("共同域为81，并集为12（非空），故 Jaccard 有定义。","共同域非空不足以证明 Jaccard 有定义。",
+                      "交集/并集为3/12，Jaccard 0.25。","共同可判定域为81。由于并集非空，Jaccard 为 0.25。"):
+            self.assertEqual(d.decode(wire,response("contact_conclusion",{**truth,"finding":right}),obs)["finding"],right)
+        for common in (0,81):
+            empty={**obs["threshold_4"],"common_decidable":common,"intersection_size":0,"union_size":0,"jaccard":None}
+            self.assertEqual(d.jaccard_basis(empty)["definition"],"UNDEFINED_EMPTY_UNION")
+            with self.assertRaisesRegex(HTTPException,"ARCHIVED_JACCARD"):
+                d.jaccard_basis({**empty,"jaccard":0})
+        self.assertEqual(d.jaccard_basis({**obs["threshold_4"],"intersection_size":0,"jaccard":0.0})["definition"],"DEFINED")
+
     def test_scientific_receipt_cannot_change_native_scope_or_gateway(self):
         for bad in ({"case_id":"B9"},{"reference_pose_id":d.POSE},{"run_id":str(uuid4())}):
             with self.assertRaises(HTTPException):d.wire({**observation("B2"),**bad},"SELECT")
