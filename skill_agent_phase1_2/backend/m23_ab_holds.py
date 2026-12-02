@@ -55,7 +55,11 @@ def admit_independent(c, grant, balance, run_id, track, rid, view):
     holds = grant.get("independent_unknown_holds", [])
     for h in holds:
         failed_rid = grant["studies"][h["study"]]
-        scope.require(run_id != h["run_id"] and (track,rid,view) != (h["track"],failed_rid,h["view"]),
+        independent = any(i["reason"]=="independent_unknown_acceptance" and i["prior_run_id"]==h["run_id"]
+                          and i.get("prior_invocation_id")==h["invocation_id"] and i["track"]==track
+                          and grant["studies"][i["study"]]==rid and i["view"]==view
+                          for i in grant.get("repairs",[]) if grant.get("version")=="assign.m23.independent-delivery-grant.v1")
+        scope.require(run_id != h["run_id"] and (independent or (track,rid,view) != (h["track"],failed_rid,h["view"])) ,
                       "AB_UNKNOWN_CASE_MUST_REMAIN_SEALED",409)
         verify_abandoned(c, h, failed_rid)
     scope.require(balance["unsettled"] == len(holds), "AB_PREVIOUS_CALL_REQUIRES_RECONCILIATION",409)

@@ -5,6 +5,7 @@ import os
 import re
 from urllib.parse import urlsplit
 
+from . import m23_delivery_authority as delivery
 from . import m23_agent_policy as policy
 from . import m23_reviewed_scope as scope
 
@@ -96,11 +97,15 @@ def validate_successor(grant, selected):
 
 def authorized(settings, track, rid, view):
     """Check the active grant/approval pair and the current track's own immutable site binding."""
-    scope.require(track in SITES,"AB_TRACK_INVALID")
+    scope.require(track in {*SITES,"P"},"AB_TRACK_INVALID")
     g,pin=scope.read_pinned("ASSIGN_M23_AB_GRANT")
     approval,_=scope.read_pinned("ASSIGN_M23_AB_OPERATOR_APPROVAL")
+    is_delivery = g.get("version") == delivery.VERSION
+    sites = {track: SITES["B" if track == "P" else track]} if is_delivery else SITES
+    limits = {track: delivery.PROJECT_LIMIT if track == "P" else LIMITS[track]} if is_delivery else LIMITS
+    scope.require(track in sites and (not is_delivery or track in {"A","P"}), "AB_TRACK_INVALID")
     fields = FIELDS | ({"parent_grant_sha256", "independent_unknown_holds"} if type(g.get("revision")) is int and g["revision"] > 1 else set())
-    scope.require(set(g)==fields and g["version"]=="assign.m23.ab-grant.v4" and g["family"]==FAMILY
+    scope.require(set(g)==fields and g["version"] in {"assign.m23.ab-grant.v4",delivery.VERSION} and g["family"]==FAMILY
                   and g["campaign"]==name(g["revision"]) and g["mode"] in {"candidate","engineering"},
                   "AB_GRANT_SCHEMA")
     scope.require(approval=={"version":"assign.m23.ab-activation.v4","decision":"APPROVED",
@@ -108,18 +113,19 @@ def authorized(settings, track, rid, view):
                   "AB_OPERATOR_PIN_REQUIRED")
     scope.require(g["currency"]=="CNY" and type(g["family_micro_cny"]) is int
                   and g["family_micro_cny"]==CEILING_MICRO and type(g["max_concurrency"]) is int
-                  and g["max_concurrency"]==1 and g["limits"]==LIMITS, "AB_EXACT_FAMILY_BUDGET_REQUIRED")
+                  and g["max_concurrency"]==1 and g["limits"]==limits, "AB_EXACT_FAMILY_BUDGET_REQUIRED")
     scope.require(g["provider"]=="DeepSeek Official API" and g["model"]==policy.official.MODEL_ID
                   and g["endpoint"]==policy.official.ENDPOINT and g["credential_reference"]=="session-vault",
                   "AB_PROVIDER_MISMATCH")
-    scope.require(set(g["inputs"])=={"archive_a_sha256","scope_b_sha256"} and
+    input_keys = {"archive_a_sha256","scope_b_sha256"} | ({"scope_p_sha256"} if is_delivery and track == "P" else set())
+    scope.require(set(g["inputs"])==input_keys and
                   all(scope.hex_digest(x) for x in g["inputs"].values()),"AB_INPUT_BINDING_REQUIRED")
     scope.require(set(g["historical"])=={"outside_v1_micro","reviewed_floor_micro","receipt_sha256","main_grant_sha256","remedy_grant_sha256"}
                   and g["historical"]["outside_v1_micro"]==171666 and g["historical"]["reviewed_floor_micro"]==127656
                   and all(scope.hex_digest(g["historical"][k]) for k in ("receipt_sha256","main_grant_sha256","remedy_grant_sha256")),
                   "AB_HISTORY_WATERMARK_MISMATCH")
-    scope.require(isinstance(g["track_sites"],dict) and set(g["track_sites"])==set(SITES),"AB_SITE_SET")
-    for key, expected in SITES.items():
+    scope.require(isinstance(g["track_sites"],dict) and set(g["track_sites"])==set(sites),"AB_SITE_SET")
+    for key, expected in sites.items():
         site = g["track_sites"][key]
         scope.require(isinstance(site,dict) and set(site)=={"origin","api_host","science_pg_port","release_sha","web_build_id"}
                       and isinstance(site["release_sha"],str) and re.fullmatch("[0-9a-f]{40}",site["release_sha"])
@@ -148,15 +154,17 @@ def authorized(settings, track, rid, view):
         scope.require(isinstance(case,dict) and set(case)=={"track","study","view","dataset_version","objective_sha256"},
                       "AB_CASE_BINDING")
         k=(case["track"],case["study"],case["view"])
-        scope.require(k in FIXED_SEATS and k not in selected and scope.hex_digest(case["objective_sha256"]),"AB_CASE_BINDING")
+        scope.require(k in (delivery.A_VIEWS | delivery.PROJECT_VIEWS if is_delivery else FIXED_SEATS) and k not in selected and scope.hex_digest(case["objective_sha256"]),"AB_CASE_BINDING")
         selected.add(k)
         source_view="after" if case["view"] in ("after","B1") else "before"
-        scope.require(case["dataset_version"]==versions[source_view],"AB_CASE_SOURCE_VERSION")
+        scope.require(scope.hex_digest(case["dataset_version"]) and (case["track"]=="P" or case["dataset_version"]==versions[source_view]),"AB_CASE_SOURCE_VERSION")
         if case["track"]=="A":
             scope.require(case["objective_sha256"]==hashlib.sha256(TARGET.encode()).hexdigest(),"AB_OBJECTIVE_MISMATCH")
     scope.require(isinstance(g["objective_sha256"],str) and g["objective_sha256"]==hashlib.sha256(TARGET.encode()).hexdigest(),
                   "AB_OBJECTIVE_MISMATCH")
-    if g["revision"]==1:
+    if is_delivery:
+        delivery.validate(g, selected, track)
+    elif g["revision"]==1:
         scope.require(selected==FIXED_SEATS and g["repairs"]==[],"AB_INITIAL_CASE_SET")
     else:
         validate_successor(g, selected)
@@ -168,7 +176,7 @@ def authorized(settings, track, rid, view):
         reg,regpin=scope._registry(settings)
         scope.require(regpin==g["inputs"]["archive_a_sha256"] and reg["studies"]==studies
                       and {k:v["dataset_version"] for k,v in reg["views"].items()}==versions,"AB_A_ARCHIVE_MISMATCH")
-    else:
+    elif track=="B":
         scope.require(g["inputs"]["scope_b_sha256"]==os.environ.get("ASSIGN_M23_B_SCOPE_SHA256"),"AB_B_SCIENCE_SCOPE_MISMATCH")
     quote=policy.read_price_evidence(os.environ.get("ASSIGN_M23_REVIEWED_PRICE_FILE",""))
     start,end,priced=(_iso(g[k]) for k in ("approved_at","expires_at","price_verified_at"))

@@ -9,6 +9,7 @@ import httpx
 from psycopg.rows import dict_row
 
 from . import m23_ab_scope as authority, m23_agent_policy as policy, m23_reviewed_scope as scope
+from . import m23_delivery_authority as delivery
 from .db import bounded_connection
 from ..scientific.contracts import digest
 
@@ -84,7 +85,9 @@ def bind_case(c, grant, pin, track, run_id, rid, view):
     prior=None
     repair=next((item for item in grant["repairs"] if item["track"]==track and item["view"]==view and
                  grant["studies"][item["study"]]==str(rid)),None)
-    if repair is None:
+    if grant.get("version")==delivery.VERSION:
+        prior=delivery.bind_prior(c,grant,track,rid,view,run_id)
+    elif repair is None:
         other=c.execute("SELECT run_id FROM m23_ab_case WHERE track=%s AND research_id=%s AND view_name=%s",
                         (track,rid,view)).fetchone()
         scope.require(not other,"AB_EXISTING_CASE_REQUIRES_REVIEWED_REPAIR",409)
@@ -108,7 +111,11 @@ def bind_case(c, grant, pin, track, run_id, rid, view):
 
 
 def wire_cost(body, track):
-    limits=authority.LIMITS[track]
+    limits=delivery.PROJECT_LIMIT if track=="P" else authority.LIMITS[track]
+    if track=="P":
+        from .m23_project_decision import validate_wire
+        validate_wire(body)
+    kinds={"project_action"} if track=="P" else authority.KINDS[track]
     allowed={"model","messages","tools","tool_choice","thinking","stream","max_tokens","temperature","top_p"}
     scope.require(isinstance(body,dict) and set(body)<=allowed and body.get("model")==policy.official.MODEL_ID
                   and body.get("stream",False) is False and type(body.get("max_tokens")) is int
@@ -116,7 +123,7 @@ def wire_cost(body, track):
     tools=body.get("tools")
     scope.require(isinstance(tools,list) and 1<=len(tools)<=3 and all(isinstance(t,dict)
                   and t.get("type")=="function" and isinstance(t.get("function"),dict)
-                  and t["function"].get("name") in authority.KINDS[track] for t in tools),"AB_TOOL_WIRE_NOT_ALLOWED")
+                  and t["function"].get("name") in kinds for t in tools),"AB_TOOL_WIRE_NOT_ALLOWED")
     messages=body.get("messages")
     scope.require(isinstance(messages,list) and 1<=len(messages)<=12 and all(isinstance(m,dict) and
                   set(m)=={"role","content"} and m["role"] in {"system","user","assistant"}
@@ -137,13 +144,16 @@ def reserve_in(c, settings, track, run_id, step_key, body, rid, view, *, invocat
     present=c.execute("SELECT state FROM m23_ab_call WHERE run_id=%s AND step_key=%s",(run_id,step_key)).fetchone()
     scope.require(not present,"AB_STEP_ALREADY_DISPATCHED",409)
     count=c.execute("SELECT count(*) AS n FROM m23_ab_call WHERE run_id=%s",(run_id,)).fetchone()["n"]
-    scope.require(count<authority.LIMITS[track]["max_calls"],"AB_CASE_CALL_LIMIT",409)
+    scope.require(count<(delivery.PROJECT_LIMIT if track=="P" else authority.LIMITS[track])["max_calls"],"AB_CASE_CALL_LIMIT",409)
     inp,out,reserved=wire_cost(body,track)
     balance=account(c)
     from .m23_ab_holds import admit_independent
     admit_independent(c, grant, balance, str(run_id), track, str(rid), view)
     scope.require(balance["total_charged_or_reserved_micro_cny"]+reserved<=grant["family_micro_cny"],
                   "AB_SHARED_CNY_CAP",409)
+    if grant.get("version")==delivery.VERSION:
+        scope.require(all(digest(body)!=h["prompt_sha256"] for h in grant["independent_unknown_holds"]),
+                      "DELIVERY_UNKNOWN_WIRE_REPLAY_FORBIDDEN",409)
     uid=invocation_id or str(uuid4())
     c.execute("INSERT INTO m23_ab_call(id,run_id,step_key,prompt_sha,state,input_bound,output_bound,"
               "reserved_micro,charged_micro) VALUES (%s,%s,%s,%s,'DISPATCHED',%s,%s,%s,%s)",
@@ -212,7 +222,20 @@ def lookup(settings,run_id,step_key):
 
 
 def mark_terminal(settings,track,run_id,status,*,rid,view):
-    scope.require(track in authority.SITES and status in TERMINAL,"AB_TERMINAL_STATE_INVALID")
+    scope.require(track in {*authority.SITES,"P"} and status in TERMINAL,"AB_TERMINAL_STATE_INVALID")
     with connection(settings) as c:
         c.execute("UPDATE m23_ab_case SET case_state=%s WHERE run_id=%s AND track=%s AND research_id=%s "
                   "AND view_name=%s AND case_state='OPEN'",(status,run_id,track,rid,view))
+
+
+def claim_in(c, settings, track, run_id, *, rid, view):
+    grant,pin = authority.authorized(settings,track,rid,view)
+    check_database(c,grant["mode"])
+    c.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",(LOCK,))
+    bind_case(c,grant,pin,track,run_id,rid,view)
+    return pin
+
+
+def claim(settings, track, run_id, *, rid, view):
+    with connection(settings) as c:
+        return claim_in(c,settings,track,run_id,rid=rid,view=view)
