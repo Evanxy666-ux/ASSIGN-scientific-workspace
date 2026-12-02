@@ -233,6 +233,28 @@ def pair_observations(c, rid, focus, load):
                 done.add(mode)
             out.append(entry)
     if focus:
+        # The reference measurement lives in the experimental methods ledger, outside the
+        # Native comparison jobs. Resolve it against the frozen view's own blob loader.
+        pid = focus["reference_pose_id"]
+        records = c.execute(
+            "WITH review AS (SELECT id,metadata FROM input_batches WHERE research_id=%s "
+            "AND kind='CPU_POSE_METHOD_REVIEW' AND metadata->>'pose_id'=%s "
+            "AND metadata->>'method'='HEAVY_ATOM_DISTANCE' ORDER BY created_at DESC,id DESC LIMIT 1) "
+            "SELECT a.metadata AS result FROM input_batches a JOIN review r "
+            "ON a.metadata->>'review_id'=r.id::text AND a.metadata->>'manifest_sha256'=r.metadata->>'manifest_sha256' "
+            "WHERE a.kind='CPU_POSE_METHOD_RESULT' AND a.research_id=%s AND a.metadata->>'pose_id'=%s "
+            "AND a.metadata->>'method'='HEAVY_ATOM_DISTANCE' AND a.metadata->>'status'='COMPUTED' "
+            "AND a.metadata->>'source_type'='EXPERIMENTAL_COMPLEX' AND r.metadata->>'status'='QUALIFIED' LIMIT 2",
+            (rid, pid, rid, pid)).fetchall()
+        if len(records) == 1:
+            result = records[0]["result"]
+            stored = artifact(load, result["result_sha256"], rid)
+            if stored != {k:v for k,v in result.items() if k not in {"id","result_sha256"}}:
+                raise HTTPException(409, "METHOD_RESULT_ARTIFACT_DRIFT")
+            label = result["pose_label"]
+            out.append(observation(label, f"/api/v1/researches/{rid}/cpu/poses/{pid}/analyses",
+                                   [result["id"], result["review_id"], result["manifest_sha256"], result["result_sha256"]],
+                                   "reference_distance", [f"{label}实验侧已有通过方法审查的重原子距离结果。"]))
         reviews = c.execute("SELECT r.metadata AS review,p.metadata->>'label' AS label FROM input_batches r "
                             "JOIN input_batches p ON p.research_id=r.research_id AND p.kind='CPU_POSE_EVIDENCE' "
                             "AND p.id::text=r.metadata->>'pose_id' WHERE r.research_id=%s "

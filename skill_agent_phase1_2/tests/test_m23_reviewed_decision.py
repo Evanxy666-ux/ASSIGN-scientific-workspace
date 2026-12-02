@@ -24,6 +24,16 @@ def init(seeds=1):
 
 
 class ReviewedPlannerTests(unittest.TestCase):
+    def test_shared_campaign_uses_bound_run_limits_after_legacy_fifth_call(self):
+        state = {**init(), "max_calls": 8, "input_limit": 16384, "output_limit": 2200, "call_count": 5}
+        wire = planner.request_body(state)
+        self.assertEqual(wire["max_tokens"], 2200)
+        self.assertEqual(json.loads(wire["messages"][1]["content"])["remaining"], 3)
+        with self.assertRaises(HTTPException):
+            planner.request_body({**state, "call_count": 8})
+        with self.assertRaises(HTTPException):
+            planner.request_body({**init(), "call_count": 5})
+
     def test_full_offline_before_round_and_authored_paraphrase(self):
         s=init()
         steps=[
