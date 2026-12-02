@@ -140,3 +140,56 @@ def status(settings, case_id, *, task_id):
 
 def read(settings, case_id, *, task_id):
     return _request(settings,case_id,"read",{**_active_authority(settings, case_id), "task_id":str(UUID(str(task_id)))})
+
+
+def _historical_grant(case_id, run):
+    # Archived grants attest the scope of a saved Run. They never authorize a new action.
+    pin = run.get("grant_sha")
+    require(isinstance(pin, str) and len(pin) == 64, "B_ARCHIVED_GRANT_REQUIRED", 403)
+    entries = json.loads(os.environ.get("ASSIGN_M23B_HISTORY_GRANTS", "{}"))
+    if pin == os.environ.get("ASSIGN_M23_AB_GRANT_SHA256"):
+        entries[pin] = {"grant":os.environ["ASSIGN_M23_AB_GRANT_FILE"],
+                        "approval":os.environ["ASSIGN_M23_AB_OPERATOR_APPROVAL_FILE"],
+                        "approval_sha256":os.environ["ASSIGN_M23_AB_OPERATOR_APPROVAL_SHA256"]}
+    binding = entries.get(pin)
+    require(isinstance(binding, dict), "B_ARCHIVED_GRANT_REQUIRED", 403)
+    grant_raw = Path(binding["grant"]).read_bytes()
+    approval_raw = Path(binding["approval"]).read_bytes()
+    require(hashlib.sha256(grant_raw).hexdigest() == pin and hashlib.sha256(approval_raw).hexdigest() == binding["approval_sha256"],
+            "B_ARCHIVED_APPROVAL_CHANGED", 403)
+    grant, approval = json.loads(grant_raw), json.loads(approval_raw)
+    _, view, registry_pin = registry(case_id)
+    expected = hashlib.sha256(OBJECTIVE.encode()).hexdigest()
+    matches = [seat for seat in grant["cases"] if seat["track"] == "B" and seat["view"] == case_id and
+               grant["studies"].get(seat["study"]) == RID and seat["dataset_version"] == view["dataset_version"] and
+               seat["objective_sha256"] == expected]
+    require(approval.get("grant_sha256") == pin and approval.get("decision") == "APPROVED" and
+            approval.get("campaign") == grant["campaign"] and approval.get("mode") == grant.get("mode") == "candidate" and
+            grant["inputs"]["scope_b_sha256"] == registry_pin and
+            run["study"] == RID and run["case_id"] == case_id and run["objective"] == OBJECTIVE and
+            run["dataset_version"] == view["dataset_version"] and len(matches) == 1,
+            "B_ARCHIVED_GRANT_SCOPE_CHANGED", 403)
+
+
+def historical_source(settings, run):
+    """Revalidate just the immutable sources recorded for this Run, using a reader connection."""
+    case = run["case_id"]
+    _historical_grant(case, run)
+    prior = run["observation"]
+    task = prior.get("task_id")
+    if task and prior.get("threshold_4"):
+        current = _request(settings, case, "read", {"task_id": task})
+    else:
+        current = _request(settings, case, "inspect", {})
+    for k in ("research_id", "run_id", "native_pose_id", "reference_pose_id", "dataset_version", "case_id", "objects"):
+        require(prior[k] == current[k], "B_ARCHIVED_OBJECT_CHANGED", 409)
+    old, fresh = prior["evidence"], current["evidence"]
+    for k in ("native_input_sha256", "experimental_result_id", "experimental_result_sha256"):
+        require(old.get(k) and old[k] == fresh.get(k), "B_ARCHIVED_EVIDENCE_CHANGED", 409)
+    for k in ("native_result_id", "native_result_sha256", "start_event_id", "terminal_id"):
+        require(old.get(k) is None or old[k] == fresh.get(k), "B_ARCHIVED_EVIDENCE_CHANGED", 409)
+    require((not task or task == current["task_id"]) and
+            all(row in fresh["threshold_records"] for row in old["threshold_records"]) and
+            (not prior.get("threshold_4") or prior["threshold_4"] == current.get("threshold_4")),
+            "B_ARCHIVED_COMPARISON_CHANGED", 409)
+    return current

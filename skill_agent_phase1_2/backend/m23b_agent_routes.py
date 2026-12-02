@@ -89,9 +89,7 @@ def router(settings,runner):
     def source(rid:UUID,aid:UUID,key:str):
         with agent.control(settings,True) as c:s=agent.load(c,rid,aid)
         old=safe_links(s["observation"]).get(key)
-        current=runner.science.inspect(settings,s["case_id"])
-        if s["observation"].get("threshold_4") and s["observation"].get("task_id"):
-            current=runner.science.read(settings,s["case_id"],task_id=s["observation"]["task_id"])
+        current=runner.science.historical_source(settings,s)
         agent.check(current["dataset_version"]==s["dataset_version"] and current["case_id"]==s["case_id"],"CONTACT_SOURCE_VERSION_CHANGED")
         if not old or old!=safe_links(current).get(key):raise HTTPException(404,"CONTACT_SOURCE_CHANGED")
         return RedirectResponse(old,status_code=303)

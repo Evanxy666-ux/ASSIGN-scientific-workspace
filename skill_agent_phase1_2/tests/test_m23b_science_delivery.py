@@ -117,3 +117,48 @@ def test_unauthorized_engineering_read_has_no_active_scientific_pin(monkeypatch)
     monkeypatch.setattr(s, "_request", lambda settings, case_id, action, body: body)
     assert s.inspect(None, "B2") == {}
     grant.assert_not_called()
+
+
+@pytest.mark.parametrize("changed", ["case_id", "native_pose_id", "dataset_version", "native_result_sha256",
+                                      "experimental_result_sha256", "threshold_records", "task_id"])
+def test_historical_source_only_accepts_the_original_objects_hashes_and_job(monkeypatch, changed):
+    from copy import deepcopy
+    row = {"research_id":s.RID,"run_id":s.RUN,"native_pose_id":s.NATIVE,"reference_pose_id":s.REFERENCE,
+           "dataset_version":"view","case_id":"B2","objects":{"native_parent_label":"fixture"},"task_id":"old",
+           "evidence":{"native_input_sha256":"cif","native_result_id":"result","native_result_sha256":"native",
+                       "experimental_result_id":"experiment","experimental_result_sha256":"ref",
+                       "threshold_records":[{"id":"j4","sha256":"frozen"}]},
+           "threshold_4":{"result_id":"j4","artifact_sha256":"frozen"}}
+    run={"case_id":"B2","observation":row}
+    new=deepcopy(row)
+    call=Mock(return_value=new)
+    monkeypatch.setattr(s,"_historical_grant",Mock())
+    monkeypatch.setattr(s,"_request",call)
+    assert s.historical_source(None,run)==row
+    assert call.call_args.args[2:]==("read",{"task_id":"old"})
+    if changed in new["evidence"]:
+        new["evidence"][changed]=[] if changed=="threshold_records" else "changed"
+    else:new[changed]="another"
+    with pytest.raises(HTTPException):s.historical_source(None,run)
+
+
+@pytest.mark.parametrize("fault", ["pin","case","activation","registered_hash","scope","objective"])
+def test_historical_grant_archive_never_accepts_cross_scope_or_modified_source(monkeypatch,tmp_path,fault):
+    import hashlib,json
+    gp=tmp_path/"frozen-grant.json";ap=tmp_path/"frozen-activation.json"
+    case="B2";scope_pin="registry";version="oldview"
+    question=hashlib.sha256(s.OBJECTIVE.encode()).hexdigest()
+    doc={"campaign":"old","mode":"candidate","inputs":{"scope_b_sha256":scope_pin},
+         "studies":{"p":s.RID},"cases":[{"track":"B","view":case,"study":"p","dataset_version":version,"objective_sha256":question}]}
+    if fault=="scope":doc["inputs"]["scope_b_sha256"]="foreign"
+    if fault=="objective":doc["cases"][0]["objective_sha256"]="other"
+    if fault=="case":doc["cases"][0]["view"]="B3"
+    gp.write_text(json.dumps(doc),encoding="utf8");pin=hashlib.sha256(gp.read_bytes()).hexdigest()
+    ap.write_text(json.dumps({"grant_sha256":pin,"decision":"APPROVED" if fault!="activation" else "REJECTED","mode":"candidate","campaign":"old"}),encoding="utf8")
+    record={"grant":str(gp),"approval":str(ap),"approval_sha256":hashlib.sha256(ap.read_bytes()).hexdigest()}
+    if fault=="registered_hash":record["approval_sha256"]="f"*64
+    monkeypatch.setenv("ASSIGN_M23B_HISTORY_GRANTS",json.dumps({pin:record}))
+    monkeypatch.delenv("ASSIGN_M23_AB_GRANT_SHA256",raising=False)
+    monkeypatch.setattr(s,"registry",lambda _:({},{"dataset_version":version},scope_pin))
+    run={"grant_sha":"a"*64 if fault=="pin" else pin,"case_id":"B2","objective":s.OBJECTIVE,"study":s.RID,"dataset_version":version}
+    with pytest.raises(HTTPException):s._historical_grant("B2",run)
