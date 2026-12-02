@@ -233,7 +233,8 @@ def step(db,vault,request,rid,aid,key):
                 s["decision_issue"]={"shape":"unparsed","category":category}
                 raise
             try:
-                decision,ids=policy.decision(content,s)
+                # The current invocation was counted at reservation; validate the same step the model saw.
+                decision,ids=policy.decision(content,s,remaining=4-s["call_count"])
             except HTTPException as rejection:
                 s["decision_issue"]=policy.decision_issue(content,rejection.detail)
                 raise

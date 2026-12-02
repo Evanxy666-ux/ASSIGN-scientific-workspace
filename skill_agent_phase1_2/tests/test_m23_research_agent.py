@@ -286,3 +286,80 @@ def test_rejected_invocation_accounting_survives_reopen_with_strict_scope(tmp_pa
     legacy=get(A,state["id"])
     assert legacy["decision_issue"] is None and legacy["invocations"]==state["invocations"]
     assert len(calls)==1
+
+def test_offered_decisions_follow_available_evidence_and_remaining_steps():
+    known={"id":"synthetic-source-5","text":"合成证据"}
+    state={"objective":DOC,"inventory":{"runs":1,"known_seeds":1},"receipts":[{"tool":"inventory"}],
+           "evidence":[],"call_count":0}
+    def prompt():
+        body=pol.request_body(state)
+        return body["messages"][0]["content"],json.loads(body["messages"][1]["content"])
+    sys,data=prompt()
+    assert data["allowed_actions"]==["TOOL","REVIEW"] and data["decisions_remaining"]==3
+    assert "COMPLETE" not in sys and "evidence_ids" not in sys
+    assert data["allowed_tools"] and "seed_comparison" not in data["allowed_tools"]
+    assert "REVIEW" in sys and "REVIEW" in data["allowed_actions"]
+    state["evidence"]=[known];state["call_count"]=1
+    sys,data=prompt()
+    assert data["allowed_actions"]==["TOOL","COMPLETE","REVIEW"]
+    assert data["observations"]==[{"id":known["id"],"finding":known["text"]}]
+    state["call_count"]=2
+    sys,data=prompt()
+    assert data["allowed_actions"]==["COMPLETE","REVIEW"] and data["allowed_tools"]=={} and "TOOL:" not in sys
+    with pytest.raises(HTTPException,match="AGENT_FINAL_DECISION_REQUIRED"):
+        pol.decision({"action":"TOOL","tool":"run_sources","arguments":{},"summary":"x"},state,remaining=1)
+    state["evidence"]=[]
+    sys,data=prompt()
+    assert data["allowed_actions"]==["REVIEW"] and "COMPLETE" not in sys and "TOOL:" not in sys
+    review={"action":"REVIEW","summary":"目前无可引用的正式结果。"}
+    assert pol.decision(review,state,remaining=1)[0]==review
+    with pytest.raises(HTTPException,match="AGENT_CITATION_INVALID"):
+        pol.decision({**review,"evidence_ids":[]},state,remaining=1)
+
+
+def test_json_transport_and_actual_research_step_path(tmp_path,monkeypatch,cluster):
+    import httpx
+    stem,port=cluster
+    name="m23_http_transport_shape"
+    with psycopg.connect(stem+"postgres",autocommit=True) as c:
+        c.execute(psycopg.sql.SQL("CREATE DATABASE {}").format(psycopg.sql.Identifier(name)))
+    monkeypatch.setattr(pol,"AUDIT_DATABASE",name)
+    cfg,_,_=config_at(tmp_path,monkeypatch,port,stem+"before_data")
+    db=Database(cfg);core.install_schema(cfg)
+    def facts(db,rid,tool,focus=None):
+        if tool=="inventory":return "EXAMPLE",{"runs":1,"known_seeds":1}
+        return [evidence.fact("示例","合成证据可回查",evidence.href(rid,"overview"),[tool,str(rid)])],False
+    monkeypatch.setattr(evidence,"read_tool",facts)
+    monkeypatch.setattr(core,"resolver",lambda *_:lambda _ref:"SYNTHETIC_TRANSPORT_ONLY")
+    monkeypatch.setattr(pol,"provider_probe",lambda *_:{"model":"TEST_DOUBLE"})
+    original_client=httpx.Client
+    received=[]
+    def reply(req):
+        assert req.method=="POST" and str(req.url)==pol.official.ENDPOINT
+        req_body=json.loads(req.content);data=json.loads(req_body["messages"][1]["content"])
+        received.append(data)
+        if len(received)==1:
+            assert data["allowed_actions"]==["TOOL","REVIEW"]
+            decision={"action":"TOOL","summary":"先核对来源。","tool":"run_sources","arguments":{}}
+        elif len(received)==2:
+            assert "COMPLETE" in data["allowed_actions"] and len(data["observations"])==1
+            decision={"action":"COMPLETE","summary":"引用已核对来源。","evidence_ids":[data["observations"][0]["id"]]}
+        else:
+            # Repeat the historical error class with a known synthetic cause.
+            assert "COMPLETE" not in data["allowed_actions"]
+            decision={"action":"COMPLETE","summary":"过早结束。","evidence_ids":["made-up-id"]}
+        return httpx.Response(200,json={"model":pol.official.MODEL_ID,"usage":{"prompt_tokens":50,
+            "completion_tokens":13,"total_tokens":63},"choices":[{"finish_reason":"stop","message":{
+                "role":"assistant","content":json.dumps(decision,ensure_ascii=False)}}]})
+    mocked=httpx.MockTransport(reply)
+    monkeypatch.setattr(httpx,"Client",lambda **kwargs:original_client(transport=mocked,**kwargs))
+    a=core.create(db,A,DOC,"create-wire-a")
+    req=SimpleNamespace(cookies={})
+    first=core.step(db,None,req,A,a["id"],"wire-first-a")
+    assert first["status"]=="READY" and first["receipts"][-1]["tool"]=="run_sources"
+    final=core.step(db,None,req,A,a["id"],"wire-finish-a")
+    assert final["status"]=="COMPLETE" and final["claims"][0]["evidence_ids"]==[first["evidence"][0]["id"]]
+    b=core.create(db,B,DOC,"create-wire-b")
+    premature=core.step(db,None,req,B,b["id"],"wire-first-b")
+    assert premature["reason"]=="AGENT_CITATION_INVALID" and premature["checkpoint"]==3
+    assert premature["decisions"]==[] and len(premature["receipts"])==1 and len(received)==3
