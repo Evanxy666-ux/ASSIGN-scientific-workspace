@@ -5,6 +5,9 @@ import os
 from pathlib import Path
 import re
 import sys
+import time
+import ctypes
+from ctypes import wintypes
 from urllib.parse import urlencode
 from uuid import UUID
 
@@ -38,6 +41,18 @@ def links(case, view, task, result, pair_id):
     return items
 
 
+def memory_admission():
+    m2_alignment.preflight()
+    class Memory(ctypes.Structure):
+        _fields_ = [("length",wintypes.DWORD),("load",wintypes.DWORD)] + [
+            (name,ctypes.c_ulonglong) for name in ("total","available","page","available_page",
+                                                   "virtual","available_virtual","extended")]
+    measurement=Memory()
+    measurement.length=ctypes.sizeof(measurement)
+    require(os.name=="nt" and ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(measurement))
+            and measurement.available>=3072*2**20,"AVAILABLE_MEMORY_BELOW_3_GIB")
+    return int(measurement.available)
+
 def qrows(c, kind, condition, args):
     rows=c.execute("SELECT id::text AS id,metadata FROM input_batches WHERE research_id=%s AND kind=%s AND "
                    +condition+" ORDER BY created_at,id", (RID,kind,*args)).fetchall()
@@ -61,6 +76,22 @@ def observe(c, case, spec, view, authority, want_detail=False):
     reference=native.experimental_result(c,rid,REFERENCE,METHOD)
     require(reference["result_sha256"]==b["reference_result_sha256"] and reference["pose_id"]==REFERENCE,
             "B_EXPERIMENTAL_REFERENCE_BINDING")
+    reference_pose=predictions.pose(c,rid,REFERENCE)
+    manifest=json.loads(get_blob(reference["manifest_sha256"]))
+    ligand=manifest["ligand"]
+    source=re.fullmatch(r"https://files\.rcsb\.org/download/([A-Za-z0-9]{4})\.cif",reference_pose["source_url"])
+    require(source and reference_pose["source_type"]=="EXPERIMENTAL_COMPLEX"
+            and reference_pose["artifacts"]["coordinates"]==manifest["source_sha256"]
+            and ligand["resname"]==reference_pose["ligand_name"] and manifest["pose_id"]==REFERENCE,
+            "B_EXPERIMENTAL_INSTANCE_DRIFT")
+    reference_code=source.group(1).upper()
+    cif_head=get_blob(manifest["source_sha256"]).split(None,1)[0]
+    require(cif_head.upper()==("DATA_"+reference_code).encode("ascii"),"B_EXPERIMENTAL_STRUCTURE_DRIFT")
+    objects={"native_parent_label":run["ligand_name"],"native_seed":run["seed"],
+             "reference_structure":reference_code,"reference_ligand":ligand["resname"],
+             "reference_instance":{"chain":ligand["chain"],"auth_seq_id":ligand["auth_seq_id"],
+                                   "insertion_code":ligand["insertion_code"]},
+             "reference_manifest_sha256":reference["manifest_sha256"]}
     key=preflight.contact_key(jobs.METHOD_VERSION,RID,pose,METHOD)
     native_result=jobs.cached(c,rid,jobs.RESULT,key)
     start=jobs.cached(c,rid,jobs.START,key)
@@ -88,7 +119,7 @@ def observe(c, case, spec, view, authority, want_detail=False):
         end=jobs.latest_event(c,rid,matches[0],(jobs.END,jobs.STOP,jobs.RESUME,native.KIND,"M22_LOCAL_BUSY")).get("metadata")
     claim=None
     if case=="B2":
-        claim=c.execute("SELECT agent_run::text,decision::text,job_id::text,state,operation_id,observation_id "
+        claim=c.execute("SELECT agent_run::text,decision::text,job_id::text,state,operation_id,observation_id,admission_available_bytes,work_wall_ms,created,completed "
                         "FROM m23b_science_claim WHERE scope_id='B2'").fetchone()
         require(not claim or claim["job_id"]==task,"B_CLAIM_TASK_SCOPE")
     if native_result or start:
@@ -124,10 +155,15 @@ def observe(c, case, spec, view, authority, want_detail=False):
     four=docs.get(4)
     out={"case_id":case,"research_id":RID,"run_id":RUN,"native_pose_id":NATIVE,"reference_pose_id":REFERENCE,
          "dataset_version":view["dataset_version"],"grant_sha256":authority.get("grant_sha256"),
-         "scientific_state":state,"task_id":task,"operation_id":operation,"allowed_actions":allowed,
+         "objects":objects,"scientific_state":state,"task_id":task,"operation_id":operation,"allowed_actions":allowed,
          "resources":{"new_cpu_start":int(bool(case=="B2" and start)),"new_pairs":int(bool(case=="B2" and docs)),
                       "new_threshold_records":len(docs) if case=="B2" else 0},"evidence":provenance,"links":links(
                             case,view,task,(native_result or {}).get("id"),four[0]["id"] if four else None)}
+    if claim:
+        out["resources"].update(admission_available_bytes=claim["admission_available_bytes"],
+           claim_at=claim["created"].isoformat(),
+           completed_at=claim["completed"].isoformat() if claim["completed"] else None,
+           scientific_work_wall_ms=claim["work_wall_ms"])
     if want_detail and four:
         row,doc=four
         side={doc[k]["pose_id"]:doc[k] for k in ("left","right")}
@@ -163,27 +199,29 @@ def run(case, cmd, body):
             return latest
         require(latest["observation_id"]==body["observation_id"] and latest["scientific_state"]=="QUALIFIED_MISSING"
                 and "REQUEST_ONE_NATIVE_DISTANCE" in latest["allowed_actions"],"B_STALE_MODEL_OBSERVATION")
-        m2_alignment.preflight()
         require(datetime.now(timezone.utc)<datetime.fromisoformat(body["expires_at"]),"B_SCIENTIFIC_AUTHORIZATION_EXPIRED",403)
+        available=memory_admission()
         # The transaction creates one existing platform job and consumes its only engineering allowance atomically.
         job=native.select(c,rid,[UUID(RUN)],[UUID(NATIVE)],UUID(REFERENCE),[METHOD])
         require(job.get("status")=="QUEUED" and job.get("id"),"B_SCIENCE_TASK_NOT_ACCEPTED")
         op=digest(["assign.m23b.distance.v1",pin,case,RID,latest["evidence"]["native_method_key"],
                    latest["evidence"]["experimental_result_sha256"]])
-        c.execute("INSERT INTO m23b_science_claim(scope_id,agent_run,decision,operation_id,observation_id,job_id,state)"
-                  " VALUES('B2',%s,%s,%s,%s,%s,'CLAIMED')",(body["agent_run_id"],body["decision_id"],op,body["observation_id"],job["id"]))
+        c.execute("INSERT INTO m23b_science_claim(scope_id,agent_run,decision,operation_id,observation_id,job_id,state,admission_available_bytes)"
+                  " VALUES('B2',%s,%s,%s,%s,%s,'CLAIMED',%s)",(body["agent_run_id"],body["decision_id"],op,body["observation_id"],job["id"],available))
     # Persist the dispatch boundary before entering the existing engine. A lost
     # return here is reconciled by the original job; no automatic redispatch.
     with db.transaction() as c:
         updated=c.execute("UPDATE m23b_science_claim SET state='DISPATCHED' WHERE scope_id='B2' AND "
                           "job_id=%s AND state='CLAIMED' RETURNING job_id",(job["id"],)).fetchone()
         require(updated,"B_DISPATCH_ALREADY_CLAIMED")
+    started_ns=time.monotonic_ns()
     jobs.run(db,rid,UUID(job["id"]))
+    work_ms=(time.monotonic_ns()-started_ns)//1_000_000
     with db.transaction() as c:
         result=observe(c,case,spec,view,body)
-        c.execute("UPDATE m23b_science_claim SET state=%s,completed=now() WHERE scope_id='B2' AND job_id=%s",
-                  (result["scientific_state"],job["id"]))
-    return result
+        c.execute("UPDATE m23b_science_claim SET state=%s,completed=now(),work_wall_ms=%s WHERE scope_id='B2' AND job_id=%s",
+                  (result["scientific_state"],work_ms,job["id"]))
+        return observe(c,case,spec,view,body)
 
 
 if __name__=="__main__":
