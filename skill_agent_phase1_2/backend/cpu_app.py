@@ -85,7 +85,8 @@ def create_app(settings=None):
     @asynccontextmanager
     async def lifespan(application):
         from . import m22_fresh_grant
-        await asyncio.to_thread(m22_fresh_grant.activate, db)
+        if not application.state.reviewed_agent:
+            await asyncio.to_thread(m22_fresh_grant.activate, db)
         async def expire_keys():
             while True:
                 await asyncio.sleep(30)
@@ -102,7 +103,8 @@ def create_app(settings=None):
             import logging
             logging.getLogger(__name__).warning("Discovery recovery waiting for local database")
         timer = asyncio.create_task(expire_keys())
-        recovery = asyncio.create_task(recover_discoveries()) if m22_release_controls.may_resume_discovery() else None
+        recovery = (asyncio.create_task(recover_discoveries())
+                    if not application.state.reviewed_agent and m22_release_controls.may_resume_discovery() else None)
         try:
             yield
         finally:
@@ -113,6 +115,8 @@ def create_app(settings=None):
             timer.cancel()
             with suppress(asyncio.CancelledError):
                 await timer
+            if reviewed_runner is not None:
+                await asyncio.to_thread(reviewed_runner.shutdown)
             vault.shutdown()
 
     app = FastAPI(lifespan=lifespan, title="ASSIGN CPU Scientific Workspace", docs_url=None, redoc_url=None,
@@ -121,8 +125,17 @@ def create_app(settings=None):
     app.state.sessions = Sessions()
     from . import case_library, cpu_byok, cpu_syncraft_generation
     vault = cpu_byok.SessionVault(app.state.sessions)
-    from .m23_research_agent import router as research_agent_router
-    app.include_router(research_agent_router(db, vault))
+    reviewed_runner = None
+    app.state.reviewed_agent = os.environ.get("ASSIGN_M23_REVIEWED_ENABLED") == "1"
+    if app.state.reviewed_agent:
+        from .m23_reviewed_routes import router as reviewed_router
+        from .m23_reviewed_runtime import Runner
+        reviewed_runner = Runner(db, vault)
+        app.state.reviewed_runner = reviewed_runner
+        app.include_router(reviewed_router(db, reviewed_runner))
+    else:
+        from .m23_research_agent import router as research_agent_router
+        app.include_router(research_agent_router(db, vault))
     app.include_router(case_library.router())
     app.include_router(cpu_byok.router(vault))
     app.include_router(cpu_syncraft_generation.router(db, vault))

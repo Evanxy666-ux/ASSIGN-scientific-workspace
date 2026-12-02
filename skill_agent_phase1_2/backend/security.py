@@ -74,6 +74,12 @@ class LocalBoundary(BaseHTTPMiddleware):
                             request.url.path
                         )
                     )
+                    if getattr(request.app.state, 'reviewed_agent', False):
+                        allowed = request.method == 'POST' and (
+                            request.url.path in {'/api/v1/providers/deepseek/configure', '/api/v1/providers/deepseek/clear'}
+                            or re.fullmatch(r'/api/v1/researches/[0-9a-f-]{36}/cpu/research-agent/reviewed/'
+                                            r'runs(?:/[0-9a-f-]{36}/(?:pause|resume|revoke))?', request.url.path)
+                        )
                     if not allowed:
                         return JSONResponse({'detail':'LOCAL_CPU_REVIEW_ACTION_UNAVAILABLE'}, status_code=403)
                 from . import m22_fresh_grant

@@ -84,11 +84,12 @@ def run_facts(c,rid,tool,focus):
     return out,more
 
 
-def report_facts(c,rid,focus=None):
+def report_facts(c,rid,focus=None,*,blob_loader=None):
+    load=blob_loader if blob_loader is not None else get_blob
     data,more=rows(c,rid,"reports")
     out=[]
     for row in data:
-        raw=get_blob(row["snapshot_sha256"])
+        raw=load(row["snapshot_sha256"])
         snap=json.loads(raw)
         if str(snap.get("research_id"))!=str(rid): raise HTTPException(409,"SNAPSHOT_RESEARCH_MISMATCH")
         if focus and ([r["id"] for r in snap["runs"]]!=[focus["run_id"]] or
@@ -101,7 +102,8 @@ def report_facts(c,rid,focus=None):
     return out,more
 
 
-def pair_facts(c,rid,focus):
+def pair_facts(c,rid,focus,*,blob_loader=None):
+    load=blob_loader if blob_loader is not None else get_blob
     run_rows,more=rows(c,rid,"runs")
     native_poses={p["pose_id"] for r in run_rows if r.get("adapter")=="BOLTZ_NATIVE_V1"
                   for p in r.get("poses",[]) if p.get("pose_id")}
@@ -121,7 +123,7 @@ def pair_facts(c,rid,focus):
                 ids={row.get("left_pose"),row.get("right_pose")}
                 if focus and ids!=members:continue
                 if native_poses and not ids & native_poses: continue
-                blob=json.loads(get_blob(row["artifact_hash"]))
+                blob=json.loads(load(row["artifact_hash"]))
                 if str(blob.get("research_id"))!=str(rid): raise HTTPException(409,"PAIR_RESEARCH_MISMATCH")
                 t=row.get("threshold");j=blob.get("jaccard")
                 if t is None: continue
@@ -134,7 +136,7 @@ def pair_facts(c,rid,focus):
             elif kind=="results":
                 if native_poses and row.get("pose_id") not in native_poses: continue
                 if row.get("method")!="NEW_PLIP": continue
-                blob=json.loads(get_blob(row["artifact_hash"]))
+                blob=json.loads(load(row["artifact_hash"]))
                 if str(blob.get("research_id"))!=str(rid) or blob.get("pose_id")!=row.get("pose_id"):
                     raise HTTPException(409,"PLIP_RESEARCH_MISMATCH")
                 txt=f"已保存 PLIP 实际计算和原始 XML，记录 {len(blob['contacts'])} 项相互作用。"
@@ -177,16 +179,16 @@ def pair_facts(c,rid,focus):
     return out,more
 
 
-def read_tool(db,rid,tool,focus=None):
+def read_tool(db,rid,tool,focus=None,*,blob_loader=None):
     with db.transaction() as c:
         c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         research_management.lookup(c,rid)
         if tool=="inventory":return inventory(c,rid)
         if tool in ("run_sources","seed_comparison"):values,cut=run_facts(c,rid,tool,focus)
-        elif tool=="report_sources":values,cut=report_facts(c,rid,focus)
+        elif tool=="report_sources":values,cut=report_facts(c,rid,focus,blob_loader=blob_loader)
         elif tool=="pair_evidence":
-            values,cut=pair_facts(c,rid,focus)
-            reports,rcut=report_facts(c,rid,focus)
+            values,cut=pair_facts(c,rid,focus,blob_loader=blob_loader)
+            reports,rcut=report_facts(c,rid,focus,blob_loader=blob_loader)
             values.extend(reports[:1]);cut=cut or rcut or len(reports)>1
         else:raise HTTPException(403,"AGENT_TOOL_NOT_AUTHORIZED")
         return values[:16],cut or len(values)>16

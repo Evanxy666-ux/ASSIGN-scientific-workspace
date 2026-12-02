@@ -1,0 +1,89 @@
+"""Minimum durable provider response needed to meter and resume a reviewed decision."""
+from hashlib import sha256
+import json
+import re
+
+from ..providers import deepseek_official as official
+from ..providers.base import scrub_text
+from ..scientific.contracts import digest
+from . import m23_agent_policy as policy
+
+
+def unique_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("DUPLICATE_DECISION_FIELD")
+        result[key] = value
+    return result
+
+
+def safe_decision_value(value, depth=0):
+    # Never retain arbitrary supplier fields, URLs, credentials or hidden reasoning.
+    if depth > 5:
+        return {"unexpected_shape": True}
+    if isinstance(value, dict):
+        allowed = {"action", "summary", "tool", "arguments", "claims", "limitations",
+                   "text", "evidence_ids", "reason", "kind"}
+        item = {key: safe_decision_value(v, depth + 1) for key, v in value.items() if key in allowed}
+        if value.keys() - allowed:
+            item["unexpected_field"] = True
+        return item
+    if isinstance(value, list):
+        return [safe_decision_value(v, depth + 1) for v in value] if len(value) <= 64 else {"too_many": True}
+    if isinstance(value, str):
+        if len(value) > 1800:
+            return {"too_long": True}
+        cleaned = scrub_text(value)
+        if re.search(r"https?://|[A-Z]:[\\/]|-----BEGIN", cleaned, re.I):
+            return {"redacted_external_reference": True}
+        return cleaned
+    return value if value is None or isinstance(value, (bool, float, int)) else {"unexpected_type": True}
+
+
+def response_receipt(answer):
+    """Accounting is independent of the validity of the JSON decision and citations."""
+    fingerprint = digest(answer)
+    obj = answer if isinstance(answer, dict) else {}
+    rid = obj.get("id")
+    model = obj.get("model")
+    model = model if isinstance(model, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,96}", model) else None
+    if model is not None:
+        model = scrub_text(model)
+    choices = obj.get("choices")
+    choice = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
+    finish = choice.get("finish_reason")
+    if finish not in ("stop", "length", "content_filter", "tool_calls", "insufficient_system_resource"):
+        finish = "unknown" if finish is not None else None
+    msg = choice.get("message")
+    content = msg.get("content") if isinstance(msg, dict) else None
+    u = obj.get("usage")
+    usage = None
+    if isinstance(u, dict):
+        i, o, total = (u.get(k) for k in ("prompt_tokens", "completion_tokens", "total_tokens"))
+        if all(type(n) is int and n >= 0 for n in (i, o, total)) and total == i + o:
+            usage = {"input_tokens": i, "output_tokens": o, "total_tokens": total,
+                     "conservative_cost_micro_CNY": i * 9 + o * 27}
+    issue, decision = None, None
+    if model != official.MODEL_ID:
+        issue = "PROVIDER_MODEL_MISMATCH"
+    elif not isinstance(choices, list) or len(choices) != 1:
+        issue = "RESPONSE_CHOICE_COUNT"
+    elif finish == "length":
+        issue = "RESPONSE_TRUNCATED"
+    elif content is None or (isinstance(content, str) and not content.strip()):
+        issue = "RESPONSE_EMPTY"
+    elif finish != "stop":
+        issue = "RESPONSE_FINISH_INCOMPLETE"
+    elif not isinstance(content, str):
+        issue = "RESPONSE_CONTENT_TYPE"
+    else:
+        try:
+            decision = safe_decision_value(json.loads(content, object_pairs_hook=unique_fields))
+        except (ValueError, RecursionError):
+            issue = "RESPONSE_INVALID_JSON"
+    over = bool(usage and (usage["input_tokens"] > policy.INPUT_LIMIT or usage["output_tokens"] > policy.OUTPUT_LIMIT))
+    return {"received_at": policy.timestamp(), "provider_id_sha256": sha256(rid.encode()).hexdigest()
+            if isinstance(rid, str) and rid else None, "actual_model": model, "finish_reason": finish,
+            "usage": usage, "over_limit": over, "response_sha256": fingerprint,
+            "format_issue": issue, "candidate": decision}

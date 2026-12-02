@@ -13,3 +13,11 @@
 
 .ra-provider { display: flex; gap: .6rem; flex-wrap: wrap; align-items: center; margin-top: 1rem; }
 .ra-provider input { min-width: 0; max-width: 100%; font: inherit; }
+
+.research-agent #ra-dataset { display: block; width: min(100%, 34rem); margin: .35rem 0 .9rem; }
+.ra-reading { max-width: 82ch; }
+.ra-reading h2 { margin-top: 0; overflow-wrap: anywhere; }
+.ra-reading small, .ra-reading dt { color: var(--muted); }
+.ra-reading dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .45rem 1rem; }
+.ra-reading dd { margin: 0; overflow-wrap: anywhere; }
+.ra-reading .ra-rejected .ra-claim { border-color: var(--muted); }
