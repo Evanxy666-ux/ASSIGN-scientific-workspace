@@ -86,6 +86,12 @@ class LocalBoundary(BaseHTTPMiddleware):
                             or re.fullmatch(r'/api/v1/researches/[0-9a-f-]{36}/cpu/contact-agent/runs'
                                             r'(?:/[0-9a-f-]{36}/resume)?',request.url.path)
                         )
+                    if getattr(request.app.state, 'project_agent', False) and request.method == 'POST':
+                        # Only the study-scoped Agent command surface. The project router checks the grant and intent.
+                        project_command = re.fullmatch(
+                            r'/api/v1/researches/[0-9a-f-]{36}/cpu/project-agent/runs(?:/[0-9a-f-]{36}/resume)?',
+                            request.url.path)
+                        allowed = allowed or bool(project_command)
                     if not allowed:
                         return JSONResponse({'detail':'LOCAL_CPU_REVIEW_ACTION_UNAVAILABLE'}, status_code=403)
                 from . import m22_fresh_grant

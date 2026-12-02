@@ -74,3 +74,36 @@ def test_denial_scrub_and_report_validation():
     wire=policy.build_wire(s,limits);u=json.loads(wire["messages"][1]["content"])
     u["observations"][0]["tasks"][0][1]="private_note";wire["messages"][1]["content"]=json.dumps(u)
     with pytest.raises(HTTPException):policy.validate_wire(wire)
+
+def test_browser_command_boundary_reaches_real_router_only_on_authorized_candidate(monkeypatch):
+    import asyncio
+    import httpx
+    from fastapi import FastAPI
+    from uuid import uuid4
+    from skill_agent_phase1_2.backend.m23_project_routes import router
+    from skill_agent_phase1_2.backend.security import LocalBoundary, Sessions, COOKIE
+    from skill_agent_phase1_2.backend import m22_release_controls, m22_fresh_grant
+    monkeypatch.setattr(m22_release_controls,"quiescent",lambda:False)
+    monkeypatch.setattr(m22_fresh_grant,"active",lambda:None)
+    origin="http://127.0.0.1:43770"; cfg=SimpleNamespace(instance_mode="local-review",origin=origin,api_host="127.0.0.1:43771")
+    app=FastAPI();app.state.settings=cfg;app.state.sessions=Sessions()
+    app.state.reviewed_agent=True;app.state.contact_agent=True;app.state.project_agent=True
+    sid,nonce=app.state.sessions.issue()
+    runner=SimpleNamespace(vault=SimpleNamespace(status=lambda _:{"configured":False}),
+                           read=lambda *args:{"id":str(args[1]),"study":str(args[0]),"observations":[],"status":"COMPLETE"})
+    app.include_router(router(cfg,runner));app.add_middleware(LocalBoundary)
+    async def check():
+        transport=httpx.ASGITransport(app=app,client=("127.0.0.1",8011))
+        async with httpx.AsyncClient(transport=transport,base_url=origin,cookies={COOKIE:sid}) as c:
+            base=f"/api/v1/researches/{uuid4()}/cpu/project-agent/runs"
+            headers={"Origin":origin,"X-CSRF-Token":nonce,"Idempotency-Key":str(uuid4())}
+            res=await c.post(base,headers=headers,json={"objective":goal})
+            assert (res.status_code,res.json()["detail"])==(409,"BYOK_KEY_REQUIRED")
+            assert (await c.post(base+"/"+str(uuid4())+"/resume",headers=headers,json={})).status_code==200
+            assert (await c.post(base,headers={**headers,"X-CSRF-Token":"wrong"},json={"objective":goal})).status_code==403
+            assert (await c.post(base,headers={**headers,"Origin":"http://127.0.0.1:20770"},json={"objective":goal})).status_code==403
+            assert (await c.post(base+"/recover_registration",headers=headers,json={})).status_code==403
+            app.state.project_agent=False
+            res=await c.post(base,headers=headers,json={"objective":goal})
+            assert (res.status_code,res.json()["detail"])==(403,"LOCAL_CPU_REVIEW_ACTION_UNAVAILABLE")
+    asyncio.run(check())

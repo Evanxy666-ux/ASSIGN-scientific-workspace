@@ -130,13 +130,14 @@ def create_app(settings=None):
     reviewed_runner = None
     progress_runner = None
     app.state.contact_agent = os.environ.get("ASSIGN_M23B_ENABLED") == "1"
+    app.state.project_agent = app.state.contact_agent and os.environ.get("ASSIGN_M23_PROJECT_ENABLED") == "1"
     app.state.reviewed_agent = app.state.contact_agent or os.environ.get("ASSIGN_M23_REVIEWED_ENABLED") == "1"
     if app.state.contact_agent:
         from .m23b_agent_routes import router as contact_router
         from .m23b_agent import Runner as ContactRunner
         reviewed_runner = ContactRunner(settings,vault)
         app.include_router(contact_router(settings,reviewed_runner))
-        if os.environ.get("ASSIGN_M23_PROJECT_ENABLED") == "1":
+        if app.state.project_agent:
             from .m23_project_routes import router as project_router
             from .m23_project_agent import Runner as ProjectRunner
             progress_runner = ProjectRunner(settings,vault)
