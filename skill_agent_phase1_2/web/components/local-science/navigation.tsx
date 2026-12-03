@@ -52,7 +52,8 @@ export function scopedDate(value:string|undefined,en:boolean){
 }
 export function destination(view:View,study:string,changes:Record<string,string|null>={}){
   const path=view==='overview'?'/':'/'+view;
-  if(!study||view==='cases')return path;
+  if(!study)return path;
+  if(view==='cases')return path+'?'+new URLSearchParams({returnStudy:study}).toString();
   const query=new URLSearchParams({study});
   if(typeof window!=='undefined'){
     const here=new URLSearchParams(window.location.search);
@@ -64,7 +65,7 @@ export function destination(view:View,study:string,changes:Record<string,string|
   for(const [key,val] of Object.entries(changes))if(val)query.set(key,val);else query.delete(key);
   return path+'?'+query.toString();
 }
-export function Navigation({view,study,studyName,resolvingStudy=false,t,en,onLanguage,onStudies,children}:{view:View;study:string;studyName?:string;resolvingStudy?:boolean;t:Translate;en:boolean;onLanguage:()=>void;onStudies:()=>void;children:ReactNode}){
+export function Navigation({view,study,resolvingStudy=false,t,en,onLanguage,studies=[],children}:{view:View;study:string;studyName?:string;resolvingStudy?:boolean;t:Translate;en:boolean;onLanguage:()=>void;onStudies:()=>void;studies?:{id:string;name:string;display_name?:string;target_accession:string}[];children:ReactNode}){
   useSearch();
   const [open,setOpen]=useState(false);
   const menu=useRef<HTMLButtonElement>(null),drawer=useRef<HTMLElement>(null);
@@ -85,15 +86,27 @@ export function Navigation({view,study,studyName,resolvingStudy=false,t,en,onLan
   const link = (item:View) => resolvingStudy
     ? {role:'link' as const,'aria-disabled':true as const,tabIndex:-1}
     : {href:destination(item,study)};
-  const groups:View[][]=[['overview',...(study?['research-agent' as const]:[]),'cases','tasks','research','workflow'],['candidates','nominations'],['constructs','binding-predictions','interactions','admet'],['target-fishing','syncraft'],['reports','evidence'],['history','literature','approvals','replay','system']];
-  return <div className="research-shell"><a href="#main" className="skip-link">{t('跳到内容','Skip to content')}</a>
+  type Entry=[View,string,string];
+  const groups:{title:string;items:Entry[]}[]=study?[
+    {title:t('研究总览','Overview'),items:[['overview','研究主页','Study home'],['research-agent','研究助手记录','Research assistant']]},
+    {title:t('分子设计与性质','Design & properties'),items:[['candidates','候选筛选与母体','Candidates & parents'],['syncraft','SynCraft 化学编辑','SynCraft editing'],['admet','ADMET 性质','ADMET properties'],['target-fishing','靶点反钓','Target fishing']]},
+    {title:t('结构与结合预测','Structure & binding'),items:[['binding-predictions','结合预测与构建体','Prediction & constructs'],['interactions','结构接触分析','Structure contacts']]},
+    {title:t('报告与证据档案','Reports & evidence'),items:[['reports','图件与科研报告','Figures & reports'],['evidence','证据与运行档案','Evidence & activity']]}
+  ]:[{title:'',items:[['overview','全部研究','All studies'],['cases','科研案例库','Case library'],['system','本机科学工具','Local tools']]}];
+  const parents:Partial<Record<View,View>>={research:'overview',workflow:'overview',nominations:'candidates',constructs:'binding-predictions',tasks:'evidence',history:'evidence',literature:'evidence',approvals:'evidence',replay:'binding-predictions'};
+  const active=parents[view]||view;
+  const heading=groups.flatMap(g=>g.items).find(([key])=>key===view);
+  return <div className="research-shell ux-shell"><a href="#main" className="skip-link">{t('跳到内容','Skip to content')}</a>
     {open&&<button className="research-scrim" aria-label={t('关闭菜单','Close navigation')} onClick={()=>{setOpen(false);menu.current?.focus();}}/>}
     <aside className={'research-nav '+(open?'is-open':'')} id="research-navigation" ref={drawer}>
-      <div className="research-brand"><a {...link('overview')}>ASSIGN<span>Scientific Workspace</span></a><button className="research-close" onClick={()=>{setOpen(false);menu.current?.focus();}} aria-label={t('关闭菜单','Close navigation')}>×</button></div>
-      <nav aria-busy={resolvingStudy} aria-label={t('科研导航','Research navigation')}>{groups.map(group=><div className="unified-nav-group" key={group[0]}>{group.map(item=><a key={item} {...link(item)} aria-current={view===item?'page':undefined}><Icon name={routes[item][2]} size={17}/>{label(item,t)}</a>)}</div>)}</nav>
+      <div className="research-brand"><a href="/">ASSIGN<span>Scientific Workspace</span></a><button className="research-close" onClick={()=>{setOpen(false);menu.current?.focus();}} aria-label={t('关闭菜单','Close navigation')}>×</button></div>
+      <nav aria-busy={resolvingStudy} aria-label={t('科研导航','Research navigation')}>{groups.map(group=><div className="unified-nav-group" key={group.items[0][0]}>
+        {group.title&&<h2>{group.title}</h2>}{group.items.map(([item,zh,eng])=><a key={item} {...link(item)} aria-current={active===item?'page':undefined}><Icon name={routes[item][2]} size={17}/>{t(zh,eng)}</a>)}</div>)}</nav>
     </aside><div className="research-main"><header className="research-topbar">
       <button className="research-menu" ref={menu} aria-label={t('打开菜单','Open navigation')} aria-controls="research-navigation" aria-expanded={open} onClick={()=>setOpen(true)}>☰</button>
-      <span className="context-crumb">{studyName??t('科研工作区','Research')} <span aria-hidden="true">/</span> <b>{label(view,t)}</b></span>
-      <div className="context-controls"><button onClick={onStudies}>{t('全部研究','Studies')}</button><a {...link('system')}>{t('工具状态','Local tools')}</a><button onClick={onLanguage} lang={en?'zh-CN':'en'}>{en?'中文':'English'}</button></div>
+      <div className="context-crumb"><a href="/">{t('科研工作区','Workspace')}</a><span aria-hidden="true"> / </span>
+        {study&&studies.length>0&&<><select aria-label={t('快速切换研究','Switch study')} value={study} onChange={e=>location.assign('/?'+new URLSearchParams({study:e.target.value}))}>{studies.map(s=><option key={s.id} value={s.id}>{s.display_name||s.name} · {s.target_accession}</option>)}</select><span aria-hidden="true"> / </span></>}
+        <b>{heading?t(heading[1],heading[2]):label(view,t)}</b></div>
+      <div className="context-controls">{study&&<><a href={destination('cases',study)}>{t('案例库','Cases')}</a><a href={destination('system',study)}>{t('工具状态','Tools')}</a></>}<button onClick={onLanguage} lang={en?'zh-CN':'en'}>{en?'中文':'English'}</button></div>
     </header><main id="main" tabIndex={-1}>{children}</main></div></div>;
 }

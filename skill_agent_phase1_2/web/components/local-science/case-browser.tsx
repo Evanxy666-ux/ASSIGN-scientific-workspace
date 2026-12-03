@@ -32,9 +32,12 @@ function Pose({base,files,en,entry}:{base:string;files:Asset[];en:boolean;entry:
 }
 
 export function CaseBrowser({caseId}:{caseId?:string}){
+  const [returnStudy,setReturnStudy]=useState('');
   const [en,setEn]=useState(false),[rows,setRows]=useState<Summary[]>([]),[entry,setEntry]=useState<RecordView|null>(null);
   const [state,setState]=useState<'loading'|'ready'|'missing'|'failed'>('loading');
   useEffect(()=>{
+    const id=new URLSearchParams(location.search).get('returnStudy')||'';
+    if(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id))setReturnStudy(id);
     const english=localStorage.getItem('assign-m1-language')==='en';setEn(english);
     document.documentElement.lang=english?'en':'zh-CN';
   },[]);
@@ -58,12 +61,13 @@ export function CaseBrowser({caseId}:{caseId?:string}){
   const t=(cn:string,english:string)=>en?english:cn;
   const value=(label:Localized)=>en?label.en:label.zh;
   const title=t('科研案例库','Case library');
+  const suffix=returnStudy?'?'+new URLSearchParams({returnStudy}).toString():'';
   const base='/cases/'+encodeURIComponent(caseId??'');
   const url=(asset:Asset)=>'/api/v1'+base+(asset.permission==='VIEW'?'/view/':'/artifacts/')+asset.key;
   const status=(s:Summary)=>s.kind==='SYNTHETIC_DEMONSTRATION'?t('合成工作流演示','Synthetic workflow demonstration'):
     s.status==='FORMAL_SCIENTIFIC_HOLD'?t('历史回放 · 正式科研 HOLD','Historical replay · formal scientific HOLD'):t('历史预测构象 · REPLAYED','Historical predicted pose · REPLAYED');
   return <Navigation view="cases" study="" t={t} en={en} onLanguage={changeLanguage} onStudies={()=>window.location.assign('/research')}>
-    <div className="workspace-heading">{caseId&&<a href="/cases">← {title}</a>}
+    <div className="workspace-heading">{returnStudy&&<a className="case-return" href={'/?'+new URLSearchParams({study:returnStudy})}>← {t('返回当前研究','Return to current study')}</a>} {caseId&&<a href={'/cases'+suffix}>← {title}</a>}
       <h1>{entry?value(entry.summary.name):title}</h1>
       <p>{entry?value(entry.summary.scope):t('打开已核验的科研案例，查看计算来源、结果与证据。','Open a verified scientific case to explore its methods, results and evidence.')}</p></div>
     <div aria-live="polite">
@@ -73,7 +77,7 @@ export function CaseBrowser({caseId}:{caseId?:string}){
     </div>
     {state==='ready'&&!caseId&&<section aria-label={title} className="case-cards">{rows.map(s=><article className="panel" key={s.id}>
       <small>{s.target} · {status(s)}</small><h2>{value(s.name)}</h2><p>{value(s.scope)}</p>
-      <p>{value(s.source)}</p><a href={'/cases/'+s.id}>{t('打开案例','Open case')} →</a></article>)}</section>}
+      <p>{value(s.source)}</p><a href={'/cases/'+s.id+suffix}>{t('打开案例','Open case')} →</a></article>)}</section>}
     {state==='ready'&&entry&&<>
       <section className="panel"><p><strong>{entry.summary.target}</strong> · {status(entry.summary)} · {t('只读','Read-only')}</p>
         <p>{value(entry.method)}</p><p>{value(entry.summary.source)}</p>

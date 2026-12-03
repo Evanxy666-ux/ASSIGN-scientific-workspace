@@ -4,6 +4,7 @@ import {get,explain} from './api-client';
 import {destination} from './navigation';
 import {useBindingPreference} from './binding-preferences';
 import type {Translate} from './science-types';
+import {SavedContactShortcut,AssistantCard} from './study-shortcuts';
 import css from './binding-summary.module.css';
 
 export type ViewProps={base:string;study:string;t:Translate;en:boolean};
@@ -59,16 +60,30 @@ export function StudyOverview({base,study,t,en}:ViewProps){
   const {data,fault,retry}=useStudyView<SummaryView>(base+'/overview',study,en);
   if(!data)return <ReadStatus fault={fault} retry={retry} t={t}/>;
   const c=data.counts, bp=(tab:string)=>target(study,tab);
-  const advances=c.runs>0;
-  return <section className={'panel '+css.study} aria-label={t('研究概览','Study overview')}>
+  const single=data.runs.length===1?data.runs[0]:null;
+  const stages:[string,number,string][]=[
+    [t('筛选版本','Screens'),c.screenings,destination('candidates',study)],
+    [t('母体选择记录','Parent selections'),c.selections,destination('nominations',study)],
+    [t('预测任务','Prediction runs'),c.runs,bp('overview')],
+    [t('距离分析','Distance analyses'),c.distances,bp('residues')],
+    [t('报告快照','Report snapshots'),c.reports,destination('reports',study)]
+  ];
+  return <div className="hub-columns"><div className="hub-primary">
+    <section className={'panel hub-overview '+css.study} aria-label={t('研究概览','Study overview')}>
     <h2>{t('研究概览','Study overview')}</h2>
-    <div className="actions"><a className="primary-link" href={advances?bp('overview'):destination('candidates',study)}>{advances?t('查看预测结果','View prediction results'):t('候选筛选','Candidate screening')} →</a>
-      {c.frames>0&&<a href={bp('structure')}>{t('查看三维结构','View 3D structure')}</a>}
-      {c.report_sources.M2_OUTPUT_SNAPSHOT>0&&<a href={bp('outputs')}>{t('图件与报告','Figures and reports')}</a>}
-      <a href={destination('history',study)}>{t('查看研究历史','View study history')}</a></div>
-    <Tiles items={[[t('已登记分子','Registered molecules'),c.molecules,bp('overview')],[t('预测构建体','Prediction constructs'),c.constructs,bp('tasks')],
-      [t('预测任务','Prediction runs'),c.runs,bp('tasks')],[t('登记的预测构象','Prediction poses'),c.poses,bp('structure')],
-      [t('已保存对齐框架','Saved frames'),c.frames,bp('structure')],[t('报告快照（全部来源）','Report snapshots (all sources)'),c.reports,c.report_sources.M2_OUTPUT_SNAPSHOT?bp('outputs'):destination('reports',study)]]}/>
+    <Tiles items={[[t('已登记分子','Registered molecules'),c.molecules,bp('overview')],[t('预测构建体','Constructs'),c.constructs,bp('tasks')],
+      [t('预测任务','Prediction runs'),c.runs,bp('overview')],[t('登记构象','Registered poses'),c.poses,bp('structure')],
+      [t('对齐框架','Alignment frames'),c.frames,bp('structure')],[t('报告快照','Report snapshots'),c.reports,c.report_sources.M2_OUTPUT_SNAPSHOT?bp('outputs'):destination('reports',study)]]}/>
+    {single&&single.concentration!=null&&<div className="hub-finding"><strong>{single.ligand_name||data.molecules.find(m=>m.aliases.includes(single.molecule_id||''))?.name||t('已登记分子','Registered molecule')} · {single.seed===null?t('Seed 未知','Unknown seed'):'Seed '+single.seed}</strong>
+      <p>{t('Run 级模型预测 IC50-like','Run-level model prediction IC50-like')} <b>{Number(single.concentration.toFixed(1))} nM</b></p>
+      <small>{single.seed!==null?t('仅有一个已知 Seed，无法评估跨 Seed 波动。','One known seed. Cross-seed variation cannot be estimated.'):t('Seed 信息不足，无法评估跨 Seed 波动。','Seed metadata is insufficient to assess variation.')}</small></div>}
+    {data.runs.length>0&&<p className="hub-science-note">{t('亲和力为模型预测值，仍需实验验证。','Affinity values are model predictions awaiting experimental validation.')}</p>}
+    <nav className="hub-links" aria-label={t('专业视图直达','Open saved results')}>
+      {!!c.runs&&<a href={bp('overview')}>{t('查看预测结果','View predictions')} →</a>}{!!c.poses&&<a href={bp('structure')}>{t('查看三维结构','View structures')} →</a>}
+      {!!c.pairs&&<SavedContactShortcut study={study} base={base} t={t}/>}
+      {!!c.reports&&<a href={c.report_sources.M2_OUTPUT_SNAPSHOT?bp('outputs'):destination('reports',study)}>{t('查看已保存报告','Open saved reports')} →</a>}
+    </nav></section>
+    <section className="panel hub-stages"><h2>{t('科研阶段进度','Study progress')}</h2><ol>{stages.map(([name,value,href])=><li key={name}><a href={href}><span>{name}</span><strong>{value}</strong></a></li>)}</ol>
     <details><summary>{t('登记来源与科研记录','Registration and scientific records')}</summary>
       <dl className={css.details}>{([
         [t('预测输入合格身份','Prediction-eligible identities'),c.eligible],[t('历史资产导入批次','Historical asset imports'),c.historical_imports],
@@ -81,7 +96,7 @@ export function StudyOverview({base,study,t,en}:ViewProps){
         [t('研究证据报告快照','Discovery report snapshots'),c.report_sources.CPU_DISCOVERY_REPORT],
         [t('M2 输出快照','M2 output snapshots'),c.report_sources.M2_OUTPUT_SNAPSHOT],[t('M2 报告文件','M2 report files'),c.m2_report_files],
         [t('M2 科研图','M2 figures'),c.m2_figures]] as [string,number][]).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl></details>
-  </section>;
+  </section></div><AssistantCard key={study} study={study} base={base} en={en} t={t}/></div>;
 }
 export function seedEstimateLabel(s:Pick<SeedSummary,'valid_seed_count'|'seeds'>|undefined,t:Translate){
   if(!s?.valid_seed_count)return t('无合格 Seed 浓度','No qualified seed concentration');

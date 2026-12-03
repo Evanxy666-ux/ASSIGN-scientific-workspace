@@ -5,6 +5,7 @@ import type {FormEvent,ReactNode} from 'react';
 import {ApiError, explain, get, post} from './api-client';
 import {Navigation,contextEvent,currentContext,destination,label,scopedDate} from './navigation';
 import type {View} from './navigation';
+import {StudyDirectory,recordVisit} from './study-directory';
 import {Activity} from './activity';
 import ScienceWorkspace from './science-workspace';
 import ResearchAgent from './research-agent';
@@ -14,11 +15,21 @@ import ProjectAgent from './project-agent';
 type Study = {id:string; name:string; display_name?:string; target_accession:string; created_at?:string;species?:string;target_name?:string;objective?:string;archived?:boolean;study_purpose?:'QA_DEMO'|'RESEARCH'|'UNCLASSIFIED';accepted_derivative_count?:number};
 type Capability = {id:string; status:string; version?:string|null; reason?:string|null; verified?:boolean};
 const names:Record<string,[string,string]> = {
+  m23_project:['研究进度与登记恢复','Study progress and registration recovery'],m23b_contact:['受控接触分析','Controlled contact analysis'],
   rdkit:['分子身份与性质','Molecular identity and properties'],
   plip:['PLIP 接触分析','PLIP contact analysis'], admet:['ADMET 预测','ADMET prediction'],
   admet_read:['读取已有 ADMET 结果','Read existing ADMET results'], ai:['模型辅助研判','Model-assisted assessment'], syncraft:['SynCraft 化学编辑','SynCraft chemical editing'],
   target_fishing_local:['靶点反钓本地交接','Local target-fishing handoff'], external_data:['外部数据服务','External data providers'],
   remote_gpu:['远端 GPU','Remote GPU'], local_gpu:['本地 GPU','Local GPU']
+};
+const secondary:Partial<Record<View,[View,string,string][]>>={
+  candidates:[['nominations','母体优选','Parent prioritization']],
+  nominations:[['candidates','候选筛选','Candidate screening']],
+  'binding-predictions':[['constructs','结构与构建体','Structures & constructs'],['replay','预测与回放','Prediction replay']],
+  constructs:[['binding-predictions','结合预测','Binding prediction']],
+  reports:[['evidence','证据档案','Evidence archive']],
+  evidence:[['tasks','任务中心','Task center'],['history','研究历史','Study history'],['literature','文献证据','Literature'],['approvals','执行授权','Authorizations']],
+  history:[['evidence','证据与运行档案','Evidence & activity']],tasks:[['evidence','证据与运行档案','Evidence & activity']]
 };
 function capabilityName(id:string,en:boolean) {
   return names[id.toLowerCase()]?.[en?1:0] ?? id.replace(/_/g,' ');
@@ -52,7 +63,6 @@ function capabilityReason(cap:Capability,en:boolean) {
 
 export default function Workspace({view}:{view:View}){
   const [en,setEn]=useState(false),[selected,setSelected]=useState(''),[tools,setTools]=useState(false);
-  const [group,setGroup]=useState<'research'|'qa'|'all'>('research');
   const [historical,setHistorical]=useState(false),[scope,setScope]=useState('');
   const [studies,setStudies]=useState<Study[]>([]),[caps,setCaps]=useState<Capability[]>([]);
   const [busy,setBusy]=useState(true),[failure,setFailure]=useState<unknown>(null),[capError,setCapError]=useState<unknown>(null);
@@ -63,8 +73,8 @@ export default function Workspace({view}:{view:View}){
   const t=(zh:string,eng:string)=>en?eng:zh;
   const index=view==='overview'||view==='research', toolsView=tools||view==='system';
   const study=studies.find(s=>s.id===selected);
-  const shown=studies.filter(s=>group==='all'||(group==='qa'?s.study_purpose==='QA_DEMO':s.study_purpose!=='QA_DEMO'));
-  const title=label(view,t);
+  const title=view==='research-agent'?t('研究助手记录','Research assistant'):label(view,t);
+  useEffect(()=>{if(study&&!historical&&!toolsView)recordVisit(study.id,view);},[study,historical,toolsView,view]);
   function resetForm(){
     ++formEpoch.current;lock.current=false;setShowForm(false);setPosting(false);setFormError(null);
     setName('');setTarget('');setSpecies('');setObjective('');setDuplicates([]);pending.current={body:'',key:''};
@@ -119,15 +129,15 @@ export default function Workspace({view}:{view:View}){
       else setFormError(e);
     }finally{if(gen===formEpoch.current){lock.current=false;setPosting(false);}}
   }
-  const back=()=>{if(index){move('');}else location.assign('/research');};
+  const back=()=>location.assign(study&&!index?'/?'+new URLSearchParams({study:study.id}):'/');
   const activity=view==='tasks'||view==='history';
   const external=view==='approvals'||view==='replay';
   const displayName=study?.display_name||study?.name;
   const guardScope=(children:ReactNode)=>study&&scope&&scope!=='["",""]'?<ScienceWorkspace key={study.id+view+scope} study={study.id} view={view} en={en} admetAvailable={false}>{children}</ScienceWorkspace>:children;
-  return <Navigation view={toolsView?'system':view} resolvingStudy={busy&&!study} study={!historical&&study?study.id:''} studyName={!historical?displayName:undefined} en={en} t={t} onStudies={back} onLanguage={language}>
-    <div className="title research-page-heading"><div>{study&&!historical&&!toolsView&&<button className="back" onClick={back}>← {t('全部研究','All studies')}</button>}
-      <h1>{toolsView?t('本地科学工具','Local scientific tools'):index&&study&&!historical?displayName:title}</h1></div>
-      {index&&!toolsView&&!selected&&!showForm&&<a className="textbtn" href="/cases">{t('浏览科研案例','Browse case library')}</a>}
+  return <Navigation studies={studies} view={toolsView?'system':view} resolvingStudy={busy&&!study} study={!historical&&study?study.id:''} studyName={!historical?displayName:undefined} en={en} t={t} onStudies={back} onLanguage={language}>
+    <div className="title research-page-heading"><div>{study&&!historical&&!toolsView&&<button className="back" onClick={back}>← {index?t('全部研究','All studies'):t('返回研究主页','Return to study home')}</button>}
+      <h1>{toolsView?t('本地科学工具','Local scientific tools'):index&&!historical?(study?displayName:t('全部研究','All studies')):title}</h1></div>
+      
       {index&&!toolsView&&!selected&&!showForm&&!historical&&!failure&&!busy&&<button className="primary" onClick={()=>setShowForm(true)}>{t('新建研究','Create study')}</button>}
     </div>
     {historical?<section className="panel" role="alert"><h2>{t('研究上下文无法确认','Study context could not be verified')}</h2><p>{t('该地址含有旧版、重复或不一致的记录编号。请重新选择本机研究。','This address contains historical, repeated or inconsistent identifiers. Choose a saved local study.')}</p><a href="/research">{t('查看本地研究','Open saved studies')}</a></section>:
@@ -145,13 +155,11 @@ export default function Workspace({view}:{view:View}){
       <div className="actions"><button type="submit" className="primary" disabled={!name.trim()||!target.trim()}>{t('保存研究','Save study')}</button><button type="button" onClick={resetForm}>{t('取消','Cancel')}</button></div>
     </fieldset></form></section>:
     study?<section><div className="study-meta">{!index&&<><strong>{displayName}</strong> · </>}{t('靶点','Target')} <strong>{study.target_accession}</strong>{study.species&&' · '+study.species} · {t('创建于','Created')} {scopedDate(study.created_at,en)}{study.objective&&index&&<p>{study.objective}</p>}</div>
+      {(secondary[view]||view==='reports')&&<nav className="ux-secondary" aria-label={t('相关研究入口','Related study views')}>{view==='reports'&&<a href={destination('binding-predictions',study.id,{bpTab:'outputs'})}>{t('结合预测 · 图件与已保存报告','Binding prediction · figures and saved reports')}</a>}
+        {secondary[view]?.map(([key,zh,eng])=><a key={key} href={destination(key,study.id)}>{t(zh,eng)}</a>)}</nav>}
       {view==='research-agent'?(caps.some(c=>c.id==='m23_project'&&c.status==='AVAILABLE')?<ProjectAgent key={study.id} study={study.id} en={en}/>:caps.some(c=>c.id==='m23b_contact'&&c.status==='AVAILABLE')?<ContactAgent key={study.id} study={study.id} en={en}/>:caps.length||capError?<ResearchAgent key={study.id} study={study.id} en={en}/>:<p>{t('读取研究能力…','Loading study capabilities…')}</p>):activity?guardScope(<Activity mode={view==='tasks'?'tasks':'history'} key={study.id} study={study.id} en={en} t={t}/>):
        external?guardScope(<section className="panel"><h2>{t('当前可用范围','Current availability')}</h2><p>{view==='replay'?t('已完成的外部预测可在结合预测工作台导入。','Import completed external predictions in Binding prediction.'):t('此 CPU 实例的外部计算授权和机构审核尚未配置。','External compute authorization and institutional review are unconfigured in this CPU instance.')}</p><a href={destination(view==='approvals'?'system':view==='replay'?'binding-predictions':'evidence',study.id)}>{view==='approvals'?t('查看工具状态','View tool status'):view==='replay'?t('结合预测','Binding prediction'):t('查看科学证据','View scientific evidence')}</a></section>):
        <ScienceWorkspace key={study.id+view+scope} view={view} study={study.id} en={en} admetAvailable={caps.some(c=>c.id==='admet'&&c.status==='AVAILABLE')}/>}</section>:
-    <section><h2>{t('已保存的研究','Saved studies')}</h2>{!index&&<p>{t('请选择要查看的研究。','Select a study to open this stage.')}</p>}
-      {studies.length===0&&<p className="empty">{index?t('暂无研究。选择“新建研究”开始。','No studies yet. Select Create study to begin.'):<a href="/research">{t('前往研究管理创建研究','Create a study in Study management')}</a>}</p>}
-      <div className="sc-tabs" aria-label={t('研究类别','Study category')}>{([['research',t('科研研究','Research studies')],['qa',t('质控与演示','QA & demonstrations')],['all',t('全部研究','All studies')]] as const).map(([key,text])=><button key={key} aria-pressed={group===key} onClick={()=>setGroup(key)}>{text}</button>)}</div>
-      {studies.length>0&&!shown.length&&<p>{t('此类别暂无研究。','No studies in this category.')}</p>}
-      {shown.map(s=><button className="row study" key={s.id} onClick={()=>move(s.id)}><div><strong>{s.display_name||s.name}</strong><small>{s.target_accession}{s.archived?' · '+t('已归档','Archived'):''}</small></div><span>{scopedDate(s.created_at,en)}　→</span></button>)}</section>}
+    <StudyDirectory studies={studies} t={t} en={en} view={view}/>}
   </Navigation>;
 }

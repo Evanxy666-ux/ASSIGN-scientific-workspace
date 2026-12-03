@@ -5,6 +5,8 @@ import {ApiError,explain,get,guidedText,post} from './api-client';
 import {SynCraft} from './syncraft-view';
 import {DiscoveryWorkspace,ResearchReports} from './discovery-workspace';
 import {BindingWorkspace} from './binding-workspace';
+import {AgentEvidenceComparison} from './evidence-links';
+import {SavedContactShortcut} from './study-shortcuts';
 import {StudyOverview} from './binding-overview';
 import {HistoricalEvidence,historicalPage} from './historical-evidence';
 import type {HistoricalAssets} from './historical-evidence';
@@ -119,8 +121,8 @@ export default function ScienceWorkspace({study,en,admetAvailable,view,children}
     if(source.kind==='CSV')for(const c of columns){fields[c]=mapping[c]||null;}
     void submit('/screenings',{source_id:source.id,threshold:source.kind==='CSV'&&threshold.trim()?threshold.trim():null,columns:fields},t('筛选版本已保存。','Screening version saved.'));
   }
-  const index=view==='overview'||view==='research';
-  const workflow=view==='workflow',intake=view==='candidates',evidence=view==='evidence',reports=view==='reports';
+  const index=view==='overview'||view==='research'||view==='workflow';
+  const intake=view==='candidates',evidence=view==='evidence',reports=view==='reports';
   const chemistry=['candidates','nominations','syncraft','admet'].includes(view);
   const scoped=view==='constructs'||view==='interactions'||view==='literature'||chemistry||reports||evidence||view==='target-fishing';
   if(!data)return error?<p role="alert" className="error">{fieldError(error,en)} <button onClick={()=>{setError(null);void reload();}}>{t('刷新研究','Reload study')}</button></p>:<p role="status">{t('正在读取科研记录…','Loading research records…')}</p>;
@@ -128,6 +130,7 @@ export default function ScienceWorkspace({study,en,admetAvailable,view,children}
   if(!checked.ready)return <p role="status">{t('读取研究范围…','Loading research scope…')}</p>;
   if(checked.issue)return <section className="panel" role="alert"><p>{checked.issue==='CONTEXT_UNAVAILABLE'?t('无法核验研究选择。','Research selection could not be verified.'):t('所选身份不属于此研究范围。','Selected identity is unavailable in this research scope.')}</p><button onClick={()=>{if(checked.issue==='CONTEXT_UNAVAILABLE')location.reload();else updateLocation(Object.fromEntries([...scopeKeys,'generation','proposal','tab'].map(k=>[k,null])));}}>{t('重新载入研究','Reload study')}</button></section>;
   if(children!==undefined)return <>{children}</>;
+  if(view==='interactions'&&query.has('fromAgentRun'))return <AgentEvidenceComparison en={en}/>;
   const steps:Step[]=[
     {view:'candidates',count:data.versions.length,unit:t('个筛选版本','screening versions')},
     {view:'nominations',count:data.selections.length,unit:t('条母体选择记录','parent selections')},
@@ -144,7 +147,6 @@ export default function ScienceWorkspace({study,en,admetAvailable,view,children}
   const openEdit=(edit:typeof aiEdits[number])=>'/syncraft?'+new URLSearchParams({study,version:edit.version_id,parent:edit.parent_identity_hash,generation:edit.generation_id,proposal:edit.proposal_id}).toString();
   const models=(data.admet_results||[]).filter(r=>r.version_id===version?.id),savedReports=data.reports.filter(r=>r.version_id===version?.id);
   const returns=data.fishing_returns.filter(r=>r.version_id===version?.id);
-  const next=!data.versions.length?'candidates':!data.selections.length?'nominations':!data.reports.length?'reports':'evidence';
   return <div className="science">
     {index&&<StudyOverview key={study} base={base} study={study} t={t} en={en}/>}
     {index&&<nav className="actions" aria-label={t('研究级科研操作','Research actions')}>
@@ -157,15 +159,12 @@ export default function ScienceWorkspace({study,en,admetAvailable,view,children}
       initialTab={query.get('tab')||undefined} initialRef={query.get('reference')||undefined} initialSubject={query.get('derivative')||query.get('candidate')||query.get('parent')||undefined}/>}
     {(view==='constructs'||(view==='interactions'&&query.has('publicPose')))&&<PublicStructures key={base} base={base} study={study} t={t} contactsOnly={view==='interactions'}/>}
     {view==='interactions'&&!query.has('publicPose')&&<a href={destination('constructs',study)}>{t('公开结构与构建体','Public structures and constructs')}</a>}
+    {view==='interactions'&&!query.has('publicPose')&&<div className="hub-links"><SavedContactShortcut study={study} base={base} t={t}/><a href={destination('binding-predictions',study,{bpTab:'residues'})}>{t('打开残基比较与 PLIP','Open residue comparisons and PLIP')} →</a></div>}
     {intake&&<MoleculeLibrary key={base} base={base} t={t} initialSubject={query.get('candidate')||undefined}/>}
     {reports&&<ResearchReports key={base} base={base} t={t}/>}
     {notice&&<p role="status" className="notice">{notice}</p>}
     {error!=null&&<p role="alert" className="error">{fieldError(error,en)}</p>}
     {index&&<details className="panel"><summary>{t('候选筛选工作流','Candidate screening workflow')}</summary><p>{t('原始筛选文件','Screening inputs')} {data.sources.length} · {t('筛选版本','Screening versions')} {data.versions.length} · {t('母体选择','Parent selections')} {data.selections.length}</p><Workflow study={study} steps={steps} t={t}/></details>}
-    {workflow&&<><section className="panel"><h2>{t('研究概览','Study overview')}</h2>
-      <dl className="metrics">{[[t('保存的原件','Saved inputs'),data.sources.length],[t('筛选版本','Screening versions'),data.versions.length],[t('母体选择','Parent selections'),data.selections.length],[t('报告快照','Report snapshots'),data.reports.length]].map(([name,value])=><div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
-      <div className="actions"><a className="primary-link" href={destination(next,study)}>{label(next,t)} →</a>{version&&<><a href={destination('literature',study,{source:version.source_id,version:version.id,tab:'publications'})}>{t('文献结果','Publications')}</a><a href={destination('literature',study,{source:version.source_id,version:version.id,tab:'comparison',candidate:query.get('candidate')||selections[0]?.identity_hash||null,derivative:query.get('derivative')})}>{t('与参考物比较','Compare with references')}</a></>}<a href={destination('history',study)}>{t('查看研究历史','View study history')}</a></div>
-    </section><Workflow study={study} steps={steps} t={t}/></>}
     {scoped&&!!data.sources.length&&<details open={!version} className="panel scope-panel"><summary>{t('当前数据范围','Current data scope')}{version&&' · '+(source?.filename||'')+' · '+version.unique_count+' '+t('个合格身份','qualified identities')}</summary><div className="fields">
       <label>{t('已保存文件','Saved input')}<select aria-label={t('已保存文件','Saved input')} disabled={busy} value={source?.id||''} onChange={e=>scopeChoice(e.target.value,'')}><option value="" disabled>{t('选择原始文件','Choose an input')}</option>{data.sources.map(s=><option value={s.id} key={s.id}>{s.filename} · {s.kind} · {s.id.slice(0,8)}</option>)}</select></label>
       {!!availableVersions.length&&<label>{t('筛选版本','Screening version')}<select aria-label={t('筛选版本','Screening version')} disabled={busy} value={version?.id||''} onChange={e=>scopeChoice(source!.id,e.target.value)}><option value="" disabled>{t('选择筛选版本','Choose a screening version')}</option>{availableVersions.map(v=><option key={v.id} value={v.id}>{v.threshold!=null?'Vina < '+v.threshold:t('全部记录','All records')} · {v.hit_count}/{v.row_count} · {v.id.slice(0,8)}</option>)}</select></label>}
@@ -213,7 +212,7 @@ export default function ScienceWorkspace({study,en,admetAvailable,view,children}
       <button className="primary" disabled={busy} onClick={()=>void submit('/reports',{version_id:version.id},t('报告快照已保存。','Report snapshot saved.'))}>{t('生成并保存报告','Generate and save report')}</button>
       {!savedReports.length&&<p className="empty">{t('此筛选版本还没有报告快照。','No report snapshots for this screening version.')}</p>}
       {savedReports.map(row=><ReportDownload key={row.snapshot_id+en} row={row} base={base} en={en} t={t}/>)}</section>}
-    {((workflow||evidence)&&!!data.failures?.length)&&<section className="panel"><details><summary>{t('研究级失败记录','Study-level failures')} ({data.failures.length})</summary>
+    {((view==='workflow'||evidence)&&!!data.failures?.length)&&<section className="panel"><details><summary>{t('研究级失败记录','Study-level failures')} ({data.failures.length})</summary>
       <ul>{data.failures.map((f,i)=><li key={i} data-testid="saved-operation-failure">{f.operation} · <code>{f.reason}</code><p>{guidedText(f.guidance,en)||fieldError(new ApiError(422,f.reason,undefined),en)}</p></li>)}</ul></details></section>}
   </div>;
 }
