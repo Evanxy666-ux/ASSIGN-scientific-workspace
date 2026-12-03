@@ -1,9 +1,9 @@
-# ASSIGN 科研工作台
+# ASSIGN 科研工作台 · M1 本地 CPU 版
 
-**Source Snapshot / Research Preview — Under Development**
+本开发分支提供单用户 Windows 科研工作台。使用独立 PostgreSQL、平台 Python 和 RDKit 环境，无需 GPU、云服务器或模型密钥。[安装步骤](docs/M1_RUNTIME.md) · [验收范围](docs/CURRENT_STATUS.md)
 
-这是经过审核的私有源码冻结版本，供保存、审阅和后续开发。仓库包含研究工作台、任务中心、分子输入、科学工具、原 Worker、Agent 与计算适配器的源码。部分文件关联未发表研究或原实例，只保存在受保护位置。部分导入因此缺少实现。本次签收源码完整性，当前冻结树尚未通过可安装发行版验收。
+打开工作台后创建研究，填写靶点标识，上传 CSV、SMILES 或 SDF。映射编号、结构与分数列，设置 Vina 严格小于阈值。工作台保留原件、筛选版本、重复身份和异常原因。比较候选的真实 RDKit 属性，保存人工母体选择，再次打开原研究即可恢复数据。
 
-先读[当前状态](docs/CURRENT_STATUS.md)、[安全问题](docs/SECURITY_ISSUES.md)及[能力矩阵](docs/CAPABILITIES_MATRIX.md)。原 Windows CPU 预览已有空库迁移、页面读取、分子输入和 RDKit 身份计算回执。当前完整的网页输入、筛选、保存、查看结果和下载报告仍待验收。[CPU 入口](docs/CPU_QUICKSTART.md)列出历史预览步骤；[环境](docs/ENVIRONMENT_SETUP.md)和[计算后端](docs/COMPUTE_BACKENDS.md)说明依赖与自有资源的接入边界。
+首次使用可导入 `examples/screening_demo.csv`。三个原始记录中有两条乙醇、一条乙胺。阈值 −5、−4.5、−4.4 的合格身份数依次为 1、1、2。在工作台生成中英文 HTML、PDF、CSV 或 ZIP 报告，下载时核对冻结快照与文件摘要。
 
-演示报告使用合成数值。计算预测和实验药理分别记录。此快照不含真实研究数据、模型权重、云账户或执行许可。论文方法版本另行追溯。获授权的开发者从冻结提交克隆，核验[机器清单](GITHUB_SNAPSHOT_MANIFEST.md)后创建开发分支。详见[投稿后路线](docs/DEVELOPMENT_ROADMAP.md)、[复现说明](docs/REPRODUCIBILITY.md)和[权利声明](LICENSE)。
+本地确定性编辑记录母体、衍生物、原子映射和手性。可选 PLIP 环境支持上传复合物的真实 CPU 接触分析；已有 ADMET 输出按来源审阅；配置匹配的本地 CPU 模型后，可对选定分子计算 41 项 ADMET 端点。合成示例、结构接触和实验测量有独立含义。本分支用于开发审阅，另一套全新 Windows 的安装验收单列待验。

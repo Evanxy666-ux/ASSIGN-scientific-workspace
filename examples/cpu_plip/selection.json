@@ -1,0 +1,10 @@
+{
+  "structure_format": "pdb",
+  "ligand_smiles": "C[C@H](O)Cc1ccccc1",
+  "protein_chain": "R",
+  "ligand_chain": "Z",
+  "ligand_resname": "SYN",
+  "ligand_resseq": 90,
+  "canonical_sequence": "AL",
+  "canonical_start": 1
+}

@@ -1,0 +1,51 @@
+{
+  "model": "ADMET-AI 2.0.1",
+  "execution_provenance": "SIMULATED",
+  "new_local_model_inference": false,
+  "experimental_measurements": false,
+  "fixture_notice": "Schema demonstration only. Values are synthetic; all hash fields identify synthetic placeholders, not real model weights or experiments.",
+  "input_sha256": "cb9a8c478eeb2d68dcb568ef9a96326910056ba46e7715860a976395b7ddf32f",
+  "provenance": {
+    "versions": {
+      "admet-ai": "2.0.1"
+    },
+    "device": "cpu",
+    "checkpoint_hashes": [
+      "95391199a09c6c79c4250c07a7d5ce9f5f28c0d367d3c02b863ab02b1bb02ac7",
+      "5b6cb922a53525696e2097c72fb3561cbc3eba176244abab2c70a4e28d259fd6",
+      "e1bf3457b79c46ed7743b58eccb6c3ba18cba2e959bd844e9fe98c3e2e27813b",
+      "5467a99990d34c9fdbafa7320ead4409c7a8df01e05cd889d2721dafaf6ac8e5",
+      "9e53b521bba917f352b09582f3eceb1eb501ee5beb6b30b107ffe77e55502364",
+      "ab97e466191a211dbc454cb7df18a46331fb06489029b72ad4047d406c6666fb",
+      "4330d6690e466a095de1b593c2e0220a6640067694f6cc822d04ddc826b0146e",
+      "5c2f126e17efb20f5c397493b256d948cf6949c5e94ba2641c1a790617153082",
+      "95086bcb0934f3d468bd81bc8c76a5408d14ef64fe287c41a0cdc276bc2db805",
+      "236a16d7e8d6b679f0b6adbf5a3597e82a629c749cfaae1e2049d1106ece8494"
+    ]
+  },
+  "records": [
+    {
+      "id": "DEMO-ETHANOL",
+      "full_inchikey": "LFQSCWFLJHTTHZ-UHFFFAOYSA-N",
+      "canonical_isomeric_smiles": "CCO",
+      "endpoints": {
+        "BBB_Martins": {
+          "endpoint_id": "BBB_Martins",
+          "raw_value": 0.5,
+          "units": "-",
+          "task_type": "classification",
+          "status": "RANGE_VALID",
+          "experimental_measurement": false
+        },
+        "Solubility_AqSolDB": {
+          "endpoint_id": "Solubility_AqSolDB",
+          "raw_value": -0.5,
+          "units": "log(mol/L)",
+          "task_type": "regression",
+          "status": "RANGE_VALID",
+          "experimental_measurement": false
+        }
+      }
+    }
+  ]
+}

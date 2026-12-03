@@ -1,0 +1,146 @@
+"""Freeze per-study report data and independently address every localized artifact."""
+import csv
+import hashlib
+import html
+import io
+import json
+from uuid import UUID
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+from fastapi import APIRouter, HTTPException, Request, Response
+
+from ..scientific.contracts import canonical_json, digest
+from .cpu_research import Report, owned, ticket, workspace
+from .cpu_storage import get_blob, put_blob
+from .db import json_value, serializable
+from .research_management import lookup
+from .report_pdf import report_pdf
+
+
+def csv_cell(value):
+    if value is None:
+        return ""
+    if isinstance(value,str) and (value.startswith(("\t","\r","\n")) or value.lstrip().startswith(("=", "+","-","@"))):
+        return "'" + value
+    return value
+
+
+def render(snapshot,sid,lang):
+    en=lang=="en"
+    def tr(zh,eng): return eng if en else zh
+    study=snapshot["study"]
+    v=snapshot["screening"]
+    header=[tr("字段","Field"),tr("值","Value")]
+    facts=[
+        [tr("研究","Study"),study["name"]],[tr("研究编号","Research ID"),study["id"]],
+        [tr("靶点","Target"),study["target_accession"]],[tr("来源","Source"),snapshot["source"]["filename"]],
+        ["SHA-256",v["input_hash"]],[tr("阈值（严格小于）","Threshold (strictly below)"),v["threshold"]],
+        [tr("原始记录","Source rows"),v["row_count"]],[tr("命中行","Matching rows"),v["hit_count"]],
+        [tr("合格身份","Qualified identities"),v["unique_count"]],[tr("异常行","Invalid rows"),v["error_count"]]]
+    fields=[tr("分子编号","Molecule ID"),tr("分子式","Formula"),"MW (Da)","cLogP","InChIKey",tr("来源","Origin")]
+    candidates=[[c["mol_id"],c["descriptors"].get("Formula"),c["descriptors"].get("MW"),
+                 c["descriptors"].get("cLogP"),c["identity"]["full_inchikey"],c["provenance"]] for c in v["candidates"]]
+    selections=[[s["identity_hash"],s["reason"]] for s in snapshot["selections"]]
+    evidence=[[tr("真实描述符","Computed descriptors"),"REAL_COMPUTED",f"RDKit {v['rdkit_version']}"],
+              [tr("新亲和力预测","New affinity prediction"),"NOT_AVAILABLE",""]]
+    demo=snapshot.get("demo")
+    if demo:
+        evidence.append([tr("独立合成示例","Separate synthetic example"),"SIMULATED",
+                         f"{demo['predicted_ic50_like_nm']} nM; P={demo['binder_probability']}"])
+    for result in snapshot["derivatives"]:
+        evidence.append([tr("衍生物","Derivative"),result["provenance"],result["child_identity_hash"]])
+    for item in snapshot.get("admet_results",[]):
+        for endpoint in item["endpoints"]:
+            raw = endpoint.get("value")
+            if endpoint["status"] != "SOURCE_RANGE_VALID":
+                value = "NOT_AVAILABLE" if raw is None else tr("原始异常值 ","Flagged raw value ") + str(raw)
+            else:
+                value = str(raw)+" "+endpoint["units"]
+            evidence.append([item["mol_id"]+" · "+endpoint["endpoint_id"],item["provenance"],
+                             " · ".join([value,endpoint["status"],item["model"]+" "+item["model_version"],
+                                         item["applicability"],item["source_sha256"]])])
+    for result in snapshot["contacts"]:
+        evidence.append([tr("研究级 PLIP · 上传构象","Study-level PLIP · uploaded pose"),result["provenance"],result.get("xml_sha256","")])
+    tables=[(header,facts),(fields,candidates),([tr("所选身份","Selected identity"),tr("理由","Reason")],selections),
+            ([tr("证据","Evidence"),tr("来源","Origin"),tr("说明","Details")],evidence)]
+    for result in snapshot["contacts"]:
+        contact_rows = [[row["canonical_position"],row["aa"],row["interaction_type"]] for row in result["contacts"]]
+        tables.append((["PLIP · "+result["xml_sha256"][:12],tr("残基","Residue"),tr("相互作用","Interaction")],contact_rows))
+    for item in snapshot.get("contact_comparisons", []):
+        value = item["jaccard"]
+        tables.append(([tr("共有残基","Shared positions"),tr("并集","Union"),"Jaccard"],
+                       [[str(item["shared"]),str(item["union"]),value if value is not None else "NOT_AVAILABLE"]]))
+    title=tr("研究报告","Study report")+" · "+study["name"]
+    note=tr("本地描述符和结构接触为计算结果。合成示例单独标记。","Local descriptors and structural contacts are computed results. Synthetic examples are labeled separately.")
+    parts=[f'<!DOCTYPE html><html lang="{lang}"><meta charset="utf-8"><title>{html.escape(title)}</title><h1>{html.escape(title)}</h1><p>{note}</p>']
+    text=io.StringIO(newline="")
+    writer=csv.writer(text)
+    for keys,rows in tables:
+        parts.append("<table>")
+        for row in [keys,*rows]:
+            parts.append("<tr>"+"".join("<td>"+html.escape("" if x is None else str(x))+"</td>" for x in row)+"</tr>")
+            writer.writerow([csv_cell(x) for x in row])
+        parts.append("</table>")
+        writer.writerow([])
+    parts.append("<p>SHA-256: "+sid+"</p></html>")
+    writer.writerow(["snapshot_sha256",sid])
+    files={"report.html":"".join(parts).encode(),"report.csv":text.getvalue().encode("utf-8-sig"),
+           "report.pdf":report_pdf(title,note,tables,lang,sid),"snapshot.json":canonical_json(snapshot).encode()}
+    files["manifest.json"]=canonical_json({"snapshot_id":sid,"language":lang,"files":{k:hashlib.sha256(x).hexdigest() for k,x in files.items()}}).encode()
+    buff=io.BytesIO()
+    with ZipFile(buff,"w") as z:
+        for k,x in sorted(files.items()):
+            z.writestr(ZipInfo(k),x,compress_type=ZIP_DEFLATED)
+    files["report.zip"]=buff.getvalue()
+    return files
+
+
+def freeze(conn,rid,body):
+    # All report and workflow writers take this research lock before registering their facts.
+    study=lookup(conn,rid)
+    version=owned(conn,rid,body.version_id,"CPU_SCREEN")
+    source=owned(conn,rid,version["source_id"],"CPU_SOURCE")
+    get_blob(source["sha256"])
+    state=workspace(conn,rid)
+    snap=serializable({"schema":"M1StudyReport.v2","study":{k:study[k] for k in ("id","name","target_accession")},
+                       "screening":version,"source":source,
+                       "selections":[s for s in state["selections"] if s["version_id"]==version["id"]],
+                       "derivatives":[s for s in state["derivatives"] if s["version_id"]==version["id"]],
+                       "contacts":state["contacts"],"contact_comparisons":state["contact_comparisons"],
+                       "admet_results":[x for x in state["admet_results"] if x["version_id"]==version["id"]],
+                       "demo":state["demo"]})
+    sid=digest(snap)
+    old=conn.execute("SELECT metadata FROM input_batches WHERE research_id=%s AND kind='CPU_REPORT' AND content_sha256=%s",(rid,sid)).fetchone()
+    if old:
+        for files in old["metadata"]["files"].values():
+            for h in files.values(): get_blob(h)
+        return old["metadata"]
+    refs={}
+    for lang in ("zh","en"):
+        refs[lang]={name:put_blob(data) for name,data in render(snap,sid,lang).items()}
+    conn.execute("INSERT INTO study_stage_reports(research_id,snapshot_id,payload) VALUES(%s,%s,%s) ON CONFLICT DO NOTHING",(rid,sid,json_value(snap)))
+    return ticket(conn,rid,"CPU_REPORT",sid,{"snapshot_id":sid,"version_id":version["id"],"files":refs})[0]
+
+
+def router(db,mutate):
+    api=APIRouter(prefix="/api/v1/researches/{rid}/cpu")
+    @api.post("/reports")
+    async def save(rid:UUID,body:Report,request:Request):
+        return await mutate(request,lambda conn:freeze(conn,rid,body))
+
+    @api.get("/reports/{sid}/{lang}/{fmt}")
+    def download(rid:UUID,sid:str,lang:str,fmt:str):
+        types={"pdf":"application/pdf","html":"text/html","csv":"text/csv","zip":"application/zip"}
+        if lang not in ("zh","en") or fmt not in types:
+            raise HTTPException(404,"REPORT_FORMAT_UNKNOWN")
+        with db.transaction() as conn:
+            item=conn.execute("""SELECT b.metadata,s.payload FROM input_batches b JOIN study_stage_reports s
+              ON s.research_id=b.research_id AND s.snapshot_id=b.content_sha256
+              WHERE b.kind='CPU_REPORT' AND b.content_sha256=%s AND b.research_id=%s""",(sid,rid)).fetchone()
+        if not item:
+            raise HTTPException(404,"REPORT_NOT_IN_RESEARCH")
+        if digest(item["payload"])!=sid:
+            raise HTTPException(409,"REPORT_SNAPSHOT_HASH_DRIFT")
+        h=item["metadata"]["files"][lang]["report."+fmt]
+        return Response(get_blob(h),media_type=types[fmt],headers={"Content-Disposition":f'attachment; filename="study-{sid[:12]}-{lang}.{fmt}"',"X-Content-SHA256":h})
+    return api

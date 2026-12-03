@@ -1,0 +1,215 @@
+"""Loopback-only CPU application. No optional execution backend is imported here."""
+import asyncio
+import hashlib
+import os
+from pathlib import Path
+import re
+import subprocess
+from uuid import UUID
+
+import psycopg
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
+
+from . import research_management
+from .config import Settings
+from .db import Database, DatabaseBusy, json_value, serializable
+from .models import ResearchCreate
+from .security import COOKIE, LocalBoundary, Sessions
+
+
+class BodyLimit:
+    """Bound incoming writes even when Content-Length is absent or inaccurate."""
+
+    def __init__(self, app, limit=4 * 1024 * 1024):
+        self.app = app
+        self.limit = limit
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["method"] in {"GET", "HEAD", "OPTIONS"}:
+            return await self.app(scope, receive, send)
+        headers = dict(scope["headers"])
+        declared = headers.get(b"content-length", b"0")
+        reject = JSONResponse({"detail": "REQUEST_TOO_LARGE"}, status_code=413)
+        if not declared.isdigit() or len(declared) > 16 or int(declared) > self.limit:
+            return await reject(scope, receive, send)
+        body = bytearray()
+        while True:
+            msg = await receive()
+            if msg["type"] == "http.disconnect":
+                return
+            part = msg.get("body", b"")
+            if len(body) + len(part) > self.limit:
+                return await reject(scope, receive, send)
+            body.extend(part)
+            if not msg.get("more_body"):
+                break
+        replay = {"type": "http.request", "body": bytes(body), "more_body": False}
+        del body
+
+        async def bounded_receive():
+            nonlocal replay
+            if replay is not None:
+                msg, replay = replay, None
+                return msg
+            return await receive()
+        await self.app(scope, bounded_receive, send)
+
+
+def chemistry_status():
+    executable = os.environ.get("ASSIGN_RDKIT_PYTHON")
+    base = {"id": "rdkit", "verified": False, "version": None}
+    if not executable or not Path(executable).is_absolute() or not Path(executable).is_file():
+        return dict(base, status="MISSING_DEPENDENCY", reason="LOCAL_RDKIT_ENVIRONMENT_REQUIRED")
+    try:
+        check = subprocess.run([executable, "-I", "-B", "-c",
+            "from rdkit import Chem, rdBase; print(rdBase.rdkitVersion)"],
+            capture_output=True, text=True, timeout=20, check=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError):
+        return dict(base, status="FAILED", reason="RDKIT_IMPORT_FAILED")
+    version = check.stdout.strip()
+    matches = version in {"2026.3.4", "2026.03.4"}
+    return {**base, "version": version, "status": "AVAILABLE" if matches else "BLOCKED",
+            "reason": None if matches else "RDKIT_ENVIRONMENT_VERSION_DRIFT"}
+
+
+def create_app(settings=None):
+    settings = settings or Settings.environment()
+    if settings.instance_mode != "local-review":
+        raise ValueError("CPU_LOCAL_REVIEW_MODE_REQUIRED")
+    db = Database(settings)
+    app = FastAPI(title="ASSIGN CPU Scientific Workspace", docs_url=None, redoc_url=None,
+                  openapi_url=None)
+    app.state.settings = settings
+    app.state.sessions = Sessions()
+    app.add_middleware(LocalBoundary)
+    app.add_middleware(BodyLimit)
+
+    from .cpu_guidance import lookup as guidance, router as guidance_router
+    app.include_router(guidance_router())
+
+    @app.exception_handler(HTTPException)
+    async def qualified_error(request, exc):
+        body = {"detail":exc.detail}
+        if isinstance(exc.detail,str):
+            body["guidance"] = {lang:guidance(exc.detail,lang) for lang in ("zh","en")}
+        return JSONResponse(body,status_code=exc.status_code,headers=exc.headers)
+
+    @app.exception_handler(DatabaseBusy)
+    @app.exception_handler(psycopg.OperationalError)
+    def database_unavailable(request, exc):
+        return JSONResponse({"detail": "LOCAL_DATABASE_UNAVAILABLE"}, status_code=503)
+
+    async def mutate(request, operation):
+        key = request.headers.get("idempotency-key", "")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{8,120}", key):
+            raise HTTPException(422, "IDEMPOTENCY_KEY_REQUIRED")
+        body_hash = hashlib.sha256(await request.body()).hexdigest()
+        endpoint = request.method + ":" + request.url.path
+
+        def transaction():
+            with db.transaction() as conn:
+                conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (endpoint + ":" + key,))
+                research_id = request.path_params.get("rid")
+                if research_id:
+                    conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("m1-study:" + str(research_id),))
+                old = conn.execute("SELECT body_sha256,response FROM idempotency_keys WHERE endpoint=%s AND key=%s",
+                                   (endpoint, key)).fetchone()
+                if old:
+                    if old["body_sha256"] != body_hash:
+                        raise HTTPException(409, "IDEMPOTENCY_BODY_CONFLICT")
+                    return old["response"]
+                result = serializable(operation(conn))
+                conn.execute("INSERT INTO idempotency_keys(endpoint,key,body_sha256,response,status_code) VALUES(%s,%s,%s,%s,200)",
+                             (endpoint, key, body_hash, json_value(result)))
+                return result
+        try:
+            return await asyncio.to_thread(transaction)
+        except HTTPException as failure:
+            rid = request.path_params.get("rid")
+            detail = failure.detail
+            if rid and failure.status_code in {409,422} and isinstance(detail,str) and re.fullmatch(r"[A-Z][A-Z_0-9]{2,90}",detail):
+                def log_failure():
+                    from .cpu_research import ticket
+                    with db.transaction() as conn:
+                        if conn.execute("SELECT 1 FROM researches WHERE id=%s",(rid,)).fetchone():
+                            fingerprint = hashlib.sha256((endpoint+":"+body_hash+":"+detail).encode()).hexdigest()
+                            ticket(conn,rid,"CPU_FAILURE",fingerprint,{"operation":endpoint.rsplit("/",1)[-1],
+                                   "request_sha256":body_hash,"reason":detail,"status":"FAILED"})
+                await asyncio.to_thread(log_failure)
+            raise
+
+    @app.get("/api/v1/session")
+    def session(request: Request):
+        sid = request.cookies.get(COOKIE)
+        csrf = app.state.sessions.get(sid)
+        if not csrf:
+            sid, csrf = app.state.sessions.issue()
+        response = JSONResponse({"csrf_token": csrf, "csrf": csrf})
+        response.set_cookie(COOKIE, sid, httponly=True, samesite="strict", path="/", max_age=43200)
+        return response
+
+    @app.get("/api/v1/health/live")
+    def live():
+        return {"status": "OK", "mode": "local-review"}
+
+    @app.get("/api/v1/health/local-review")
+    def ready():
+        with db.transaction() as conn:
+            version = conn.execute("SELECT version_num FROM alembic_version").fetchone()
+        if not version or version["version_num"] != "0034_research_management":
+            raise HTTPException(503, "SCHEMA_MIGRATION_REQUIRED")
+        return {"status": "READY", "revision": version["version_num"], "mode": "local-review"}
+
+    @app.get("/api/v1/capabilities")
+    def capabilities():
+        chemistry=chemistry_status()
+        items = [chemistry, {**chemistry, "id":"syncraft","reason":"LOCAL_DETERMINISTIC_RULES" if chemistry["status"]=="AVAILABLE" else chemistry["reason"]}]
+        plip_configured = bool(os.getenv("ASSIGN_PLIP_PYTHON") or (os.getenv("ASSIGN_PLIP_WSL_DISTRO") and os.getenv("ASSIGN_PLIP_WSL_PYTHON")))
+        if plip_configured:
+            try:
+                from ..scientific.m1_plip import _arguments
+                args = _arguments(Path(__file__).resolve().parent)
+                probe = args[:-2] + ["-c", "import rdkit,gemmi,openbabel; from importlib.metadata import version;print(version('plip'))"]
+                rc = subprocess.run(probe,timeout=12,capture_output=True,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+                plip_state = "AVAILABLE" if not rc.returncode else "MISSING_DEPENDENCY"
+                plip_version = rc.stdout.decode().strip() if not rc.returncode else None
+            except (OSError, ValueError, subprocess.SubprocessError):
+                plip_state, plip_version = "FAILED", None
+        else:
+            plip_state, plip_version = "NOT_CONFIGURED", None
+        items.append({"id":"plip","status":plip_state,"version":plip_version,"verified":False,"reason":"LOCAL_TOOL_PROBE"})
+        items.append({"id":"admet_read","status":"AVAILABLE","version":"1","verified":False,"reason":"SAVED_MODEL_RESULTS"})
+        from ..scientific.m1_admet import invoke
+        try:
+            info=invoke()
+            items.append({"id":"admet","status":"AVAILABLE","version":info["version"],"verified":False,"reason":"LOCAL_TOOL_PROBE"})
+        except ValueError as failure:
+            state="NOT_CONFIGURED" if str(failure)=="ADMET_RUNTIME_NOT_CONFIGURED" else "FAILED"
+            items.append({"id":"admet","status":state,"version":None,"verified":False,"reason":str(failure)})
+        for name in ("ai", "remote_gpu", "local_gpu"):
+            items.append({"id": name, "status": "NOT_IMPLEMENTED" if name in {"local_gpu","syncraft"} else "NOT_CONFIGURED",
+                          "version": None, "reason": "NOT_ENABLED_IN_CPU_PROFILE", "verified": False})
+        return {"mode": "local-review", "items": items}
+
+    @app.get("/api/v1/researches")
+    def studies():
+        with db.transaction() as conn:
+            return {"items": conn.execute(research_management.PROJECTION + " ORDER BY r.created_at DESC,r.id").fetchall()}
+
+    @app.get("/api/v1/researches/{research_id}")
+    def research(research_id: UUID):
+        with db.transaction() as conn:
+            return research_management.lookup(conn, research_id)
+
+    @app.post("/api/v1/researches")
+    async def new_research(body: ResearchCreate, request: Request):
+        return await mutate(request, lambda conn: research_management.create(conn, body))
+
+    from . import cpu_research, cpu_reports, cpu_admet, cpu_contacts
+    app.include_router(cpu_research.router(db,mutate))
+    app.include_router(cpu_reports.router(db,mutate))
+    app.include_router(cpu_contacts.router(db,mutate))
+    app.include_router(cpu_admet.router(db,mutate))
+    return app

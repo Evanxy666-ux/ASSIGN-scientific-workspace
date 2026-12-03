@@ -52,7 +52,9 @@ class Settings:
         if (parsed.port, parsed.path) == (15432, '/assign'):
             raise ValueError('ORIGINAL_PRODUCTION_DATABASE_FORBIDDEN_IN_RELEASE')
         if self.instance_mode=='local-review':
-            if PLATFORM_ROOT == PROJECT/'assign_runs'/'platform':
+            if (not os.environ.get('ASSIGN_INSTANCE_DATA_ROOT') or parsed.port == 15432
+                    or parsed.path.strip('/') in {'', 'assign', 'postgres', 'template0', 'template1'}
+                    or PLATFORM_ROOT == PROJECT/'assign_runs'/'platform'):
                 raise ValueError('ISOLATED_REVIEW_DATABASE_AND_ARTIFACT_ROOT_REQUIRED')
 
     @classmethod
