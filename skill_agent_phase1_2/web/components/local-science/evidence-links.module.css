@@ -1,0 +1,12 @@
+.links { display: inline-flex; align-items: baseline; flex-wrap: wrap; column-gap: 1rem; row-gap: .35rem; }
+.primary { font-weight: 650; }
+.comparison { display: grid; gap: .85rem; min-width: 0; }
+.comparison h2, .comparison h3, .comparison p, .comparison dl { margin: 0; }
+.comparison table { width: 100%; border-collapse: collapse; }
+.comparison th, .comparison td { text-align: start; padding: .45rem .55rem; border-bottom: 1px solid #d2dedb; vertical-align: top; }
+.comparison td { overflow-wrap: anywhere; }
+.metrics { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fit,minmax(min(9rem,100%),1fr)); }
+.metrics div { border-inline-start: 3px solid #337564; padding-inline-start: .7rem; }
+.metrics dd { margin: .2rem 0 0; font-size: 1.45rem; font-variant-numeric: tabular-nums; }
+.provenance { display: grid; gap: .35rem; }
+.provenance dd { margin: 0; overflow-wrap: anywhere; }
