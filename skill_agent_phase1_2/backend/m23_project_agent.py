@@ -25,6 +25,7 @@ def control(settings, read=False):
     with bounded_connection(dsn,row_factory=dict_row) as c,c.transaction():
         if read:c.execute("SET TRANSACTION READ ONLY")
         yield c
+from .m23_project_read_binding import review_admission
 from . import m23_project_decision as policy
 from . import m23_ab_budget as budget, m23_ab_scope as grants
 from ..runtime_windows import RUNTIME, file_lease, LockBusy
@@ -72,9 +73,17 @@ def verify_project_decision(settings,*,rid,agent_run_id,decision_id,observation_
          and a["response_sha256"]==pending["response_sha256"],"PROJECT_DECISION_UNVERIFIED")
     return {"source":"REAL_PROVIDER","verified":True,"invocation_id":pending["invocation_id"],"grant_sha256":pin}
 
-def create(settings, data, rid, text):
+def reuse_existing(state, text, intents):
+    if state["objective"].strip() != text or state["intents"] != intents:
+        raise HTTPException(409, {"code":"PROJECT_AUTHORIZED_RUN_ALREADY_EXISTS", "existing_run_id":state["id"]})
+    return state, False
+
+
+def create(settings, data, rid, text, *, provider_ready):
     scope=data.scope_for(settings,rid);view=scope["view"]
-    g,pin=grants.authorized(settings,"P",rid,view)
+    admission=review_admission(settings,rid,view)
+    pin=admission["grant_sha256"]
+    text=text.strip()
     intents=policy.intentions(text)
     need(not re.search(r"(?i)sk-[\w-]+|bearer\s+\S+|-----BEGIN|(?:api[_ -]?key|password|cookie)\s*[:=]",text),
          "PROJECT_PRIVATE_VALUE_NOT_ACCEPTED")
@@ -83,14 +92,29 @@ def create(settings, data, rid, text):
        "objective":text,"intents":intents,"status":"READY","checkpoint":0,"updated_at":now(),
        "observations":[],"decisions":[],"calls":[],"pending":None,"received":None,"apply":None,"feedback":"","conclusion":None}
     with control(settings) as c:
+        if not admission["may_create"] or not provider_ready:
+            row=c.execute("SELECT id,state FROM m23_project_run WHERE study_id=%s AND grant_sha=%s AND view_name=%s",
+                          (rid,pin,view)).fetchone()
+            if row:
+                old=row["state"]
+                expected=admission.get("registered_run_id")
+                need((expected is None or str(row["id"])==str(expected)) and old["id"]==str(row["id"])
+                     and old["study"]==str(rid) and old["view"]==view and old["grant_sha"]==pin
+                     and old["version"]==scope["dataset_version"],"PROJECT_ARCHIVED_RUN_BINDING_MISMATCH")
+                return reuse_existing(old,text,intents)
+            need(admission["may_create"],"PROJECT_ARCHIVED_RUN_BINDING_MISMATCH")
+            raise HTTPException(409,"BYOK_KEY_REQUIRED")
         created=c.execute("INSERT INTO m23_project_run(id,study_id,grant_sha,view_name,state) VALUES(%s,%s,%s,%s,%s) "
                           "ON CONFLICT(study_id,grant_sha,view_name) DO NOTHING RETURNING id",
                           (uid,rid,pin,view,json_value(s))).fetchone()
         if not created:
-            old=c.execute("SELECT state FROM m23_project_run WHERE study_id=%s AND grant_sha=%s AND view_name=%s",
-                          (rid,pin,view)).fetchone()["state"]
-            need(old["intents"]==intents,"PROJECT_AUTHORIZED_RUN_ALREADY_EXISTS")
-            return old,False
+            row=c.execute("SELECT id,state FROM m23_project_run WHERE study_id=%s AND grant_sha=%s AND view_name=%s",
+                          (rid,pin,view)).fetchone()
+            old=row["state"]
+            need(old["id"]==str(row["id"]) and old["study"]==str(rid) and old["view"]==view
+                 and old["grant_sha"]==pin and old["version"]==scope["dataset_version"],
+                 "PROJECT_ARCHIVED_RUN_BINDING_MISMATCH")
+            return reuse_existing(old,text,intents)
         persist(c,s,"OBJECTIVE",{"intents":intents,"dataset_version":scope["dataset_version"],"trigger":"USER_REQUEST"})
     return s,True
 

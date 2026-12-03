@@ -89,7 +89,11 @@ def test_browser_command_boundary_reaches_real_router_only_on_authorized_candida
     app=FastAPI();app.state.settings=cfg;app.state.sessions=Sessions()
     app.state.reviewed_agent=True;app.state.contact_agent=True;app.state.project_agent=True
     sid,nonce=app.state.sessions.issue()
-    runner=SimpleNamespace(vault=SimpleNamespace(status=lambda _:{"configured":False}),
+    def require_provider(*args, provider_ready):
+        assert not provider_ready
+        raise HTTPException(409,"BYOK_KEY_REQUIRED")
+    monkeypatch.setattr(agent,"create",require_provider)
+    runner=SimpleNamespace(data=object(),vault=SimpleNamespace(status=lambda _:{"configured":False}),
                            read=lambda *args:{"id":str(args[1]),"study":str(args[0]),"observations":[],"status":"COMPLETE"})
     app.include_router(router(cfg,runner));app.add_middleware(LocalBoundary)
     async def check():
@@ -107,3 +111,81 @@ def test_browser_command_boundary_reaches_real_router_only_on_authorized_candida
             res=await c.post(base,headers=headers,json={"objective":goal})
             assert (res.status_code,res.json()["detail"])==(403,"LOCAL_CPU_REVIEW_ACTION_UNAVAILABLE")
     asyncio.run(check())
+
+from skill_agent_phase1_2.tests.test_m23_research_agent import cluster
+
+
+def test_project_http_one_seat_and_named_archive(cluster, monkeypatch, capsys):
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import contextmanager
+    from unittest.mock import Mock
+    from uuid import uuid4
+    import psycopg
+    from psycopg.rows import dict_row
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from skill_agent_phase1_2.backend import m23_project_routes as routes
+
+    @contextmanager
+    def scoped_db(settings, read=False):
+        with psycopg.connect(cluster[0]+'before_data',row_factory=dict_row) as connection, connection.transaction():
+            if read:
+                connection.execute("SET TRANSACTION READ ONLY")
+            yield connection
+    monkeypatch.setattr(agent,"control",scoped_db)
+    monkeypatch.setattr(routes,"control",scoped_db)
+    with scoped_db(None) as c:
+        c.execute(agent.SCHEMA)
+    rid=str(uuid4())
+    admission={"grant_sha256":"a"*64,"registered_run_id":None,"may_create":True,"mode":"ACTIVE_GRANT"}
+    monkeypatch.setattr(agent,"review_admission",lambda *args:admission)
+    data=SimpleNamespace(scope_for=lambda cfg,rid:{"view":"test","dataset_version":"v1"})
+    vault={"configured":True}
+    runner=SimpleNamespace(data=data,vault=SimpleNamespace(status=lambda sid:vault),schedule=Mock())
+    app=FastAPI()
+    app.include_router(routes.router(None,runner))
+    client=TestClient(app)
+    base=f"/api/v1/researches/{rid}/cpu/project-agent"
+    def send(question,headers=None):
+        return client.post(base+'/runs',json={"objective":question},
+                           headers=headers or {"Idempotency-Key":str(uuid4())})
+    assert client.get(base).json()["admission_status"]=="AVAILABLE"
+    vault["configured"]=False
+    assert send(goal).json()["detail"]=="BYOK_KEY_REQUIRED"
+    vault["configured"]=True
+    with ThreadPoolExecutor(3) as pool:
+        responses=list(pool.map(lambda _:send(goal),range(3)))
+    assert all(r.status_code==200 for r in responses)
+    runs=[r.json() for r in responses]
+    assert sorted(r["submission_kind"] for r in runs)==["created","reused","reused"]
+    assert len({r["id"] for r in runs})==1 and len({r["submission"]["id"] for r in runs})==3
+    aid=runs[0]["id"]
+    assert runner.schedule.call_count==1
+    admission.update(registered_run_id=aid,may_create=False,mode="READ_ONLY_ARCHIVE")
+    vault["configured"]=False
+    listing=client.get(base).json()
+    assert (listing["enabled"],listing["admission_status"],listing["provider_ready"],listing["existing_run_id"])==(True,"OCCUPIED",False,aid)
+    assert send(" "+goal+" ").json()["submission"]["status"]=="REUSED"
+    runner.read=lambda rid,aid:{"id":str(aid),"study":str(rid),"view":"test","grant_sha":"a"*64,
+                                "observations":[],"status":"WAITING_SESSION"}
+    resume=client.post(base+"/runs/"+aid+"/resume",headers={"Idempotency-Key":str(uuid4())},json={})
+    assert (resume.status_code,resume.json()["detail"])==(403,"PROJECT_ARCHIVE_READ_ONLY")
+    for distinct in (goal+"请仔细检查。",goal+"请核对结果登记。"):
+        res=send(distinct)
+        assert (res.status_code,res.json()["detail"])==(409,"PROJECT_AUTHORIZED_RUN_ALREADY_EXISTS")
+        assert res.headers["x-assign-existing-run"]==aid and res.headers["x-assign-submission-id"]
+    admission["registered_run_id"]=str(uuid4())
+    assert send(goal).json()["detail"]=="PROJECT_ARCHIVED_RUN_BINDING_MISMATCH"
+    assert client.get(base).json()["enabled"] is False
+    def expired(*args):
+        raise HTTPException(403,"AB_APPROVAL_EXPIRED_OR_PRICE_STALE")
+    monkeypatch.setattr(agent,"review_admission",expired)
+    listing=client.get(base).json()
+    assert not listing["enabled"] and listing["admission_reason"]=="AB_APPROVAL_EXPIRED_OR_PRICE_STALE"
+    assert listing["runs"][0]["id"]==aid and runner.schedule.call_count==1
+    with scoped_db(None,True) as c:
+        assert c.execute("SELECT count(*) AS n FROM m23_project_run").fetchone()["n"]==1
+        assert c.execute("SELECT count(*) AS n FROM m23_project_event").fetchone()["n"]==1
+    logs=[json.loads(line) for line in capsys.readouterr().out.splitlines() if "PROJECT_SUBMISSION" in line]
+    assert len(logs)==8 and all(set(entry)<= {"event","id","study","status","reason","run_id"} for entry in logs)
+    assert all(entry["study"]==rid for entry in logs) and all(goal not in str(entry) for entry in logs)

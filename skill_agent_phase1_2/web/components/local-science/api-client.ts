@@ -5,7 +5,8 @@ export function guidedText(guidance:Guidance|undefined,en:boolean) {
     ? line.title.slice(0,200)+' · '+line.action.slice(0,800) : '';
 }
 export class ApiError extends Error {
-  constructor(public readonly status:number, public readonly code:string, public readonly detail:unknown,public readonly guidance?:Guidance) {
+  constructor(public readonly status:number, public readonly code:string, public readonly detail:unknown,public readonly guidance?:Guidance,
+    public readonly submissionId?:string, public readonly existingRun?:string) {
     super(code || ('HTTP ' + status));
   }
 }
@@ -15,7 +16,8 @@ async function parse<T>(response: Response): Promise<T> {
   if (!response.ok) {
     const detail = body.detail;
     const code = typeof detail === 'string' ? detail : detail?.code;
-    throw new ApiError(response.status, typeof code === 'string' ? code : '', detail, body.guidance);
+    throw new ApiError(response.status, typeof code === 'string' ? code : '', detail, body.guidance,
+      response.headers.get('X-Assign-Submission-Id')||undefined,response.headers.get('X-Assign-Existing-Run')||undefined);
   }
   return body as T;
 }

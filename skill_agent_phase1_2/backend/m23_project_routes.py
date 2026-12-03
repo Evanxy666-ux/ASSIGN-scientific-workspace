@@ -1,6 +1,8 @@
 """Candidate UI entry for on-demand progress review, with side-effect-free historical reads."""
 from urllib.parse import urlsplit,parse_qs
-from uuid import UUID
+from uuid import UUID, uuid4
+import json
+import re
 from fastapi import APIRouter,HTTPException,Request
 from fastapi.responses import RedirectResponse
 from pydantic import Field
@@ -9,11 +11,21 @@ from .security import COOKIE
 from .m23_research_agent import command_key
 from .m23_project_agent import control
 from . import m23_project_agent as agent
-from . import m23_ab_scope as grants
 
 ROOT="/api/v1/researches/{rid}/cpu/project-agent"
 class Start(StrictModel):
     objective:str=Field(min_length=2,max_length=300)
+
+def submission_receipt(receipt_id, rid, status, *, run_id=None, reason=None):
+    receipt = {"id":receipt_id, "study":str(rid), "status":status}
+    if run_id:
+        receipt["run_id"] = str(UUID(str(run_id)))
+    if reason:
+        receipt["reason"] = reason if re.fullmatch(r"[A-Z][A-Z0-9_]{1,79}",reason) else "PROJECT_REQUEST_REJECTED"
+    # The candidate launcher already captures process output for local operator review.
+    print(json.dumps({"event":"PROJECT_SUBMISSION", **receipt}, separators=(",",":")),flush=True)
+    return receipt
+
 
 def exposed(s):
     prefix=ROOT.format(rid=s["study"])+"/runs/"+s["id"]+"/sources/"
@@ -35,27 +47,55 @@ def router(settings,runner):
     def index(rid:UUID,request:Request):
         with control(settings,True) as c:
             results=c.execute("SELECT state FROM m23_project_run WHERE study_id=%s ORDER BY state->>'updated_at' DESC",(rid,)).fetchall()
-        view=None;can_start=False
+        view=None;can_start=False;existing=None;reason=None
         try:
-            view=runner.data.scope_for(settings,rid)["view"]
-            grants.authorized(settings,"P",rid,view);can_start=True
-        except HTTPException:pass
-        return {"enabled":can_start,"provider_ready":runner.vault.status(request.cookies.get(COOKIE))["configured"],
+            scope=runner.data.scope_for(settings,rid)
+            view=scope["view"]
+            admission=agent.review_admission(settings,rid,view)
+            matches=[row["state"] for row in results if row["state"]["grant_sha"]==admission["grant_sha256"]
+                     and row["state"]["view"]==view and row["state"]["study"]==str(rid)
+                     and row["state"]["version"]==scope["dataset_version"]]
+            expected=admission.get("registered_run_id")
+            if len(matches)==1 and (expected is None or str(expected)==matches[0]["id"]):
+                existing=matches[0]["id"]
+            can_start=bool(admission["may_create"] or existing is not None)
+            if not can_start:reason="PROJECT_ARCHIVED_RUN_BINDING_MISMATCH"
+        except HTTPException as error:
+            reason=error.detail if isinstance(error.detail,str) and re.fullmatch(r"[A-Z][A-Z0-9_]{1,79}",error.detail) else "PROJECT_SCOPE_UNAVAILABLE"
+        mode="OCCUPIED" if existing else "AVAILABLE" if can_start else "UNAVAILABLE"
+        return {"enabled":can_start,"admission_status":mode,"admission_reason":reason,"existing_run_id":existing,"provider_ready":runner.vault.status(request.cookies.get(COOKIE))["configured"],
                 "runs":[{k:x["state"].get(k) for k in ("id","study","objective","status","updated_at")} for x in results]}
     @api.post("/runs")
     def start(rid:UUID,body:Start,request:Request):
-        command_key(request);sid=request.cookies.get(COOKIE)
-        if not runner.vault.status(sid)["configured"]:raise HTTPException(409,"BYOK_KEY_REQUIRED")
-        s,created=agent.create(settings,runner.data,rid,body.objective)
+        receipt_id=str(uuid4())
+        try:
+            command_key(request);sid=request.cookies.get(COOKIE)
+            s,created=agent.create(settings,runner.data,rid,body.objective,
+                                   provider_ready=runner.vault.status(sid)["configured"])
+        except HTTPException as error:
+            if not 400 <= error.status_code < 500:
+                raise
+            details=dict(error.detail) if isinstance(error.detail,dict) else {"code":str(error.detail)}
+            submission_receipt(receipt_id,rid,"REJECTED",reason=details["code"])
+            headers={**(error.headers or {}),"X-Assign-Submission-Id":receipt_id}
+            if details.get("existing_run_id"):
+                headers["X-Assign-Existing-Run"]=str(UUID(details["existing_run_id"]))
+            raise HTTPException(error.status_code,details["code"],headers=headers) from error
+        kind="created" if created else "reused"
+        receipt=submission_receipt(receipt_id,rid,kind.upper(),run_id=s["id"])
         if created:runner.schedule(str(rid),s["id"],sid)
-        return exposed(s)
+        return {**exposed(s), "submission_kind":kind, "submission":receipt}
     @api.get("/runs/{aid}")
     def get(rid:UUID,aid:UUID):return exposed(runner.read(rid,aid))
     @api.post("/runs/{aid}/resume")
     def resume(rid:UUID,aid:UUID,request:Request):
         command_key(request);sid=request.cookies.get(COOKIE);s=runner.read(rid,aid)
-        if s["status"] not in agent.TERMINAL and runner.vault.status(sid)["configured"]:
-            runner.schedule(str(rid),str(aid),sid)
+        if s["status"] not in agent.TERMINAL:
+            admission=agent.review_admission(settings,rid,s["view"])
+            if not admission["may_create"] or admission["grant_sha256"]!=s["grant_sha"]:
+                raise HTTPException(403,"PROJECT_ARCHIVE_READ_ONLY")
+            if runner.vault.status(sid)["configured"]:
+                runner.schedule(str(rid),str(aid),sid)
         return exposed(s)
     @api.get("/runs/{aid}/sources/{n}/{j}")
     def source(rid:UUID,aid:UUID,n:int,j:int):
