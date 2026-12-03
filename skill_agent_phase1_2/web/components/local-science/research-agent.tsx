@@ -3,6 +3,8 @@ import {useEffect, useRef, useState} from 'react';
 import type {FormEvent} from 'react';
 import {explain, get, post} from './api-client';
 import {currentContext, scopedDate} from './navigation';
+import {updateLocation,useSearch} from './research-context';
+import {EvidenceLinks} from './evidence-links';
 
 type Status = 'READY'|'PLANNING'|'VERIFYING'|'WAITING_SESSION'|'PAUSED'|'COMPLETE'|'REVOKED'|'RECONCILE'|'BLOCKED';
 type Entry = {id:string; status:Status; objective:string; updated_at:string; view:string; campaign:string; legacy:boolean};
@@ -11,7 +13,7 @@ type Index = {research_id:string; enabled:boolean; provider_ready:boolean; crede
 type Evidence = {id:string; label:string; text:string; href:string};
 type Statement = {text:string; evidence_ids:string[]; reason?:string};
 type Receipt = {tool:string; origin?:string; evidence_ids:string[]; summary:string};
-type Decision = {action?:string; tool?:string; summary?:string; feedback?:string; status?:string; evidence_ids?:string[]};
+type Decision = {action?:string; tool?:string; summary?:string; highlight?:(Statement & {selector:string;kind:string}); feedback?:string; status?:string; evidence_ids?:string[]};
 type Invocation = {ordinal:number; state:string; available_reads?:string[]|null; visible_sources?:Record<string,string>|null; format_issue?:string|null; usage?:{input_tokens?:number; output_tokens?:number; conservative_cost_micro_CNY?:number}|null};
 type Run = Entry & {research_id:string; dataset_version:string; can_resume?:boolean; plan:string[]; receipts:Receipt[]; evidence:Evidence[]; claims:Statement[];
   limitations?:Statement[]; rejected_claims?:Statement[]; decisions?:Decision[]; invocations?:Invocation[]; reason?:string};
@@ -60,7 +62,8 @@ function sourceLink(source:Evidence,run:Run) {
   }catch{return null;}
 }
 
-export default function ResearchAgent({study,en}:{study:string;en:boolean}){
+export default function ResearchAgent({study,en,archiveOnly=false}:{study:string;en:boolean;archiveOnly?:boolean}){
+  const route=new URLSearchParams(useSearch()),requested=route.get('agentRun');
   const base='/researches/'+encodeURIComponent(study)+'/cpu/research-agent/reviewed';
   const [index,setIndex]=useState<Index|null>(null),[run,setRun]=useState<Run|null>(null);
   const [view,setView]=useState(''),[question,setQuestion]=useState(''),[error,setError]=useState('');
@@ -72,9 +75,7 @@ export default function ResearchAgent({study,en}:{study:string;en:boolean}){
   function choose(id:string){
     revision.current++;
     selected.current=id;
-    const u=new URL(location.href);
-    if(id)u.searchParams.set('agentRun',id);else u.searchParams.delete('agentRun');
-    history.replaceState(history.state,'',u);
+    updateLocation({agentRun:id||null,agentCase:null,projectRun:null,...(archiveOnly?{mode:'evidence'}:{})},true);
   }
   function apply(item:Run,token:number){
     if(!live(token)||item.research_id!==study||item.id!==selected.current)return;
@@ -113,6 +114,13 @@ export default function ResearchAgent({study,en}:{study:string;en:boolean}){
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[study]);
   useEffect(()=>{
+    if(!requested||!index||requested===selected.current)return;
+    const row=index.runs.find(item=>item.id===requested);
+    if(!row){setError(t('当前研究中没有这项研判记录。','This run is unavailable in this study.'));return;}
+    const token=life.current;choose(row.id);setRun(null);setError('');
+    void loadRun(row.id,token).catch(e=>{if(live(token))setError(explain(e,en));});
+  },[requested,index?.runs]);
+  useEffect(()=>{
     if(!run||run.legacy||!active.includes(run.status)||working)return;
     let ended=false;
     const token=life.current,id=run.id;
@@ -139,7 +147,7 @@ export default function ResearchAgent({study,en}:{study:string;en:boolean}){
   async function start(event:FormEvent){
     event.preventDefault();
     const objective=question.trim(),dataset=index?.datasets.find(d=>d.view===view);
-    if(!objective||!index?.enabled||!index.provider_ready||!dataset?.can_start||busy.current)return;
+    if(archiveOnly||!objective||!index?.enabled||!index.provider_ready||!dataset?.can_start||busy.current)return;
     const signature=JSON.stringify([study,view,objective]);
     if(createKey.current.signature!==signature)createKey.current={signature,key:crypto.randomUUID()};
     const token=life.current;
@@ -152,7 +160,7 @@ export default function ResearchAgent({study,en}:{study:string;en:boolean}){
     finally{if(live(token)){busy.current=false;setWorking(false);}}
   }
   async function command(action:'resume'|'pause'|'revoke'){
-    if(!run||run.legacy||busy.current||!live(life.current))return;
+    if(archiveOnly||!run||run.legacy||busy.current||!live(life.current))return;
     const token=life.current,turn=++revision.current;
     busy.current=true;setWorking(true);setError('');
     try{
@@ -164,7 +172,7 @@ export default function ResearchAgent({study,en}:{study:string;en:boolean}){
   async function configureSession(event:FormEvent){
     event.preventDefault();
     const token=life.current,input=credentialInput.current;
-    if(!input||!input.value.trim()||configuring||!index?.enabled||index.credential_mode!=='session-vault')return;
+    if(archiveOnly||!input||!input.value.trim()||configuring||!index?.enabled||index.credential_mode!=='session-vault')return;
     setConfiguring(true);setError('');
     try{
       const saved=post<{configured:boolean}>('/providers/deepseek/configure',{key:input.value.trim()},crypto.randomUUID());
@@ -180,7 +188,7 @@ export default function ResearchAgent({study,en}:{study:string;en:boolean}){
   const sources=new Map((run?.evidence||[]).map(e=>[e.id,e]));
   function refs(ids:string[]=[]){
     return ids.map(id=>{const ev=sources.get(id),url=ev&&run&&sourceLink(ev,run);
-      return ev&&url&&run?.status!=='REVOKED'?<a key={id} className="ra-source" href={url}>{ev.label}</a>:null;});
+      return ev&&url&&run?.status!=='REVOKED'?<EvidenceLinks key={id} studyId={study} runId={run!.id} agentKind="research" datasetVersion={run!.dataset_version} view={run!.view} source={{id:ev.id,href:url,label:ev.label}} en={en}/>:null;});
   }
   function list(items:Statement[]=[]){
     return items.map((item,i)=><div className="ra-claim" key={i}><p>{item.text}</p>{item.reason&&<small>{reasons[item.reason]?.[en?1:0]||item.reason}</small>}
@@ -188,7 +196,10 @@ export default function ResearchAgent({study,en}:{study:string;en:boolean}){
   }
   const configurable=index?.enabled&&!index.provider_ready&&index.credential_mode==='session-vault';
   return <div className="research-agent">
-    <section className="panel">
+    {archiveOnly?<section className="panel ra-start"><h2>{t('证据综合研判','Evidence review')}</h2>
+      <p>{t('查看本研究已保存的模型陈述、逐条来源和证据缺口。已保存的研判可直接复核，无需配置模型会话。','Review saved model findings, individual sources and evidence gaps for this study. Reviewing an existing result requires no model session.')}</p>
+      {index&&!index.runs.length&&<p role="status">{t('本研究尚无已保存的证据研判。','This study has no saved evidence reviews.')}</p>}
+    </section>:<section className="panel">
       <form onSubmit={e=>void start(e)}>
         {!!datasets.length&&<label htmlFor="ra-dataset">{t('科研数据版本','Research dataset')}
           <select id="ra-dataset" value={view} disabled={working} onChange={e=>setView(e.target.value)}>
@@ -205,26 +216,22 @@ export default function ResearchAgent({study,en}:{study:string;en:boolean}){
         <input ref={credentialInput} id="ra-provider-key" type="password" autoComplete="off" spellCheck={false} maxLength={512} required />
         <button disabled={configuring}>{t('配置本机会话','Configure local session')}</button>
       </form>:index&&!index.provider_ready&&<p role="status">{t('模型调用尚未就绪，已有研判仍可查看。','Model calls are unavailable. Saved runs remain available.')}</p>}
-    </section>
+    </section>}
     {error&&<p role="alert" className="error">{error}</p>}
     {!index&&!error&&<p role="status">{t('正在读取已有研判…','Loading saved runs…')}</p>}
-    {!!index?.runs.length&&<section className="panel"><label htmlFor="ra-history">{t('已保存的研究问题','Saved research questions')}</label>
-      <select id="ra-history" value={run?.id||''} disabled={working} onChange={e=>{
-        const id=e.target.value,token=life.current;choose(id);setRun(null);setError('');
-        void loadRun(id,token).catch(x=>{if(live(token)&&selected.current===id)setError(explain(x,en));});
-      }}>{!run&&<option value="">—</option>}{index.runs.map(row=><option key={row.id} value={row.id}>
-        {row.objective} · {label(row.view)} · {row.legacy?t('历史','Historical'):states[row.status]?.[en?1:0]||row.status} · {scopedDate(row.updated_at,en)}
-      </option>)}</select>
-    </section>}
     {run&&<section className="panel ra-reading" aria-label={t('研判记录','Research run')}>
       <h2>{run.objective}</h2>
+      {archiveOnly&&<p className="ra-badge ra-archive">{t('存档记录','Archived review')} · {scopedDate(run.updated_at,en)}</p>}
       <div className="ra-actions" aria-live="polite"><strong>{states[run.status]?.[en?1:0]||run.status}</strong><span>{label(run.view)}</span>
         {run.legacy&&<span>{t('历史记录 · 只读','Historical record · read only')}</span>}
-        {!run.legacy&&(run.can_resume===true||(run.can_resume===undefined&&resumable.includes(run.status)))&&<button disabled={working||!index?.enabled||!index.provider_ready} onClick={()=>void command('resume')}>{t('恢复原研判','Resume this run')}</button>}
-        {!run.legacy&&active.includes(run.status)&&<button disabled={working} onClick={()=>void command('pause')}>{t('暂停','Pause')}</button>}
-        {!run.legacy&&!['COMPLETE','REVOKED'].includes(run.status)&&<button disabled={working} onClick={()=>void command('revoke')}>{t('撤销本次授权','Revoke this run')}</button>}
+        {!archiveOnly&&!run.legacy&&(run.can_resume===true||(run.can_resume===undefined&&resumable.includes(run.status)))&&<button disabled={working||!index?.enabled||!index.provider_ready} onClick={()=>void command('resume')}>{t('恢复原研判','Resume this run')}</button>}
+        {!archiveOnly&&!run.legacy&&active.includes(run.status)&&<button disabled={working} onClick={()=>void command('pause')}>{t('暂停','Pause')}</button>}
+        {!archiveOnly&&!run.legacy&&!['COMPLETE','REVOKED'].includes(run.status)&&<button disabled={working} onClick={()=>void command('revoke')}>{t('撤销本次授权','Revoke this run')}</button>}
       </div>
       {run.status==='WAITING_SESSION'&&<p role="status">{t('配置本次会话后，选择“恢复原研判”继续。','Configure this session, then choose “Resume this run”.')}</p>}
+      {run.status==='COMPLETE'&&run.decisions?.at(-1)?.status==='ACCEPTED'&&run.decisions.at(-1)?.highlight&&
+        <section aria-label={t('本次研判重点','Selected finding')}><h3>{t('本次研判重点','Selected finding')}</h3>
+          {list([run.decisions.at(-1)!.highlight!])}</section>}
       {!!run.claims?.length&&<section><h3>{t('研判与证据','Findings and sources')}</h3>{list(run.claims)}</section>}
       {!!run.limitations?.length&&<section><h3>{t('尚缺证据与科学限制','Evidence gaps and limitations')}</h3>{list(run.limitations)}</section>}
       {!!run.rejected_claims?.length&&<details className="ra-rejected"><summary>{t('未通过核验的陈述','Statements that failed verification')} · {run.rejected_claims.length}</summary>{list(run.rejected_claims)}</details>}
@@ -248,6 +255,14 @@ export default function ResearchAgent({study,en}:{study:string;en:boolean}){
         {inv.format_issue&&<div>{reasons[inv.format_issue]?.[en?1:0]||inv.format_issue}</div>}
         {inv.usage&&<span> · {t('输入 / 输出 token','Input / output tokens')} {inv.usage.input_tokens??'—'} / {inv.usage.output_tokens??'—'}</span>}
       </li>)}</ol>}</details>
+    </section>}
+    {!!index?.runs.length&&<section className="panel"><label htmlFor="ra-history">{t('已保存的研究问题','Saved research questions')}</label>
+      <select id="ra-history" value={run?.id||''} disabled={working} onChange={e=>{
+        const id=e.target.value,token=life.current;choose(id);setRun(null);setError('');
+        void loadRun(id,token).catch(x=>{if(live(token)&&selected.current===id)setError(explain(x,en));});
+      }}>{!run&&<option value="">—</option>}{index.runs.map(row=><option key={row.id} value={row.id}>
+        {row.objective} · {label(row.view)} · {row.legacy?t('历史','Historical'):states[row.status]?.[en?1:0]||row.status} · {scopedDate(row.updated_at,en)}
+      </option>)}</select>
     </section>}
   </div>;
 }
