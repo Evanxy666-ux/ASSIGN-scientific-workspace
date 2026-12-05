@@ -53,7 +53,7 @@ def test_compaction_retains_scientific_fact_and_keeps_private_fields_local():
 def test_tool_scope_requires_current_run_observation_and_user_intent():
     s=state();s["actual_observations"]=[{"tool":"inspect_jobs_and_registrations","evidence":[],"targets":[
         {"job_id":"job-a","label":"任务"},{"job_id":"job-b","label":"任务"}]}]
-    names=lambda s:[t["function"]["name"] for t in decision.request_body(s)["tools"]]
+    names=lambda s:decision.request_body(s)["tools"][0]["function"]["parameters"]["properties"]["action"]["enum"]
     assert not set(names(s))&decision.WRITES
     s["allow_local_action"]=True
     tag=next(iter(decision.targets(s)))
@@ -99,8 +99,8 @@ def test_readback_refuses_other_job_or_incomplete_scientific_result(monkeypatch)
 def test_full_offline_provider_action_observation_judgment_loop():
     s=state(); body=decision.request_body(s)
     def answer(fn,**args):
-        return {"choices":[{"finish_reason":"tool_calls","message":{"tool_calls":[{"function":{"name":fn,
-              "arguments":json.dumps(args,ensure_ascii=False)}}]}}]}
+        return {"choices":[{"finish_reason":"tool_calls","message":{"tool_calls":[{"function":{"name":decision.SELECTOR,
+              "arguments":json.dumps({"action":fn,**args},ensure_ascii=False)}}]}}]}
     action,args=decision.select(answer("read_contact_comparisons",reason="先读取该配对的真实观测"),body)
     assert action=="read_contact_comparisons"
     statement="这一配对 4.5 Å 下有 3 个共同可判定残基。"
@@ -131,3 +131,50 @@ def test_recovered_experimental_source_keeps_reviewed_identity(monkeypatch):
     stages[0]["result_sha256"]="b"*64
     with pytest.raises(HTTPException,match="RECOVERED_TERMINAL_SOURCE_UNVERIFIED"):
         actions.readback(None,rid,result)
+
+
+def test_single_action_envelope_and_replay_compatibility():
+    body=decision.request_body(state())
+    assert body["thinking"]=={"type":"disabled"}
+    assert body["tool_choice"]=={"type":"function","function":{"name":decision.SELECTOR}}
+    assert [t["function"]["name"] for t in body["tools"]]==[decision.SELECTOR]
+    def response(args,n=1,fn=decision.SELECTOR,finish="tool_calls"):
+        call={"function":{"name":fn,"arguments":json.dumps(args)}}
+        return {"choices":[{"finish_reason":finish,"message":{"tool_calls":[call]*n}}]}
+    args={"action":"inspect_study_progress","reason":"查登记信息"}
+    assert decision.select(response(args),body)==("inspect_study_progress",{"reason":"查登记信息"})
+    for fields,n,fn,category in [(args,2,decision.SELECTOR,"SINGLE_TOOL_REQUIRED"),
+            ({**args,"action":"recover_interrupted_registration"},1,decision.SELECTOR,"ACTION_NOT_OFFERED"),
+            ({**args,"unknown":"private-sentinel"},1,decision.SELECTOR,"ACTION_FIELDS"),
+            (args,1,"untrusted-name","FUNCTION_NOT_OFFERED")]:
+        answer=response(fields,n,fn)
+        with pytest.raises(HTTPException,match=category) as rejected:decision.select(answer,body)
+        assert "private-sentinel" not in str(rejected.value)
+    truncated=response(args,finish="length")
+    assert decision.response_shape(truncated)=={"choices":1,"tool_calls":1,"finish_reason":"length"}
+    with pytest.raises(HTTPException,match="TRUNCATED"):decision.select(truncated,body)
+    old={"tools":[{"type":"function","function":{"name":"inspect_study_progress",
+        "parameters":{"properties":{"reason":{"type":"string"}}}}}]}
+    old_answer=response({"reason":"先读"},fn="inspect_study_progress")
+    assert decision.select(old_answer,old)==("inspect_study_progress",{"reason":"先读"})
+    with pytest.raises(HTTPException,match="FUNCTION_NOT_OFFERED"):decision.select(old_answer,body)
+
+
+def test_registered_transport_forwards_exact_choice_envelope(monkeypatch):
+    import httpx
+    from skill_agent_phase1_2.backend.m23_agent_policy import call_provider
+    wire=decision.request_body(state())
+    client=httpx.Client
+    def intercept(req):
+        assert str(req.url)==decision.ENDPOINT
+        assert req.headers["Idempotency-Key"]=="offline-invocation"
+        assert json.loads(req.content)==wire
+        args={"action":"inspect_jobs_and_registrations","reason":"按研究登记查证"}
+        return httpx.Response(200,json={"choices":[{"finish_reason":"tool_calls","message":{
+            "tool_calls":[{"type":"function","function":{"name":decision.SELECTOR,"arguments":json.dumps(args)}}]}}]})
+    def factory(**kwargs):
+        assert kwargs["follow_redirects"] is False and kwargs["trust_env"] is False
+        return client(transport=httpx.MockTransport(intercept),**kwargs)
+    monkeypatch.setattr(httpx,"Client",factory)
+    response=call_provider(lambda _: "OFFLINE-FIXTURE",wire,"offline-invocation")
+    assert decision.select(response,wire)[0]=="inspect_jobs_and_registrations"

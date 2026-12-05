@@ -168,8 +168,11 @@ class Runner:
                     key=None
                 with self.db.transaction() as c:
                     st=load(c,rid,aid,True)
-                    choices=answer.get("choices")
-                    finish=choices[0].get("finish_reason") if isinstance(choices,list) and len(choices)==1 and isinstance(choices[0],dict) else None
+                    shape=decision.response_shape(answer)
+                    receipt={"step":seq,"call_id":str(invocation),**shape}
+                    prior=st["action_audit"].get("response_receipts",[])
+                    patch(c,st,action_audit={**st["action_audit"],"response_receipts":[*prior,receipt]})
+                    finish=shape["finish_reason"]
                     money=cny_ledger.settle(c,invocation,model=answer.get("model"),usage=answer.get("usage"),
                         response_sha256=digest(answer),reason="RESPONSE_TRUNCATED" if finish=="length" else None)
                     if money["state"]!="ACCOUNTED":
@@ -190,11 +193,17 @@ class Runner:
                             return
                     except HTTPException as exc:
                         code=str(exc.detail)
+                        prior_reason=st["reason"]
+                        receipt["rejection"]=code
+                        patch(c,st,action_audit={**st["action_audit"],"response_receipts":[*prior,receipt]})
                         if code=="ASSISTANT_AMBIGUOUS_TARGET":
                             patch(c,st,status="AWAIT_HUMAN",reason=code,action_audit={**st["action_audit"],"target_options":list(decision.targets(st).values())})
+                        elif code==prior_reason:
+                            # This branch has already received this correction without a new observation.
+                            patch(c,st,status="BLOCKED",reason=code)
                         else:
                             patch(c,st,status="READY",reason=code)
-                        if st["status"]=="AWAIT_HUMAN":return
+                        if st["status"]!="READY":return
                         continue
                 if name in decision.WRITES:self.local_action(rid,aid,name,args,target)
                 else:

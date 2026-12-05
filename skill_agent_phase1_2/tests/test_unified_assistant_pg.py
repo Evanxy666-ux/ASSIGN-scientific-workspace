@@ -47,7 +47,7 @@ class LocalProvider:
             args.update(claims=[{"text":item["statements"][0],"ref":item["ref"]}],limitations=[],next_step="核对已登记的原始结果。")
         return {"model":body["model"],"usage":{"prompt_tokens":30,"completion_tokens":15,"total_tokens":45},
                 "choices":[{"finish_reason":"tool_calls","message":{"tool_calls":[{"function":{
-                    "name":fn,"arguments":json.dumps(args,ensure_ascii=False)}}]}}]}
+                    "name":agent.decision.SELECTOR,"arguments":json.dumps({"action":fn,**args},ensure_ascii=False)}}]}}]}
 
 
 def api_client(db,provider):
@@ -196,3 +196,49 @@ def test_unknown_is_sealed_no_redispatch_or_read_side_effects(service):
         assert len(sent)==1
     finally:
         runner.shutdown()
+
+
+def test_repeat_format_error_stops_after_one_corrective_call(service):
+    db,rid=service
+    received=[]
+    def rejected(body,invocation):
+        received.append(json.loads(body["messages"][-1]["content"]))
+        bad={"function":{"name":agent.decision.SELECTOR,"arguments":"{}"}}
+        return {"model":body["model"],"usage":{"prompt_tokens":20,"completion_tokens":5,"total_tokens":25},
+                "choices":[{"finish_reason":"tool_calls","message":{"tool_calls":[bad,bad]}}]}
+    client,runner=api_client(db,rejected)
+    try:
+        root=f"/api/v1/researches/{rid}/cpu/assistant/runs"
+        submitted=client.post(root,json={"objective":"核对登记进展。"},headers={"Idempotency-Key":"format-stop-case"})
+        assert submitted.status_code==200,submitted.text
+        done=client.get(root+"/"+submitted.json()["id"]).json()
+        assert done["status"]=="BLOCKED" and done["checkpoint"]==len(received)==2
+        assert received[1]["feedback"]==done["reason"]=="ASSISTANT_MODEL_DECISION_INVALID_SINGLE_TOOL_REQUIRED"
+        assert not done["model_selected_tools"] and not done["actual_observations"]
+        receipts=done["action_audit"]["response_receipts"]
+        assert all(r["tool_calls"]==2 and r["rejection"]==done["reason"] for r in receipts)
+        assert len(receipts)==len(done["accounting"]["calls"])==2
+    finally:runner.shutdown()
+
+
+def test_truncated_response_keeps_receipt_reservation_and_existing_run(service):
+    db,rid=service;seen=[]
+    def cut(body,invocation):
+        seen.append(invocation)
+        return {"model":body["model"],"usage":{"prompt_tokens":30,"completion_tokens":2000,"total_tokens":2030},
+                "choices":[{"finish_reason":"length","message":{"tool_calls":[{"function":{
+                    "name":agent.decision.SELECTOR,"arguments":'{"action":"unfinished'}}]}}]}
+    client,runner=api_client(db,cut)
+    try:
+        root=f"/api/v1/researches/{rid}/cpu/assistant/runs";payload={"objective":"给出本研究已登记依据。"}
+        h={"Idempotency-Key":"truncated-local-step"}
+        first=client.post(root,json=payload,headers=h);assert first.status_code==200
+        run=client.get(root+"/"+first.json()["id"]).json()
+        assert (run["status"],run["reason"])==("RECONCILE","ASSISTANT_RESPONSE_TRUNCATED")
+        assert run["action_audit"]["response_receipts"][0]["finish_reason"]=="length"
+        assert run["accounting"]["charged_or_reserved_micro_cny"]>0 and not run["model_selected_tools"]
+        assert client.post(root,json=payload,headers=h).json()["id"]==run["id"]
+        other=client.post(root,json=payload,headers={"Idempotency-Key":"new-key-same-scope"})
+        assert other.status_code==409 and other.json()["detail"]=="UNKNOWN_CALL_FENCED_NO_RESEND"
+        assert len(seen)==1
+    finally:runner.shutdown()
