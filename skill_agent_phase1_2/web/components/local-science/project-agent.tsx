@@ -168,7 +168,7 @@ function Progress({study,en,text,setText}:{study:string;en:boolean;text:string;s
  });}
  const reasonText=(code:string|undefined)=>{
    if(code==='AB_APPROVAL_EXPIRED_OR_PRICE_STALE')return tr('检查授权或价格核验已过期。','The review authorization or verified price is out of date.');
-   if(code==='AB_CASE_NOT_AUTHORIZED')return tr('当前研究未取得新检查授权。','This study has no new review authorization.');
+   if(code==='AB_CASE_NOT_AUTHORIZED'||code==='PROJECT_STUDY_NOT_AUTHORIZED')return tr('当前研究未取得新检查授权。','This study has no new review authorization.');
    if(code?.startsWith('PROJECT_HISTORY_')||code==='PROJECT_ARCHIVED_RUN_BINDING_MISMATCH')return tr('已保存检查与本次授权对应关系尚未核实。','The saved review could not be matched to this authorization.');
    return tr('当前检查授权暂不可用。','Review authorization is currently unavailable.');
  };
@@ -251,7 +251,7 @@ const modes=[
 ] as const;
 type Mode=typeof modes[number]['id'];
 type ContactRecord=History&{case_id:string};
-export default function ProjectAgent({study,en}:{study:string;en:boolean}){
+export default function ProjectAgent({study,en,reviewOnly=false}:{study:string;en:boolean;reviewOnly?:boolean}){
  const query=new URLSearchParams(useSearch()),requested=query.get('mode');
  const explicit=modes.find(item=>item.id===requested)?.id;
  const legacyId=!explicit&&!query.has('agentCase')?query.get('agentRun'):null;
@@ -298,6 +298,10 @@ export default function ProjectAgent({study,en}:{study:string;en:boolean}){
        onKeyDown={event=>keyboard(event,i)} onClick={()=>change(item.id)}>{en?item.en:item.zh}{item.id==='contact'&&contactRows.length>0?' ('+contactRows.length+')':''}</button>)}
    </div>
    <section role="tabpanel" id={'pane-'+mode} aria-labelledby={'mode-'+mode}>
+     {reviewOnly&&mode!=='contact'&&<p className="ra-origin-link">{en?'This candidate displays saved records. ':'本候选可查看已保存记录。'}
+       <a target="_blank" rel="noopener noreferrer" href={`http://127.0.0.1:${mode==='evidence'?39770:43770}/research-agent?study=${encodeURIComponent(study)}`}>
+         {mode==='evidence'?(en?'Open the evidence review form':'打开科研研判原入口'):(en?'Open the project review form':'打开项目检查原入口')} ↗</a>
+       {en?' · New requests require authorization there.':' · 新问题按原入口的授权提交。'}</p>}
      {pendingLegacy?<p role="status">{en?'Locating the saved review in this study…':'正在定位本研究已保存的研判…'}</p>:
       unknownLegacy?<p role="alert">{en?'This review could not be uniquely located in this study. Select a mode to view its records.':'无法在本研究中唯一定位这条研判。可选择上方模式查看已有记录。'}</p>:
       mode==='progress'?<Progress study={study} en={en} text={progressDraft} setText={setProgressDraft}/>:mode==='evidence'?<ResearchAgent study={study} en={en} archiveOnly/>:<ContactAgent study={study} en={en} archiveOnly/>}

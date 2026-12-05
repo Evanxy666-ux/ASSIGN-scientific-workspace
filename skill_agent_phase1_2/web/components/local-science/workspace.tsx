@@ -63,6 +63,7 @@ function capabilityReason(cap:Capability,en:boolean) {
 
 export default function Workspace({view}:{view:View}){
   const [en,setEn]=useState(false),[selected,setSelected]=useState(''),[tools,setTools]=useState(false);
+  const [reviewOnly,setReviewOnly]=useState<boolean|null>(null);
   const [historical,setHistorical]=useState(false),[scope,setScope]=useState('');
   const [studies,setStudies]=useState<Study[]>([]),[caps,setCaps]=useState<Capability[]>([]);
   const [busy,setBusy]=useState(true),[failure,setFailure]=useState<unknown>(null),[capError,setCapError]=useState<unknown>(null);
@@ -87,7 +88,7 @@ export default function Workspace({view}:{view:View}){
     history.pushState(null,'',url);window.dispatchEvent(new Event(contextEvent));
   }
   const refresh=useCallback(async()=>{
-    const n=++epoch.current;setBusy(true);setFailure(null);setCaps([]);setCapError(null);
+    const n=++epoch.current;setBusy(true);setFailure(null);setCaps([]);setCapError(null);setReviewOnly(null);
     try{
       const [health,result]=await Promise.all([
         get<{status:string;mode:string;revision:string}>('/health/local-review'),get<{items:Study[]}>('/researches')
@@ -95,7 +96,9 @@ export default function Workspace({view}:{view:View}){
       if(health.status!=='READY'||health.mode!=='local-review'||health.revision!=='0034_research_management'||!Array.isArray(result.items))throw Error('LOCAL_RUNTIME_INCOMPATIBLE');
       if(n!==epoch.current)return;
       setStudies(result.items);
-      void get<{items:Capability[]}>('/capabilities').then(res=>{if(n===epoch.current)setCaps(res.items);}).catch(e=>{if(n===epoch.current)setCapError(e);});
+      void get<{items:Capability[];ux_review_read_only?:boolean}>('/capabilities').then(res=>{
+        if(n===epoch.current){setCaps(res.items);setReviewOnly(res.ux_review_read_only===true);}
+      }).catch(e=>{if(n===epoch.current)setCapError(e);});
     }catch(e){if(n===epoch.current){setStudies([]);setFailure(e);}}
     finally{if(n===epoch.current)setBusy(false);}
   },[]);
@@ -138,7 +141,7 @@ export default function Workspace({view}:{view:View}){
     <div className="title research-page-heading"><div>{study&&!historical&&!toolsView&&<button className="back" onClick={back}>← {index?t('全部研究','All studies'):t('返回研究主页','Return to study home')}</button>}
       <h1>{toolsView?t('本地科学工具','Local scientific tools'):index&&!historical?(study?displayName:t('全部研究','All studies')):title}</h1></div>
       
-      {index&&!toolsView&&!selected&&!showForm&&!historical&&!failure&&!busy&&<button className="primary" onClick={()=>setShowForm(true)}>{t('新建研究','Create study')}</button>}
+      {index&&!toolsView&&!selected&&!showForm&&!historical&&!failure&&!busy&&(reviewOnly===true?<small>{t('只读候选 · 可浏览已有研究','Read-only candidate · browse existing studies')}</small>:reviewOnly===false?<button className="primary" onClick={()=>setShowForm(true)}>{t('新建研究','Create study')}</button>:null)}
     </div>
     {historical?<section className="panel" role="alert"><h2>{t('研究上下文无法确认','Study context could not be verified')}</h2><p>{t('该地址含有旧版、重复或不一致的记录编号。请重新选择本机研究。','This address contains historical, repeated or inconsistent identifiers. Choose a saved local study.')}</p><a href="/research">{t('查看本地研究','Open saved studies')}</a></section>:
     failure!=null?<p role="alert" className="error">{explain(failure,en)} <button onClick={()=>void refresh()}>{t('重新载入','Reload')}</button></p>:
@@ -157,7 +160,7 @@ export default function Workspace({view}:{view:View}){
     study?<section><div className="study-meta">{!index&&<><strong>{displayName}</strong> · </>}{t('靶点','Target')} <strong>{study.target_accession}</strong>{study.species&&' · '+study.species} · {t('创建于','Created')} {scopedDate(study.created_at,en)}{study.objective&&index&&<p>{study.objective}</p>}</div>
       {(secondary[view]||view==='reports')&&<nav className="ux-secondary" aria-label={t('相关研究入口','Related study views')}>{view==='reports'&&<a href={destination('binding-predictions',study.id,{bpTab:'outputs'})}>{t('结合预测 · 图件与已保存报告','Binding prediction · figures and saved reports')}</a>}
         {secondary[view]?.map(([key,zh,eng])=><a key={key} href={destination(key,study.id)}>{t(zh,eng)}</a>)}</nav>}
-      {view==='research-agent'?(caps.some(c=>c.id==='m23_project'&&c.status==='AVAILABLE')?<ProjectAgent key={study.id} study={study.id} en={en}/>:caps.some(c=>c.id==='m23b_contact'&&c.status==='AVAILABLE')?<ContactAgent key={study.id} study={study.id} en={en}/>:caps.length||capError?<ResearchAgent key={study.id} study={study.id} en={en}/>:<p>{t('读取研究能力…','Loading study capabilities…')}</p>):activity?guardScope(<Activity mode={view==='tasks'?'tasks':'history'} key={study.id} study={study.id} en={en} t={t}/>):
+      {view==='research-agent'?(caps.some(c=>c.id==='m23_project'&&c.status==='AVAILABLE')?<ProjectAgent key={study.id} study={study.id} en={en} reviewOnly={reviewOnly===true}/>:caps.some(c=>c.id==='m23b_contact'&&c.status==='AVAILABLE')?<ContactAgent key={study.id} study={study.id} en={en}/>:caps.length||capError?<ResearchAgent key={study.id} study={study.id} en={en}/>:<p>{t('读取研究能力…','Loading study capabilities…')}</p>):activity?guardScope(<Activity mode={view==='tasks'?'tasks':'history'} key={study.id} study={study.id} en={en} t={t}/>):
        external?guardScope(<section className="panel"><h2>{t('当前可用范围','Current availability')}</h2><p>{view==='replay'?t('已完成的外部预测可在结合预测工作台导入。','Import completed external predictions in Binding prediction.'):t('此 CPU 实例的外部计算授权和机构审核尚未配置。','External compute authorization and institutional review are unconfigured in this CPU instance.')}</p><a href={destination(view==='approvals'?'system':view==='replay'?'binding-predictions':'evidence',study.id)}>{view==='approvals'?t('查看工具状态','View tool status'):view==='replay'?t('结合预测','Binding prediction'):t('查看科学证据','View scientific evidence')}</a></section>):
        <ScienceWorkspace key={study.id+view+scope} view={view} study={study.id} en={en} admetAvailable={caps.some(c=>c.id==='admet'&&c.status==='AVAILABLE')}/>}</section>:
     <StudyDirectory studies={studies} t={t} en={en} view={view}/>}
