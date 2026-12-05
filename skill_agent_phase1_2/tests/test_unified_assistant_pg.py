@@ -43,8 +43,8 @@ class LocalProvider:
         if fn=="recover_interrupted_registration":
             args["target"]=next(iter(payload["targets"]))
         if fn=="finish":
-            item=next((x for x in payload["observations"] if "Å" in x["statements"][0]),payload["observations"][0])
-            args.update(claims=[{"text":item["statements"][0],"ref":item["ref"]}],limitations=[],next_step="核对已登记的原始结果。")
+            item=next((x for x in payload["observations"] if "Å" in x["statements"][0]["text"]),payload["observations"][0])
+            args.update(claims=[{"statement_id":item["statements"][0]["id"]}],limitations=[],next_step="核对已登记的原始结果。")
         return {"model":body["model"],"usage":{"prompt_tokens":30,"completion_tokens":15,"total_tokens":45},
                 "choices":[{"finish_reason":"tool_calls","message":{"tool_calls":[{"function":{
                     "name":agent.decision.SELECTOR,"arguments":json.dumps({"action":fn,**args},ensure_ascii=False)}}]}}]}

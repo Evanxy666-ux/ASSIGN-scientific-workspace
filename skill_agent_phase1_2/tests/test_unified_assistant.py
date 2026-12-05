@@ -19,16 +19,22 @@ def state():
             "objective":"检查本研究进度与证据。","action_audit":{},"actual_observations":[]}
 
 
+def delivered(body, ref):
+    groups=json.loads(body["messages"][-1]["content"])["observations"]
+    return next(x["statements"] for x in groups if x["ref"]==ref)
+
+
 def test_real_request_budget_and_final_evidence_without_preload_citation():
     s=state()
     s["actual_observations"]=[{"tool":"read_binding_predictions","evidence":[{"statements":["该分子的 Run 级模型预测 IC50-like 为 53 nM。"]}]}]
     body=decision.request_body(s)
     bounds=cny_ledger.wire_bounds(body,"RESEARCH_ASSISTANT")
     assert bounds and len(json.dumps(body))>1
-    args={"claims":[{"ref":"E1.1","text":"该分子的 Run 级模型预测 IC50-like 为 53 nM。"}],"limitations":[],
+    sid=delivered(body,"E1.1")[0]["id"]
+    args={"claims":[{"statement_id":sid}],"limitations":[],
           "next_step":"查看历史记录。","reason":"已读登记证据"}
     assert decision.judgment(args,s,body)["claims"][0]["refs"]==["E1.1"]
-    for changed in ({"ref":"preload","text":args["claims"][0]["text"]},{"ref":"E1.1","text":"该分子的实验 IC50 为 53 nM。"}):
+    for changed in ({"statement_id":"preload"},{"statement_id":sid,"text":"该分子的实验 IC50 为 53 nM。"}):
         with pytest.raises(HTTPException,match="CITATION"):
             decision.judgment(dict(args,claims=[changed]),s,body)
 
@@ -45,7 +51,7 @@ def test_compaction_retains_scientific_fact_and_keeps_private_fields_local():
     assert "not-for-provider" not in wire and "INTERNAL" not in wire
     assert "local.invalid" not in wire and "b"*64 not in wire and "1.5 Å" in wire
     cny_ledger.wire_bounds(body,"RESEARCH_ASSISTANT")
-    line={"claims":[{"ref":"E2.1","text":"两个构象的配体拟合 RMSD 为 1.5 Å。"}],"limitations":[],"next_step":"查看结构。"}
+    line={"claims":[{"statement_id":delivered(body,"E2.1")[0]["id"],"text":"两个构象的配体拟合 RMSD 为 1.5 Å。"}],"limitations":[],"next_step":"查看结构。"}
     with pytest.raises(HTTPException,match="CITATION"):
         decision.judgment(line,s,body)
 
@@ -107,7 +113,7 @@ def test_full_offline_provider_action_observation_judgment_loop():
     s["actual_observations"].append({"tool":action,"origin":"model","evidence":[data.fact("配对",statement,"/local",["fixture"])]})
     s["checkpoint"]=1
     body=decision.request_body(s)
-    action,args=decision.select(answer("finish",claims=[{"ref":"E1.1","text":statement}],limitations=[],
+    action,args=decision.select(answer("finish",claims=[{"statement_id":delivered(body,"E1.1")[0]["id"]}],limitations=[],
                                        next_step="查看配对原始结果。",reason="已读回接触结果"),body)
     assert action=="finish" and decision.judgment(args,s,body)["claims"][0]["text"]==statement
 
@@ -178,3 +184,53 @@ def test_registered_transport_forwards_exact_choice_envelope(monkeypatch):
     monkeypatch.setattr(httpx,"Client",factory)
     response=call_provider(lambda _: "OFFLINE-FIXTURE",wire,"offline-invocation")
     assert decision.select(response,wire)[0]=="inspect_jobs_and_registrations"
+
+
+def test_only_model_selected_statements_can_be_rendered_or_cited():
+    s=state();s.update(id=str(uuid4()),study_id=str(uuid4()))
+    item={"source_sha256":"1"*64,"statements":["已记录一个预测 Run。","可用的预测仅有一个 Seed。","囿"*20000]}
+    s["actual_observations"]=[{"tool":"read_binding_predictions","evidence":[item]}]
+    body=decision.request_body(s);parts=delivered(body,"E1.1")
+    assert len(parts)==2 and parts[0]["id"]!=parts[1]["id"]
+    args={"claims":[{"statement_id":parts[0]["id"]}],"limitations":[],"next_step":"核查原记录。"}
+    result=decision.judgment(args,s,body)
+    assert result["limitations"]==[] and [c["text"] for c in result["claims"]]==[item["statements"][0]]
+    hidden=decision.statement_id(s,"E1.1",2,item,item["statements"][2])
+    for bad in ({"statement_id":hidden},{"statement_id":"S000000000000"},
+                {"statement_id":parts[0]["id"],"text":parts[1]["text"]},{"ref":"E1.1","text":parts[0]["text"]}):
+        with pytest.raises(HTTPException):
+            decision.judgment(dict(args,claims=[bad]),s,body)
+    for field in ("id","study_id","source_sha256"):
+        other=deepcopy(s)
+        if field=="source_sha256":other["actual_observations"][0]["evidence"][0][field]="2"*64
+        else:other[field]=str(uuid4())
+        with pytest.raises(HTTPException,match="CITATION"):
+            decision.judgment(args,other,body)
+    old_body=deepcopy(body)
+    old_body["tools"][0]["function"]["parameters"]["properties"]["claims"]["items"]["properties"]={"ref":{},"text":{}}
+    historic=json.loads(old_body["messages"][-1]["content"])
+    historic["observations"][0]["statements"]=[x["text"] for x in parts]
+    old_body["messages"][-1]["content"]=json.dumps(historic)
+    assert decision.judgment(dict(args,claims=[{"ref":"E1.1","text":parts[0]["text"]}]),s,old_body)["claims"]==[
+        {"text":parts[0]["text"],"refs":["E1.1"]}]
+
+
+def test_no_duplicate_read_until_mutation_readback_and_two_final_chances():
+    s=state()
+    read="inspect_study_progress"
+    s["actual_observations"]=[{"tool":read,"evidence":[{"statements":["已记录一项任务。"]}]}]
+    offered=lambda b:b["tools"][0]["function"]["parameters"]["properties"]["action"]["enum"]
+    assert read not in offered(decision.request_body(s))
+    s["actual_observations"].append({"origin":"platform_after_model_action","tool":"readback","evidence":[]})
+    assert read in offered(decision.request_body(s))
+    for step in (6,7):
+        s["checkpoint"]=step
+        body=decision.request_body(s)
+        assert offered(body)==["finish"]
+        sid=delivered(body,"E1.1")[0]["id"]
+        args={"claims":[{"statement_id":sid if step==7 else "Sinvalid"}],"limitations":[],"next_step":"复核已登记任务。"}
+        if step==6:
+            with pytest.raises(HTTPException,match="CITATION"):
+                decision.judgment(args,s,body)
+        else:
+            assert decision.judgment(args,s,body)["claims"][0]["text"]=="已记录一项任务。"
