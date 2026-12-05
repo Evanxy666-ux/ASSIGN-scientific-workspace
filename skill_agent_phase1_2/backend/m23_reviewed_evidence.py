@@ -145,7 +145,7 @@ def report_observations(c, rid, focus, load):
         out.append(observation("已保存的科研报告", link, src, "report", notes))
     if not out and not cut:
         out.append(observation("报告缺口", old.href(rid, "outputs"), [str(rid), focus, "reports"],
-                               "report", [("该配对" if focus else "本研究")+"尚未登记科研报告快照。"]))
+                               "report", [("该配对" if focus else "本研究")+"尚未登记结合预测科研报告快照。"]))
     return out, cut
 
 

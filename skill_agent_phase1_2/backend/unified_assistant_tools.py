@@ -20,7 +20,7 @@ READ_TOOLS = {
     "read_binding_predictions": "Read model predictions, their Run or multi-Seed scope, units and limitations.",
     "read_contact_comparisons": "Read specific pose pairs, available thresholds, raw distances, PLIP and receptor fits.",
     "read_admet_and_syncraft": "Read registered developability and chemical editing results without calculating.",
-    "read_saved_reports": "Read frozen scientific report snapshots and verified document sources.",
+    "read_saved_reports": "Read frozen binding-prediction report snapshots and verified document sources.",
 }
 
 
@@ -87,8 +87,15 @@ def observed(db,rid,tool):
         ev=[];targets=[];cut=False;inspection={}
         if tool=="inspect_study_progress":
             counts=overview.overview(c,rid)["counts"]
-            labels={"sources":"已登记输入","screenings":"筛选版本","selections":"母体选择","runs":"预测 Run","poses":"预测构象","distances":"距离结果","pairs":"阈值比较","reports":"报告快照"}
-            ev=[fact("当前研究已登记进度", "；".join(f"{label} {counts[k]}" for k,label in labels.items())+"。",study_page(rid,"workflow"),{k:counts[k] for k in labels})]
+            labels={"sources":"已登记输入","screenings":"筛选版本","selections":"母体选择","runs":"预测 Run","poses":"预测构象","distances":"距离结果","pairs":"阈值比较"}
+            progress = "；".join(f"{label} {counts[key]}" for key, label in labels.items())
+            reports = counts["report_sources"]
+            report_counts = (
+                f"研究报告合计 {counts['reports']}，其中平台科研报告 {reports['CPU_REPORT']}、"
+                f"证据发现报告 {reports['CPU_DISCOVERY_REPORT']}、结合预测科研报告快照 {reports['M2_OUTPUT_SNAPSHOT']}。"
+            )
+            ev = [fact("当前研究已登记进度", progress + "；" + report_counts, study_page(rid, "workflow"),
+                       {**{key: counts[key] for key in labels}, "report_sources": reports})]
         elif tool=="read_study_candidates_and_screens":
             view=overview.overview(c,rid);counts=view["counts"]
             ev=[fact("候选筛选与母体",f"本研究登记 {counts['molecules']} 个分子、{counts['screenings']} 个筛选版本、{counts['selections']} 条母体选择记录。",study_page(rid,"candidates"),counts)]
