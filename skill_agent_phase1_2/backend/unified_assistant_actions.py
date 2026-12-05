@@ -29,7 +29,8 @@ def pair_rows(c,rid,left,right):
 
 def raw_distance(c,rid,pid,cat):
     if cat[pid]["role"]=="reference":
-        return native.experimental_result(c,rid,pid,jobs.science.DISTANCE)
+        result=native.experimental_result(c,rid,pid,jobs.science.DISTANCE)
+        return {**result,"registration_status":"EXISTING_EXPERIMENTAL_RESULT"}
     pose=predictions.pose(c,rid,pid)
     require(pose.get("geometry_qualification")=="QUALIFIED","ASSISTANT_NATIVE_POSE_NOT_QUALIFIED")
     key=preflight.contact_key(jobs.METHOD_VERSION,rid,pose,jobs.science.DISTANCE)
@@ -37,7 +38,7 @@ def raw_distance(c,rid,pid,cat):
     if result:
         doc=tools.decode_artifact(result,rid)
         require(doc.get("pose_id")==pid and doc.get("input_hashes")==pose["artifacts"] and doc.get("method")==jobs.science.DISTANCE,"ASSISTANT_NATIVE_RESULT_CHANGED")
-        return {**doc,"id":result["id"],"result_sha256":result["artifact_hash"]}
+        return {**doc,"id":result["id"],"result_sha256":result["artifact_hash"],"registration_status":"VERIFIED_EXISTING"}
     require(not jobs.cached(c,rid,jobs.START,key),"ASSISTANT_EXISTING_JOB_RECONCILIATION_REQUIRED")
     return None
 
@@ -137,7 +138,7 @@ def recover(c,rid,job_id):
     raw,rows,_=job_material(c,rid,job)
     receipt={"job_id":job["id"],"attempt_id":job["id"],"status":"COMPLETED","alignment":"AWAITING_ANCHOR_SELECTION",
              "registration_source":"VERIFIED_IMMUTABLE_OUTPUTS","stages":[
-                 {"method":jobs.science.DISTANCE,"pose":p["pose_id"],"result":p["id"],"result_sha256":p["result_sha256"],"status":"VERIFIED_EXISTING"} for p in raw]+[
+                 {"method":jobs.science.DISTANCE,"pose":p["pose_id"],"result":p["id"],"result_sha256":p["result_sha256"],"status":p["registration_status"]} for p in raw]+[
                  {"method":jobs.science.DISTANCE,"pairs":[r["id"] for r in rows]}]}
     ticket(c,rid,jobs.END,digest([job["id"],jobs.END,job["id"]]),receipt)
     return {"job_id":str(job_id),"effect":"RECOVERED_REGISTRATION","needs_worker":False}
@@ -200,4 +201,6 @@ def readback(c,rid,receipt):
         return [checked]
     terminal=jobs.latest_event(c,rid,job,(jobs.STOP,jobs.RESUME,jobs.END))
     require(terminal.get("kind")==jobs.END and terminal["metadata"].get("status")=="COMPLETED","ASSISTANT_JOB_TERMINAL_NOT_VERIFIED")
+    if receipt["effect"]=="RECOVERED_REGISTRATION":
+        require(verified_terminal(c,rid,job),"ASSISTANT_RECOVERED_TERMINAL_SOURCE_UNVERIFIED")
     return job_material(c,rid,job)[2]

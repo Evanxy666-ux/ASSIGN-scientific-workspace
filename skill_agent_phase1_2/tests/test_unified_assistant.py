@@ -110,3 +110,24 @@ def test_full_offline_provider_action_observation_judgment_loop():
     action,args=decision.select(answer("finish",claims=[{"ref":"E1.1","text":statement}],limitations=[],
                                        next_step="查看配对原始结果。",reason="已读回接触结果"),body)
     assert action=="finish" and decision.judgment(args,s,body)["claims"][0]["text"]==statement
+
+def test_recovered_experimental_source_keeps_reviewed_identity(monkeypatch):
+    rid,jid,pid=(str(uuid4()) for _ in range(3))
+    stored={"pose_id":pid,"id":str(uuid4()),"result_sha256":"a"*64}
+    monkeypatch.setattr(actions.native,"experimental_result",lambda c,r,p,m:stored)
+    source=actions.raw_distance(None,rid,pid,{pid:{"role":"reference"}})
+    monkeypatch.setattr(actions,"lock_jobs",lambda c:None)
+    monkeypatch.setattr(actions.jobs,"owned_job",lambda c,r,j:{"id":jid})
+    terminal={}
+    monkeypatch.setattr(actions.jobs,"latest_event",lambda *a:terminal)
+    monkeypatch.setattr(actions,"job_material",lambda *a:([source],[],["verified pair"]))
+    def ticket(c,r,kind,key,receipt):
+        terminal.update(kind=kind,metadata=receipt)
+    monkeypatch.setattr(actions,"ticket",ticket)
+    result=actions.recover(None,rid,jid)
+    stages=terminal["metadata"]["stages"]
+    assert stages[0]["status"]=="EXISTING_EXPERIMENTAL_RESULT" and stages[0]["result"]==stored["id"]
+    assert actions.readback(None,rid,result)==["verified pair"]
+    stages[0]["result_sha256"]="b"*64
+    with pytest.raises(HTTPException,match="RECOVERED_TERMINAL_SOURCE_UNVERIFIED"):
+        actions.readback(None,rid,result)
