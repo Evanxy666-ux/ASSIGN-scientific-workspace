@@ -186,7 +186,9 @@ class Runner:
                                 "reason":args["reason"],"call_id":str(invocation),"step":seq}
                         patch(c,st,model_selected_tools=[*st["model_selected_tools"],action])
                         if name=="finish":
-                            final=decision.judgment(args,st,body)
+                            receipt["selection_counts"]=decision.selection_counts(args,body)
+                            patch(c,st,action_audit={**st["action_audit"],"response_receipts":[*prior,receipt]})
+                            final=decision.judgment(args,st,body,dispatch_step=seq)
                             if st["side_effects_used"] and not st["action_audit"].get("readback_verified"):
                                 raise HTTPException(409,"ASSISTANT_ACTION_READBACK_REQUIRED")
                             patch(c,st,status="COMPLETE",reason=None,final_judgment=final)

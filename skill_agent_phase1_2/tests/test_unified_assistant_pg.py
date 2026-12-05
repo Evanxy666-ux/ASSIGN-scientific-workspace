@@ -44,7 +44,7 @@ class LocalProvider:
             args["target"]=next(iter(payload["targets"]))
         if fn=="finish":
             item=next((x for x in payload["observations"] if "Å" in x["statements"][0]["text"]),payload["observations"][0])
-            args.update(claims=[{"statement_id":item["statements"][0]["id"]}],limitations=[],next_step="核对已登记的原始结果。")
+            args.update(claims=[item["statements"][0]["id"]],limitations=[],next_step="核对已登记的原始结果。")
         return {"model":body["model"],"usage":{"prompt_tokens":30,"completion_tokens":15,"total_tokens":45},
                 "choices":[{"finish_reason":"tool_calls","message":{"tool_calls":[{"function":{
                     "name":agent.decision.SELECTOR,"arguments":json.dumps({"action":fn,**args},ensure_ascii=False)}}]}}]}
@@ -242,3 +242,31 @@ def test_truncated_response_keeps_receipt_reservation_and_existing_run(service):
         assert other.status_code==409 and other.json()["detail"]=="UNKNOWN_CALL_FENCED_NO_RESEND"
         assert len(seen)==1
     finally:runner.shutdown()
+
+
+def test_invalid_selection_then_corrected_from_same_run_persists_counts_only(service):
+    db,rid=service
+    oracle=LocalProvider(["inspect_jobs_and_registrations","finish","finish"])
+    def respond(body,invocation):
+        answer=oracle(body,invocation)
+        if len(oracle.wires)==2:
+            function=answer["choices"][0]["message"]["tool_calls"][0]["function"]
+            args=json.loads(function["arguments"])
+            args["claims"].append("unused-diagnostic-sentinel")
+            function["arguments"]=json.dumps(args)
+        return answer
+    client,runner=api_client(db,respond)
+    try:
+        root=f"/api/v1/researches/{rid}/cpu/assistant/runs"
+        created=client.post(root,json={"objective":"检查研究中的任务。"},headers={"Idempotency-Key":"enum-correction"})
+        assert created.status_code==200
+        result=client.get(root+"/"+created.json()["id"]).json()
+        assert result["status"]=="COMPLETE" and result["checkpoint"]==3
+        rejected,accepted=result["action_audit"]["response_receipts"][-2:]
+        assert rejected["rejection"]=="ASSISTANT_SELECTION_UNKNOWN"
+        assert rejected["selection_counts"]["submitted"]==2 and rejected["selection_counts"]["recognized"]==1
+        assert accepted["selection_counts"]["submitted"]==accepted["selection_counts"]["recognized"]==1
+        assert "unused-diagnostic-sentinel" not in json.dumps(result)
+        assert len(result["accounting"]["calls"])==3 and len(oracle.wires)==3
+    finally:
+        runner.shutdown()

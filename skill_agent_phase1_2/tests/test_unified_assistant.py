@@ -31,11 +31,11 @@ def test_real_request_budget_and_final_evidence_without_preload_citation():
     bounds=cny_ledger.wire_bounds(body,"RESEARCH_ASSISTANT")
     assert bounds and len(json.dumps(body))>1
     sid=delivered(body,"E1.1")[0]["id"]
-    args={"claims":[{"statement_id":sid}],"limitations":[],
+    args={"claims":[sid],"limitations":[],
           "next_step":"查看历史记录。","reason":"已读登记证据"}
     assert decision.judgment(args,s,body)["claims"][0]["refs"]==["E1.1"]
-    for changed in ({"statement_id":"preload"},{"statement_id":sid,"text":"该分子的实验 IC50 为 53 nM。"}):
-        with pytest.raises(HTTPException,match="CITATION"):
+    for changed in ("preload",{"statement_id":sid,"text":"该分子的实验 IC50 为 53 nM。"}):
+        with pytest.raises(HTTPException,match="SELECTION"):
             decision.judgment(dict(args,claims=[changed]),s,body)
 
 
@@ -52,7 +52,7 @@ def test_compaction_retains_scientific_fact_and_keeps_private_fields_local():
     assert "local.invalid" not in wire and "b"*64 not in wire and "1.5 Å" in wire
     cny_ledger.wire_bounds(body,"RESEARCH_ASSISTANT")
     line={"claims":[{"statement_id":delivered(body,"E2.1")[0]["id"],"text":"两个构象的配体拟合 RMSD 为 1.5 Å。"}],"limitations":[],"next_step":"查看结构。"}
-    with pytest.raises(HTTPException,match="CITATION"):
+    with pytest.raises(HTTPException,match="SELECTION"):
         decision.judgment(line,s,body)
 
 
@@ -113,7 +113,7 @@ def test_full_offline_provider_action_observation_judgment_loop():
     s["actual_observations"].append({"tool":action,"origin":"model","evidence":[data.fact("配对",statement,"/local",["fixture"])]})
     s["checkpoint"]=1
     body=decision.request_body(s)
-    action,args=decision.select(answer("finish",claims=[{"statement_id":delivered(body,"E1.1")[0]["id"]}],limitations=[],
+    action,args=decision.select(answer("finish",claims=[delivered(body,"E1.1")[0]["id"]],limitations=[],
                                        next_step="查看配对原始结果。",reason="已读回接触结果"),body)
     assert action=="finish" and decision.judgment(args,s,body)["claims"][0]["text"]==statement
 
@@ -192,11 +192,11 @@ def test_only_model_selected_statements_can_be_rendered_or_cited():
     s["actual_observations"]=[{"tool":"read_binding_predictions","evidence":[item]}]
     body=decision.request_body(s);parts=delivered(body,"E1.1")
     assert len(parts)==2 and parts[0]["id"]!=parts[1]["id"]
-    args={"claims":[{"statement_id":parts[0]["id"]}],"limitations":[],"next_step":"核查原记录。"}
+    args={"claims":[parts[0]["id"]],"limitations":[],"next_step":"核查原记录。"}
     result=decision.judgment(args,s,body)
     assert result["limitations"]==[] and [c["text"] for c in result["claims"]]==[item["statements"][0]]
-    hidden=decision.statement_id(s,"E1.1",2,item,item["statements"][2])
-    for bad in ({"statement_id":hidden},{"statement_id":"S000000000000"},
+    hidden=next(code for code,entry in body.bindings.items() if entry[1]==2)
+    for bad in (hidden,"S000000000000",
                 {"statement_id":parts[0]["id"],"text":parts[1]["text"]},{"ref":"E1.1","text":parts[0]["text"]}):
         with pytest.raises(HTTPException):
             decision.judgment(dict(args,claims=[bad]),s,body)
@@ -204,10 +204,10 @@ def test_only_model_selected_statements_can_be_rendered_or_cited():
         other=deepcopy(s)
         if field=="source_sha256":other["actual_observations"][0]["evidence"][0][field]="2"*64
         else:other[field]=str(uuid4())
-        with pytest.raises(HTTPException,match="CITATION"):
+        with pytest.raises(HTTPException,match="SELECTION"):
             decision.judgment(args,other,body)
     old_body=deepcopy(body)
-    old_body["tools"][0]["function"]["parameters"]["properties"]["claims"]["items"]["properties"]={"ref":{},"text":{}}
+    old_body["tools"][0]["function"]["parameters"]["properties"]["claims"]["items"]={"type":"object","properties":{"ref":{},"text":{}}}
     historic=json.loads(old_body["messages"][-1]["content"])
     historic["observations"][0]["statements"]=[x["text"] for x in parts]
     old_body["messages"][-1]["content"]=json.dumps(historic)
@@ -228,9 +228,31 @@ def test_no_duplicate_read_until_mutation_readback_and_two_final_chances():
         body=decision.request_body(s)
         assert offered(body)==["finish"]
         sid=delivered(body,"E1.1")[0]["id"]
-        args={"claims":[{"statement_id":sid if step==7 else "Sinvalid"}],"limitations":[],"next_step":"复核已登记任务。"}
+        args={"claims":[sid if step==7 else "Sinvalid"],"limitations":[],"next_step":"复核已登记任务。"}
         if step==6:
-            with pytest.raises(HTTPException,match="CITATION"):
+            with pytest.raises(HTTPException,match="SELECTION"):
                 decision.judgment(args,s,body)
         else:
             assert decision.judgment(args,s,body)["claims"][0]["text"]=="已记录一项任务。"
+
+
+def test_wire_enum_only_contains_delivered_short_codes_and_rejections_are_distinct():
+    s=state();s.update(id=str(uuid4()),study_id=str(uuid4()))
+    source={"source_sha256":"f"*64,"href":"/local/study/evidence","statements":["已登记一项。","长"*25000]}
+    s["actual_observations"]=[{"tool":"inspect_study_progress","evidence":[source]}]
+    body=decision.request_body(s)
+    schema=body["tools"][0]["function"]["parameters"]["properties"]
+    assert schema["claims"]["items"]==schema["limitations"]["items"]=={"type":"string","enum":["S1"]}
+    assert "S2" not in json.dumps(body) and s["study_id"] not in json.dumps(body) and source["href"] not in json.dumps(body)
+    args={"claims":["S1"],"limitations":[],"next_step":"检查登记。"}
+    for foreign,error in [("S2","NOT_DELIVERED"),("S9999","UNKNOWN"),({"text":"改写原文"},"REWRITTEN_TEXT"),({"statement_id":"S1"},"EXPECTED_CODE")]:
+        bad=dict(args,claims=["S1",foreign])
+        assert decision.selection_counts(bad,body)=={"offered":1,"submitted":2,"recognized":1}
+        with pytest.raises(HTTPException,match=error):decision.judgment(bad,s,body)
+    s["checkpoint"]+=1
+    assert decision.judgment(args,s,body,dispatch_step=1)["claims"][0]["text"]==source["statements"][0]
+    with pytest.raises(HTTPException,match="STEP_CHANGED"):decision.judgment(args,s,body,dispatch_step=2)
+    old_study=s["study_id"];s["study_id"]=str(uuid4())
+    with pytest.raises(HTTPException,match="SCOPE_CHANGED"):decision.judgment(args,s,body,dispatch_step=1)
+    s["study_id"]=old_study;source["href"]="/wrong-original"
+    with pytest.raises(HTTPException,match="SOURCE_CHANGED"):decision.judgment(args,s,body,dispatch_step=1)
