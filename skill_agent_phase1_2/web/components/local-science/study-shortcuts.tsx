@@ -1,5 +1,6 @@
 'use client';
 import {useEffect,useState} from 'react';
+import {yuan} from './assistant-budget';
 import {get} from './api-client';
 import {destination,scopedDate} from './navigation';
 import type {Translate} from './science-types';
@@ -20,31 +21,20 @@ export function SavedContactShortcut({study,base,t}:{study:string;base:string;t:
   if(pair){args.bpPair=pair.left_pose+'|'+pair.right_pose;args.bpMembers=[pair.left_pose,pair.right_pose].join(',');args.bpContactJob=pair.job_id;}
   return <a className="hub-shortcut" href={destination('binding-predictions',study,args)}>{pair?t('直接打开 4.0 Å 接触比较','Open the 4.0 Å contact comparison'):t('浏览 4.0 Å 接触比较','Explore 4.0 Å comparisons')}　→</a>;
 }
-type ReviewIndex={enabled:boolean;provider_ready:boolean;admission_status?:string;existing_run_id?:string;runs:{id:string;study:string;updated_at:string;objective:string}[]};
+type ReviewIndex={provider_ready:boolean;cny_budget:{remaining_micro_cny:number};runs:{id:string;study_id:string;updated_at:string;objective:string}[]};
 export function AssistantCard({study,base,t,en}:{study:string;base:string;t:Translate;en:boolean}){
   const [info,setInfo]=useState<ReviewIndex|null>(null),[failed,setFailed]=useState(false);
-  useEffect(()=>{const c=new AbortController();
-    get<ReviewIndex>(base+'/project-agent',c.signal).then(x=>{if(!c.signal.aborted)setInfo(x);}).catch(()=>{if(!c.signal.aborted)setFailed(true);});
-    return ()=>c.abort();
+  useEffect(()=>{const controller=new AbortController();
+    setInfo(null);setFailed(false);
+    get<ReviewIndex>(base+'/assistant',controller.signal).then(data=>{if(!controller.signal.aborted)setInfo(data);}).catch(()=>{if(!controller.signal.aborted)setFailed(true);});
+    return ()=>controller.abort();
   },[base]);
-  const latest=info?.runs?.filter(r=>r.study===study).sort((a,b)=>b.updated_at.localeCompare(a.updated_at))[0];
-  const canStart=info?.enabled&&info.admission_status==='AVAILABLE';
-  const occupied=info?.admission_status==='OCCUPIED';
-  const original=occupied?info?.runs.find(r=>r.study===study&&r.id===info.existing_run_id):undefined;
-  const progressLink:Record<string,string>={mode:'progress'};
-  if(canStart)progressLink.goal='recovery';
-  else if(original)progressLink.projectRun=original.id;
-  const actionLabel=canStart?t('检查进度与可恢复任务','Check progress and recoverable tasks'):
-    occupied?t('查看已有检查','View saved review'):t('查看检查权限','View review permissions');
-  const slot=info?.admission_status==='OCCUPIED'?t('已用于原问题','Used by the saved question'):info?.admission_status==='AVAILABLE'?t('可提交','Available'):t('暂不可用','Unavailable');
+  const recent=info?.runs.find(r=>r.study_id===study);
   return <aside className="hub-assistant"><h2>{t('研究助手','Research assistant')}</h2>
-    <p>{t('按需检查任务与证据。恢复登记或补算距离取决于任务状态和授权。','Inspect tasks and evidence on demand. Registration recovery and distance calculations require authorization.')}</p>
-    <dl><div><dt>{t('模型会话','Model session')}</dt><dd>{info?(info.provider_ready?t('已配置','Configured'):t('未配置','Not configured')):failed?t('未能核验','Unverified'):'…'}</dd></div>
-    <div><dt>{t('进度检查名额','Review slot')}</dt><dd>{info?slot:failed?t('未能核验','Unverified'):'…'}</dd></div></dl>
-    <a className="hub-main-action" href={destination('research-agent',study,progressLink)}>{actionLabel}　→</a>
-    <a href={destination('research-agent',study,{mode:'evidence',goal:'evidence'})}>{t('查看研究证据与缺口','Review evidence and gaps')} →</a>
-    <a href={destination('research-agent',study,{mode:'contact',goal:'comparison'})}>{t('查看接触研判记录','View contact review records')} →</a>
-    {latest&&<div className="hub-last"><small>{t('最近检查','Last review')} · {scopedDate(latest.updated_at,en)}</small><a href={destination('research-agent',study,{mode:'progress',projectRun:latest.id})}>{latest.objective} →</a></div>}
-    <small>{t('浏览已保存记录无需模型会话。','Saved records can be read without a model session.')}</small>
+    <p>{t('查看任务进度、预测依据及证据缺口。可以在提问时授权一次本地动作。','Review progress, predictions and evidence gaps. One local action may be authorized per analysis.')}</p>
+    <dl><div><dt>{t('模型会话','Model session')}</dt><dd>{info?(info.provider_ready?t('已配置','Configured'):t('未配置','Not configured')):failed?t('无法读取','Unavailable'):'…'}</dd></div>
+    {info?.cny_budget&&<div><dt>{t('项目剩余额度','Remaining budget')}</dt><dd>{yuan(info.cny_budget.remaining_micro_cny)}</dd></div>}</dl>
+    {[t('检查任务进度','Review progress'),t('查看研究证据与缺口','Review evidence and gaps'),t('核对接触比较','Review contact comparisons')].map((label,i)=><a key={i} className={i===0?'hub-main-action':undefined} href={destination('research-agent',study,{prefill:String(i)})}>{label} →</a>)}
+    {recent&&<div className="hub-last"><small>{t('最近分析','Last analysis')} · {scopedDate(recent.updated_at,en)}</small><a href={destination('research-agent',study,{assistantRun:recent.id})}>{recent.objective}</a></div>}
   </aside>;
 }

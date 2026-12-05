@@ -1,9 +1,10 @@
 'use client';
 import {useCallback,useEffect,useRef,useState} from 'react';
+import {BudgetLine,type Budget} from './assistant-budget';
 import {ApiError,get,post} from './api-client';
 import type {Candidate,MoleculeProfile,Translate} from './science-types';
 
-type Credential={configured:boolean;expires_at?:string|null};
+type Credential={configured:boolean;cny_budget?:Budget;expires_at?:string|null};
 type ProfileData=MoleculeProfile & {highlighted_svg?:string};
 type ObjectiveResult={descriptor?:string;unit?:string;parent_value?:number;child_value?:number;status:string};
 type Receipt={goal_status?:string;parent?:ProfileData;child?:ProfileData;changed_atoms?:unknown;changed_bonds?:unknown;atom_mapping?:unknown;objective_qualification?:ObjectiveResult;stereo?:unknown};
@@ -14,6 +15,7 @@ const active=(g:Generation)=>['PREPARED','DISPATCHING','SENT','PROCESSING'].incl
 
 export function reasonText(reason:string|undefined,t:Translate){
   if(!reason)return '';
+  if(reason==='DEEPSEEK_CNY_CAP_EXCEEDED')return t('项目累计模型预算不足，本次未派发。','Insufficient budget. This request was not sent.');
   if(/401|KEY_REQUIRED|CREDENTIAL|INVALID_KEY|AUTHENTICATION/.test(reason))return t('请重新配置本次会话的 Key。','Replace the key for this session.');
   if(/402|BALANCE|ACCOUNT_UNAVAILABLE/.test(reason))return t('请在 DeepSeek 账户检查余额。','Check your DeepSeek account balance.');
   if(/429|RATE_LIMIT/.test(reason))return t('DeepSeek 已限流。稍后可主动发起新的生成。','DeepSeek rate limited this request. You can start another generation later.');
@@ -80,6 +82,7 @@ export function AiEditing({base,version,candidate,t,onSaved}:{onSaved:()=>void;b
   const ready=!busy&&!loading&&!processing&&objective.trim().length>0&&(hasKey||credential?.configured)&&(!replacing||hasKey);
   const canEditKey=!credential?.configured||replacing;
   return <section className="ai-editor panel" data-testid="ai-editor"><h3>{t('AI 辅助分子改构','AI-assisted molecular editing')}</h3>
+    {credential?.cny_budget&&<BudgetLine budget={credential.cny_budget} en={t('zh','en')==='en'}/>}
     <p><strong>{candidate.mol_id}</strong> · {t('当前母体','Selected parent')}</p>
     <div className="fields">{canEditKey&&<label>DeepSeek API Key<input ref={keyInput} type="password" autoComplete="off" spellCheck={false} maxLength={512} onChange={e=>setHasKey(Boolean(e.target.value.trim()))}/></label>}
     <div className="actions">{canEditKey&&<button type="button" disabled={!hasKey||busy||loading} onClick={()=>void run('configure')}>{t('配置 Key','Configure key')}</button>}

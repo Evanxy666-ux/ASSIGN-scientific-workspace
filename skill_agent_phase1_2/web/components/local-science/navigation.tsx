@@ -88,7 +88,7 @@ export function Navigation({view,study,resolvingStudy=false,t,en,onLanguage,stud
     : {href:destination(item,study)};
   type Entry=[View,string,string];
   const groups:{title:string;items:Entry[]}[]=study?[
-    {title:t('研究总览','Overview'),items:[['overview','研究主页','Study home'],['research-agent','研究助手记录','Research assistant']]},
+    {title:t('研究总览','Overview'),items:[['overview','研究主页','Study home'],['research-agent','研究助手','Research assistant']]},
     {title:t('分子设计与性质','Design & properties'),items:[['candidates','候选筛选与母体','Candidates & parents'],['syncraft','SynCraft 化学编辑','SynCraft editing'],['admet','ADMET 性质','ADMET properties'],['target-fishing','靶点反钓','Target fishing']]},
     {title:t('结构与结合预测','Structure & binding'),items:[['binding-predictions','结合预测与构建体','Prediction & constructs'],['interactions','结构接触分析','Structure contacts']]},
     {title:t('报告与证据档案','Reports & evidence'),items:[['reports','图件与科研报告','Figures & reports'],['evidence','证据与运行档案','Evidence & activity']]}

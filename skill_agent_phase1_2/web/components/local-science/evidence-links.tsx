@@ -18,20 +18,24 @@ type Side={poseId:string;analysisId:string;label:string};
 type Pair={studyId:string;runId:string;view:string;version:string;agentKind:string;threshold:number;
   method:string;pairId:string;jobId:string;sha256:string;left:Side;right:Side;
   domainCount:number;intersection:number;union:number;jaccard:number|null;shared:number[];uniqueLeft:number[];uniqueRight:number[];
-  professionalHref:string};
+  badge?:string;professionalHref:string|null};
 
 export function AgentEvidenceComparison({en=false}:{en?:boolean}) {
   const search=useSearch();
   const context=parseComparison(new URLSearchParams(search));
   const valid=Boolean(context);
-  const [result,setResult]=useState<{key:string;data?:Pair;failed?:boolean}>({key:''});
+  const [result,setResult]=useState<{key:string;data?:Pair;reason?:string}>({key:''});
   useEffect(()=>{
     if(!valid) return;
     const stop=new AbortController();
     fetch('/api/evidence-comparison'+search,{signal:stop.signal,cache:'no-store'})
-      .then(async response=>{if(!response.ok) throw Error();return response.json() as Promise<Pair>;})
+      .then(async response=>{const body=await response.json();if(!response.ok){
+        const detail=body?.error;
+        throw Error(typeof detail==='object'&&detail?.code==='ARCHIVED_PROVENANCE_OBJECT_MISSING'?
+          [detail.reason,detail.object_id,detail.dataset_version].filter(Boolean).join(' · '):'');}
+        return body as Pair;})
       .then(data=>{if(!stop.signal.aborted)setResult({key:search,data});})
-      .catch(()=>{if(!stop.signal.aborted)setResult({key:search,failed:true});});
+      .catch(err=>{if(!stop.signal.aborted)setResult({key:search,reason:err.message||'UNVERIFIED'});});
     return ()=>stop.abort();
   },[search,valid]);
   const t=(zh:string,english:string)=>en?english:zh;
@@ -41,9 +45,10 @@ export function AgentEvidenceComparison({en=false}:{en?:boolean}) {
   return <section className={styles.comparison} aria-label={t('本次检查引用的残基比较','Residue comparison cited by this run')}>
     <nav className={styles.links}><a href={returnToAgent(context)}>← {t('返回该条检查结果','Return to this review')}</a>
       <a href={raw} target="_blank" rel="noreferrer">{t('查看原始依据','Open the original source')}</a></nav>
-    {!data ? <p role="status">{result.key===search && result.failed ?
-      t('未能核实这个构象配对及数据版本。可打开原始依据核对。','The pair and dataset could not be verified. Inspect the original source.') :
+    {!data ? <p role="status">{result.key===search && result.reason ?
+      (result.reason==='UNVERIFIED'?t('未能核实这个构象配对及数据版本。可打开原始依据核对。','The pair and dataset could not be verified. Inspect the original source.'):result.reason) :
       t('正在核对本次检查引用的两个构象…','Verifying both poses in the saved source…')}</p> : <>
+      {data.badge&&<p><strong>{data.badge}</strong></p>}
       <h2>{data.left.label} · {data.right.label}</h2>
       <p>{t('受体残基重原子距离接触比较','Receptor residue contacts by heavy-atom distance')} · {data.threshold.toFixed(1)} Å</p>
       <dl className={styles.metrics}>
@@ -56,7 +61,7 @@ export function AgentEvidenceComparison({en=false}:{en?:boolean}) {
       <table><thead><tr><th>{t('接触归属','Contacts')}</th><th>{t('数量','Count')}</th><th>{t('残基序号','Residue positions')}</th></tr></thead>
       <tbody>{[[t('双方共有','Shared'),data.shared],[data.left.label+' · '+t('独有','only'),data.uniqueLeft],[data.right.label+' · '+t('独有','only'),data.uniqueRight]].map(([label,list])=><tr key={String(label)}>
         <th scope="row">{label}</th><td>{(list as number[]).length}</td><td>{(list as number[]).join(', ')||t('无','None')}</td></tr>)}</tbody></table>
-      <a href={data.professionalHref} target="_blank" rel="noreferrer">{t('在该数据版本的残基比较中定位构象','Locate the poses in the source residue viewer')} ↗</a>
+      {data.professionalHref&&<a href={data.professionalHref} target="_blank" rel="noreferrer">{t('在该数据版本的残基比较中定位构象','Locate the poses in the source residue viewer')} ↗</a>}
       <details><summary>{t('数据版本、构象和原件','Dataset, poses and original artifact')}</summary>
         <dl className={styles.provenance}>{[
           [t('研究','Study'),data.studyId],[t('检查记录','Review run'),data.runId],[t('数据版本','Dataset'),data.version],

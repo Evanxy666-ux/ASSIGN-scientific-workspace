@@ -47,17 +47,28 @@ export async function getFile(path:string) {
   return response;
 }
 export async function post<T>(path:string, body:unknown, key:string,signal?:AbortSignal) {
-  const token=await session();
-  const response=await fetch('/api/v1'+path,{method:'POST',credentials:'same-origin',cache:'no-store',signal,
-    headers:{'Content-Type':'application/json','X-CSRF-Token':token,'Idempotency-Key':key},body:JSON.stringify(body)});
-  if (response.status===401 || response.status===403) current=undefined;
-  return parse<T>(response);
+  const payload=JSON.stringify(body);
+  const send=(token:string)=>fetch('/api/v1'+path,{method:'POST',credentials:'same-origin',cache:'no-store',signal,
+    headers:{'Content-Type':'application/json','X-CSRF-Token':token,'Idempotency-Key':key},body:payload});
+  const original=session();
+  try {return await parse<T>(await send(await original));}
+  catch(error){
+    if(!(error instanceof ApiError && error.status===401 && error.code==='LOCAL_SESSION_REQUIRED'))throw error;
+    if(current===original)current=undefined;
+    return parse<T>(await send(await session()));
+  }
 }
 export function explain(error:unknown, en:boolean) {
   if (error instanceof ApiError) {
     const help=guidedText(error.guidance,en);if(help)return help;
-    if (error.status===401 || error.status===403) return en?'Local session expired or access denied. Refresh this page, then retry.':'本机会话已过期或无权操作。请刷新页面后重试。';
+    if (error.status===401) return en?'The local session has expired. Refresh this page.':'本机会话已过期，请刷新页面。';
+    if (error.status===403) return (en?'Permission denied':'当前操作未获授权')+(error.code?' · '+error.code:'');
+    if (error.code==='DEEPSEEK_CNY_CAP_EXCEEDED')return en?'The remaining DeepSeek budget is insufficient.':'本项目 DeepSeek 剩余额度不足，未派发请求。';
     if (error.status===413) return en?'The file exceeds the upload limit.':'文件超过上传大小限制。';
+    if (error.code==='UNKNOWN_CALL_FENCED_NO_RESEND')return en?'The previous call is pending reconciliation. Open that analysis for details.':'原调用正在对账。请打开原分析查看详情。';
+    if (error.code==='ASSISTANT_RUN_ACTIVE')return en?'This study already has an active analysis.':'本研究已有进行中的分析，可直接查看。';
+    if (error.code==='BYOK_KEY_REQUIRED')return en?'Configure this local session before submitting.':'当前本机会话尚未配置，请先配置后提交。';
+    if (error.code==='ASSISTANT_OBJECTIVE_CONTAINS_PRIVATE_DATA')return en?'Remove credentials or private paths from the question.':'请移除问题中的凭据或本机私有路径。';
     if (error.status===422 || error.status===400) return en?'Check the input fields and file format.':'请检查输入字段和文件格式。';
     if (error.status===409) return en?'Study data has changed. Reload the view before retrying.':'研究记录已更改，请先重新载入。';
     if (error.status===404) return en?'This study or resource is unavailable.':'当前研究或资料不存在。';

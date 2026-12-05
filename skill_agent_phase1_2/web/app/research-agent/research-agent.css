@@ -52,3 +52,15 @@
   .ra-trace ol { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .research-agent select { min-width: 0; }
 }
+
+.assistant-budget { display:grid; grid-template-columns:repeat(auto-fit,minmax(8.5rem,1fr)); gap:.6rem 1rem; margin:.65rem 0; }
+.assistant-budget div { border-inline-start:2px solid var(--line); padding-inline-start:.65rem; min-width:0; }
+.assistant-budget dt { color:var(--muted); font-size:.86rem; }
+.assistant-budget dd { font-variant-numeric:tabular-nums; margin:0; overflow-wrap:anywhere; }
+.research-agent .panel { min-width:0; }
+.research-agent .panel pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:20rem; overflow:auto; }
+.research-agent .panel label { display:block; margin-block:.5rem; }
+.research-agent .panel label input[type=checkbox] { width:auto; margin-inline-end:.45rem; }
+.research-agent .panel label input[type=password] { width:min(24rem,100%); margin-inline:.45rem; }
+.research-agent .panel a { text-underline-offset:.16em; }
+.research-agent .ra-current, .research-agent .ra-archive { width:fit-content; }

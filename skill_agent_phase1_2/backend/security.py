@@ -37,11 +37,16 @@ class LocalBoundary(BaseHTTPMiddleware):
             if peer is None or not peer.is_loopback:
                 return JSONResponse({'detail': 'LOOPBACK_CLIENT_REQUIRED'}, status_code=403)
         settings = request.app.state.settings
-        expected_host = urlparse(settings.origin).netloc
-        if request.headers.get('host', '').lower() not in {expected_host.lower(), settings.api_host}:
+        web = urlparse(settings.origin)
+        api = urlparse('http://' + settings.api_host)
+        def aliases(port):
+            return {f'{host}:{port}' if port else host for host in ('localhost', '127.0.0.1')}
+        web_hosts = aliases(web.port) | {web.netloc.lower()}
+        host = request.headers.get('host', '').lower()
+        if host not in web_hosts | aliases(api.port):
             return JSONResponse({'detail': 'HOST_NOT_ALLOWED'}, status_code=403)
         origin = request.headers.get('origin')
-        if origin and origin != settings.origin:
+        if origin and origin not in {web.scheme + '://' + name for name in web_hosts}:
             return JSONResponse({'detail': 'ORIGIN_NOT_ALLOWED'}, status_code=403)
         if request.headers.get('sec-fetch-site') in {'cross-site', 'same-site'}:
             return JSONResponse({'detail': 'CROSS_ORIGIN_REQUEST_DENIED'}, status_code=403)
@@ -58,7 +63,12 @@ class LocalBoundary(BaseHTTPMiddleware):
                 if not secrets.compare_digest(request.headers.get('x-csrf-token', ''), csrf):
                     return JSONResponse({'detail': 'CSRF_TOKEN_REQUIRED'}, status_code=403)
                 if settings.instance_mode=='local-review':
-                    allowed = request.method == 'POST' and (
+                    unified = getattr(request.app.state, 'unified_assistant', False)
+                    contact = getattr(request.app.state, 'contact_agent', False)
+                    reviewed = getattr(request.app.state, 'reviewed_agent', False)
+                    # Frozen standalone Agent editions expose only their own command set.
+                    platform_writes = unified or not (reviewed or contact)
+                    allowed = platform_writes and request.method == 'POST' and (
                         request.url.path in {'/api/v1/researches', '/api/v1/providers/deepseek/configure',
                                              '/api/v1/providers/deepseek/clear'} or re.fullmatch(
                             r'/api/v1/researches/[0-9a-f-]{36}/cpu/'
@@ -74,14 +84,14 @@ class LocalBoundary(BaseHTTPMiddleware):
                             request.url.path
                         )
                     )
-                    if getattr(request.app.state, 'reviewed_agent', False):
-                        allowed = request.method == 'POST' and (
+                    if reviewed and (unified or not contact):
+                        allowed = allowed or request.method == 'POST' and (
                             request.url.path in {'/api/v1/providers/deepseek/configure', '/api/v1/providers/deepseek/clear'}
                             or re.fullmatch(r'/api/v1/researches/[0-9a-f-]{36}/cpu/research-agent/reviewed/'
                                             r'runs(?:/[0-9a-f-]{36}/(?:pause|resume|revoke))?', request.url.path)
                         )
-                    if getattr(request.app.state, 'contact_agent', False):
-                        allowed = request.method == 'POST' and (
+                    if contact:
+                        allowed = allowed or request.method == 'POST' and (
                             request.url.path in {'/api/v1/providers/deepseek/configure','/api/v1/providers/deepseek/clear'}
                             or re.fullmatch(r'/api/v1/researches/[0-9a-f-]{36}/cpu/contact-agent/runs'
                                             r'(?:/[0-9a-f-]{36}/resume)?',request.url.path)
@@ -92,6 +102,10 @@ class LocalBoundary(BaseHTTPMiddleware):
                             r'/api/v1/researches/[0-9a-f-]{36}/cpu/project-agent/runs(?:/[0-9a-f-]{36}/resume)?',
                             request.url.path)
                         allowed = allowed or bool(project_command)
+                    if getattr(request.app.state, 'unified_assistant', False) and request.method == 'POST':
+                        allowed = allowed or re.fullmatch(
+                            r'/api/v1/researches/[0-9a-f-]{36}/cpu/assistant/runs(?:/[0-9a-f-]{36}/cancel)?',
+                            request.url.path)
                     if not allowed:
                         return JSONResponse({'detail':'LOCAL_CPU_REVIEW_ACTION_UNAVAILABLE'}, status_code=403)
                 from . import m22_fresh_grant

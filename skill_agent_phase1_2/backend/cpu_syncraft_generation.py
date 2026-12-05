@@ -1,11 +1,13 @@
 """Research-scoped, append-only SynCraft generations using the existing CPU record registry."""
 import re
+import os
 from datetime import datetime, timezone
 from uuid import UUID, uuid4, uuid5
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import Field
 
+from . import cny_ledger
 from . import cpu_research as research
 from .cpu_storage import put_blob
 from .db import json_value
@@ -37,6 +39,57 @@ def stage(conn,rid,gid,kind):
 
 def record(conn,rid,gid,kind,data):
     return research.ticket(conn,rid,kind,digest(gid),data)
+
+
+def dispatch_owner():
+    if os.name!="nt":
+        return None
+    from ..runtime_windows import process_identity
+    owner=process_identity(os.getpid())
+    if not owner:
+        raise HTTPException(503,"SYNCRAFT_DISPATCH_OWNER_UNAVAILABLE")
+    return {"pid":owner["pid"],"created":owner["created"]}
+
+
+def owner_provably_exited(saved):
+    """A failed or denied identity probe alone cannot fence another live worker."""
+    if os.name!="nt" or not isinstance(saved,dict) or any(
+            type(saved.get(k)) is not int or saved[k]<=0 for k in ("pid","created")):
+        return False
+    import ctypes
+    from ctypes import wintypes
+    from ..runtime_windows import process_identity
+    try:
+        current=process_identity(saved["pid"])
+    except (OSError,RuntimeError):
+        return False
+    if current:
+        return current["created"]!=saved["created"]
+    kernel=ctypes.WinDLL("kernel32",use_last_error=True)
+    kernel.OpenProcess.argtypes=[wintypes.DWORD,wintypes.BOOL,wintypes.DWORD]
+    kernel.OpenProcess.restype=wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes=[wintypes.HANDLE,wintypes.DWORD]
+    kernel.CloseHandle.argtypes=[wintypes.HANDLE]
+    handle=kernel.OpenProcess(0x00100000,False,saved["pid"])  # SYNCHRONIZE
+    if not handle:
+        return ctypes.get_last_error()==87  # ERROR_INVALID_PARAMETER: no such process ID
+    try:
+        return kernel.WaitForSingleObject(handle,0)==0
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def reconcile_orphaned_dispatches(db):
+    with db.transaction() as conn:
+        rows=conn.execute("""SELECT id,study_id,run_or_generation_id FROM cny_provider_call
+            WHERE purpose='SYNCRAFT_AI_EDIT' AND state='DISPATCHED'""").fetchall()
+        sealed=0
+        for row in rows:
+            claim=stage(conn,row["study_id"],str(row["run_or_generation_id"]),CLAIM)
+            if claim and owner_provably_exited(claim.get("dispatch_owner")):
+                outcome=cny_ledger.settle(conn,row["id"],reason="SYNCRAFT_OWNER_EXITED_AFTER_DISPATCH")
+                sealed+=int(outcome["state"]=="UNKNOWN")
+        return sealed
 
 
 def lookup_status(conn,rid,intent,instance):
@@ -208,20 +261,40 @@ def router(db,vault):
             secret=vault.acquire(sid)
             with db.transaction() as conn:
                 claim,first=record(conn,rid,gid,CLAIM,{"instance":instance,"started_at":datetime.now(timezone.utc).isoformat(),
-                    "map_sha256":binding["map_sha256"],"input_sha256":digest(wire)})
+                    "map_sha256":binding["map_sha256"],"input_sha256":digest(wire),
+                    **({"dispatch_owner":dispatch_owner()} if os.getenv("ASSIGN_AGENT_AUTH_MODE")=="local-byok" else {})})
                 if not first:
                     return lookup_status(conn,rid,intent,instance)
+                invocation=None
+                if os.getenv("ASSIGN_AGENT_AUTH_MODE")=="local-byok":
+                    # The immutable dispatch claim and budget reservation commit
+                    # together before the only provider send.
+                    invocation=cny_ledger.reserve(conn,purpose="SYNCRAFT_AI_EDIT",study_id=rid,
+                        run_or_generation_id=gid,step_key="generate",body=wire)
             try:
                 reply=provider.generate_once(secret,wire,body.candidate_count)
             except provider.GenerationFailure as exc:
                 with db.transaction() as conn:
+                    if invocation is not None:
+                        cny_ledger.settle(conn,invocation,reason=exc.reason,response_sha256=exc.response_hash)
                     record(conn,rid,gid,FINAL,{"status":"UNKNOWN" if exc.unknown else "FAILED",
                           "reason":exc.reason,"input_sha256":claim["input_sha256"],"output_sha256":exc.response_hash})
                 return get(rid,UUID(gid))
             finally:
                 del secret
             with db.transaction() as conn:
-                record(conn,rid,gid,REPLY,reply)
+                if invocation is not None:
+                    outcome=cny_ledger.settle(conn,invocation,model=reply.get("response_model"),
+                                                usage=reply.get("usage"),response_sha256=reply.get("output_sha256"))
+                    if outcome["state"]!="ACCOUNTED":
+                        record(conn,rid,gid,FINAL,{"status":"UNKNOWN","reason":"BYOK_USAGE_RECONCILIATION_REQUIRED",
+                               "input_sha256":claim["input_sha256"],"output_sha256":reply.get("output_sha256")})
+                    else:
+                        record(conn,rid,gid,REPLY,reply)
+                else:
+                    record(conn,rid,gid,REPLY,reply)
+            if invocation is not None and outcome["state"]!="ACCOUNTED":
+                return get(rid,UUID(gid))
         finish_candidates(db,rid,intent,parent,claim,reply)
         return get(rid,UUID(gid))
     from .cpu_derivative_detail import routes as derivative_routes

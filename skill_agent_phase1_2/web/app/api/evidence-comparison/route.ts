@@ -1,17 +1,9 @@
-import { createHash } from 'node:crypto';
 import { digest, parseComparison, sourcePath, uuid, type ComparisonLocation } from '../../../lib/evidence-deeplink';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
-type Row = Record<string, unknown>;
-const Q='http://127.0.0.1:44771';
-const readers = {
-  project:{project_recovery:43777, project_progress:43778},
-  research:{before:39774,after:39775},
-  contact:{B1:43774,B2:43775,B3:43776}
-} as const;
-
+type Row = Record<string,unknown>;
 function check(ok:unknown): asserts ok { if (!ok) throw Error('Evidence binding mismatch'); }
 function obj(data:unknown): Row {check(data && typeof data==='object' && !Array.isArray(data));return data as Row;}
 function rows(data:unknown): Row[] {check(Array.isArray(data));return data.map(obj);}
@@ -20,75 +12,53 @@ function positions(data:unknown):number[] {
   return data;
 }
 
-async function fetchRead(url:string):Promise<Response> {
-  return fetch(url,{method:'GET', redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(10000)});
+function port(text:string|undefined, fallback:number) {
+  if (!text) return fallback;
+  const n=Number(text);
+  if (!/^\d{1,5}$/.test(text) || n<1 || n>65535) throw Error('INVALID_LOOPBACK_PORT');
+  return n;
 }
-
-async function resolvedSource(context:ComparisonLocation) {
-  const path=sourcePath(context,context.ref);
-  check(path);
-  const runPath=path.slice(0,path.indexOf('/runs/'+context.runId)+'/runs/'.length+context.runId.length);
-  const detail=await fetchRead(Q+runPath);
-  check(detail.ok);
-  const run=obj(await detail.json());
-  check(run.id===context.runId && (run.study ?? run.research_id)===context.studyId &&
-        (run.version ?? run.dataset_version)===context.datasetVersion);
-  if (context.agentKind!=='project') check((run.case_id ?? run.view)===context.view);
-  let sources:Row[];
-  if (context.agentKind==='project') {
-    sources=rows(run.observations).flatMap(o=> o.raw ? rows(obj(o.raw).evidence ?? []) : []);
-  } else sources=rows(run.sources ?? run.evidence);
-  const item=sources.find(s=>s.href===path);
-  check(item);
-  const response=await fetchRead(Q+path);
-  check(response.status===303);
-  const destination=response.headers.get('location');check(destination);
-  const target=new URL(destination);
-  const allowed=readers[context.agentKind] as Record<string,number>;
-  const view=context.agentKind==='project' && context.view==='original-project'
-    ? Object.keys(allowed).find(key=>'http://127.0.0.1:'+allowed[key]===target.origin) : context.view;
-  check(view && Object.prototype.hasOwnProperty.call(allowed,view));
-  const origin='http://127.0.0.1:'+allowed[view];
-  check(target.origin===origin && !target.username &&
-        !target.password && !target.hash && !target.pathname.includes('%'));
-  return {target,item,origin,view};
+class SourceError extends Error {
+  constructor(readonly status:number,readonly detail:unknown){super('Source unavailable');}
 }
-
-async function load(context:ComparisonLocation) {
-  const {target,item,origin,view}=await resolvedSource(context);
-  const api='/api/v1/researches/'+context.studyId+'/cpu/binding-predictions/analysis-jobs';
-  const prefix=api+'/results/pair/';
-  let resultId='', job='', left='', right='';
-  if (target.pathname.startsWith(prefix)) {
-    resultId=target.pathname.slice(prefix.length);check(uuid.test(resultId) && !target.search);
-  } else {
-    const p=target.searchParams;
-    check(context.agentKind==='research' && target.pathname==='/binding-predictions' && p.get('study')===context.studyId &&
-          p.get('bpTab')==='residues' && p.get('bpMethod')==='HEAVY_ATOM_DISTANCE' && p.has('bpThreshold') &&
-          Number(p.get('bpThreshold'))===context.threshold);
-    [left,right]=(p.get('bpPair') ?? '').split('|');
-    job=p.get('bpContactJob') ?? '';check(uuid.test(left) && uuid.test(right) && left!==right && uuid.test(job));
+async function get(path:string,cookie:string) {
+  const origin='http://127.0.0.1:'+port(process.env.ASSIGN_LOOPBACK_API_PORT,20771);
+  const res=await fetch(origin+path,{headers:{Cookie:cookie},redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(12000)});
+  if(!res.ok){
+    const body=await res.json().catch(()=>null);
+    throw new SourceError([401,403,404,409].includes(res.status)?res.status:502,body?.detail??'EVIDENCE_SOURCE_UNAVAILABLE');
   }
-  async function get(path:string) {
-    const response=await fetchRead(origin+path);
-    check(response.ok && response.headers.get('x-assign-dataset-version')===context.datasetVersion);
-    return response;
+  return obj(await res.json());
+}
+const legacyViews:Record<string,readonly string[]>={
+  M23_BEFORE:['before'], M23_AFTER:['after'], M23_B1:['B1'], M23_B2_ISOLATED:['B2'],
+  M23_PROJECT_RECOVERY_ISOLATED:['original-project','project_recovery'], M23_PROJECT_PROGRESS:['original-project','project_progress'],
+};
+async function load(context:ComparisonLocation,cookie:string) {
+  let path=sourcePath(context,context.ref);check(path);
+  const runPath='/api/v1/researches/'+context.studyId+'/cpu/assistant/runs/'+context.runId;
+  if(context.agentKind!=='assistant'){
+    const saved=await get(runPath,cookie);
+    check(saved.is_archived_m23===true && saved.study_id===context.studyId && saved.id===context.runId &&
+      saved.dataset_version===context.datasetVersion && typeof saved.provenance_source==="string" &&
+      !!context.view && legacyViews[saved.provenance_source]?.includes(context.view));
+    const found=rows(saved.actual_observations).flatMap(o=>rows(o.evidence??[])).filter(e=>e.legacy_href===path);
+    check(found.length===1 && typeof found[0].href==='string' && found[0].href.startsWith(runPath+'/sources/'));
+    path=found[0].href;
   }
-  const inventory=obj(await (await get(api)).json());
-  const matches=rows(inventory.pairs).filter(t=>t.method==='HEAVY_ATOM_DISTANCE' && t.threshold===context.threshold &&
-    (resultId?t.id===resultId:t.job_id===job && t.left_pose===left && t.right_pose===right));
-  check(matches.length===1);
-  const ticket=matches[0];
-  check(typeof ticket.id==='string' && uuid.test(ticket.id) && typeof ticket.job_id==='string' && uuid.test(ticket.job_id) &&
-        typeof ticket.artifact_hash==='string' && digest.test(ticket.artifact_hash) &&
-        (!item.sha256 || item.sha256===ticket.artifact_hash));
-  const bytes=Buffer.from(await (await get(prefix+ticket.id)).arrayBuffer());
-  check(createHash('sha256').update(bytes).digest('hex')===ticket.artifact_hash);
-  const doc=obj(JSON.parse(bytes.toString('utf8')));
+  check(/^sources\/\d{1,4}\/\d{1,4}$/.test(path.slice(runPath.length+1)));
+  const result=await get(path+'?view=comparison',cookie);
+  check(result.run_id===context.runId && result.study_id===context.studyId && result.dataset_version===context.datasetVersion);
+  check(typeof result.archived==='boolean' && (context.agentKind!=='assistant'||result.archived===(context.view==='archive')));
+  const doc=obj(result.document),ticket=obj(result.ticket);
+  const left=ticket.left_pose_id??ticket.left_pose, right=ticket.right_pose_id??ticket.right_pose;
+  check(typeof ticket.artifact_hash==='string' && digest.test(ticket.artifact_hash) && typeof ticket.id==='string' && uuid.test(ticket.id) &&
+    typeof ticket.job_id==='string' && uuid.test(ticket.job_id) && ticket.threshold===context.threshold &&
+    ticket.method==='HEAVY_ATOM_DISTANCE');
   const L=obj(doc.left), R=obj(doc.right);
   check(doc.research_id===context.studyId && doc.threshold===context.threshold && doc.method===ticket.method &&
     doc.contract==='assign.method-specific-contact-comparison.v1' && doc.scope_kind==='PAIRWISE' &&
-    L.pose_id===ticket.left_pose && R.pose_id===ticket.right_pose && L.pose_id!==R.pose_id &&
+    L.pose_id===left && R.pose_id===right && L.pose_id!==R.pose_id &&
     [L,R].every(side=>typeof side.pose_id==='string' && uuid.test(side.pose_id) &&
       typeof side.analysis_id==='string' && uuid.test(side.analysis_id) && typeof side.label==='string' && side.label.length>0));
   const common=positions(doc.common_coverage), shared=positions(doc.shared), union=positions(doc.union);
@@ -113,25 +83,26 @@ async function load(context:ComparisonLocation) {
     }
   }
   check(common.every(x=>seen.has(x)));
-  return {studyId:context.studyId,runId:context.runId,agentKind:context.agentKind,view,
-    version:context.datasetVersion,method:doc.method,threshold:context.threshold,pairId:ticket.id,
-    professionalHref:origin+'/binding-predictions?'+new URLSearchParams({study:context.studyId,bpTab:'residues',bpContactJob:ticket.job_id,bpMethod:'HEAVY_ATOM_DISTANCE',bpThreshold:String(context.threshold),bpPair:String(ticket.left_pose)+'|'+String(ticket.right_pose)}),
-    jobId:ticket.job_id,sha256:ticket.artifact_hash,left:{label:L.label,poseId:L.pose_id,analysisId:L.analysis_id},
-    right:{label:R.label,poseId:R.pose_id,analysisId:R.analysis_id},domainCount:common.length,
-    intersection:shared.length,union:union.length,jaccard:doc.jaccard,shared,uniqueLeft,uniqueRight};
+
+  const professionalHref=result.archived?null:'/binding-predictions?'+new URLSearchParams({
+    study:context.studyId,bpTab:'residues',bpContactJob:ticket.job_id,bpMethod:'HEAVY_ATOM_DISTANCE',
+    bpThreshold:String(context.threshold),bpPair:String(left)+'|'+String(right),fromAssistantRun:context.runId});
+  return {studyId:context.studyId,runId:context.runId,agentKind:context.agentKind,view:context.view,version:context.datasetVersion,
+    badge:result.provenance_badge,provenance:result.provenance_source,professionalHref,
+    method:doc.method,threshold:context.threshold,pairId:ticket.id,jobId:ticket.job_id,sha256:ticket.artifact_hash,
+    left:{label:L.label,poseId:L.pose_id,analysisId:L.analysis_id},right:{label:R.label,poseId:R.pose_id,analysisId:R.analysis_id},
+    domainCount:common.length,intersection:shared.length,union:union.length,jaccard:doc.jaccard,shared,uniqueLeft,uniqueRight};
 }
 
-export async function GET(request: Request) {
-  const url=new URL(request.url);
-  const host=request.headers.get('host') ?? '';
-  const origin=request.headers.get('origin');
-  // Only the dedicated read-only site may bridge an existing run resolver and its pinned science reader.
-  if(process.env.ASSIGN_UX_EVIDENCE_READ_PORT!=='44770' || !['localhost:44770','127.0.0.1:44770'].includes(host) ||
-     (origin && origin!=='http://'+host) || request.headers.get('sec-fetch-site')==='cross-site') {
-    return Response.json({error:'EVIDENCE_VIEW_UNAVAILABLE'},{status:403});
-  }
-  const context=parseComparison(url.searchParams);
-  if (!context) return Response.json({error:'INVALID_EVIDENCE_REFERENCE'},{status:400});
-  try {return Response.json(await load(context),{headers:{'Cache-Control':'no-store'}});}
-  catch {return Response.json({error:'ORIGINAL_COMPARISON_NOT_VERIFIED'},{status:409,headers:{'Cache-Control':'no-store'}});}
+export async function GET(request:Request) {
+  const host=request.headers.get('host')??'', p=port(process.env.ASSIGN_LOOPBACK_WEB_PORT,20770);
+  const allowed=['127.0.0.1:'+p,'localhost:'+p], origin=request.headers.get('origin');
+  const headers={'Cache-Control':'no-store'};
+  if(!allowed.includes(host) || (origin && !allowed.some(h=>origin==='http://'+h)) || request.headers.get('sec-fetch-site')==='cross-site')
+    return Response.json({error:'EVIDENCE_VIEW_UNAVAILABLE'},{status:403,headers});
+  const context=parseComparison(new URL(request.url).searchParams);
+  if(!context)return Response.json({error:'INVALID_EVIDENCE_REFERENCE'},{status:400,headers});
+  const cookie=(request.headers.get('cookie')||'').split(';').map(c=>c.trim()).find(c=>/^assign_local_session=[A-Za-z0-9_-]+$/.test(c))||'';
+  try {return Response.json(await load(context,cookie),{headers});}
+  catch(e){return Response.json({error:e instanceof SourceError?e.detail:'ORIGINAL_COMPARISON_NOT_VERIFIED'},{status:e instanceof SourceError?e.status:409,headers});}
 }

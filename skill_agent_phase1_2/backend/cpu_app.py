@@ -85,7 +85,13 @@ def create_app(settings=None):
     @asynccontextmanager
     async def lifespan(application):
         from . import m22_fresh_grant
-        if not application.state.reviewed_agent:
+        if application.state.unified_assistant:
+            from .extension_migrations import verify_or_apply
+            with db.transaction() as conn:
+                verify_or_apply(conn, verify_only=True)
+            await asyncio.to_thread(assistant_runner.recover_interrupted)
+            await asyncio.to_thread(cpu_syncraft_generation.reconcile_orphaned_dispatches, db)
+        if application.state.unified_assistant or not application.state.reviewed_agent:
             await asyncio.to_thread(m22_fresh_grant.activate, db)
         async def expire_keys():
             while True:
@@ -104,7 +110,7 @@ def create_app(settings=None):
             logging.getLogger(__name__).warning("Discovery recovery waiting for local database")
         timer = asyncio.create_task(expire_keys())
         recovery = (asyncio.create_task(recover_discoveries())
-                    if not application.state.reviewed_agent and m22_release_controls.may_resume_discovery() else None)
+                    if (application.state.unified_assistant or not application.state.reviewed_agent) and m22_release_controls.may_resume_discovery() else None)
         try:
             yield
         finally:
@@ -119,6 +125,10 @@ def create_app(settings=None):
                 await asyncio.to_thread(reviewed_runner.shutdown)
             if progress_runner is not None:
                 await asyncio.to_thread(progress_runner.shutdown)
+            if contact_runner is not None:
+                await asyncio.to_thread(contact_runner.shutdown)
+            if assistant_runner is not None:
+                await asyncio.to_thread(assistant_runner.shutdown)
             vault.shutdown()
 
     app = FastAPI(lifespan=lifespan, title="ASSIGN CPU Scientific Workspace", docs_url=None, redoc_url=None,
@@ -129,30 +139,37 @@ def create_app(settings=None):
     vault = cpu_byok.SessionVault(app.state.sessions)
     reviewed_runner = None
     progress_runner = None
-    app.state.contact_agent = os.environ.get("ASSIGN_M23B_ENABLED") == "1"
+    contact_runner = None
+    assistant_runner = None
+    app.state.unified_assistant = os.environ.get("ASSIGN_AGENT_AUTH_MODE") == "local-byok"
+    app.state.contact_agent = not app.state.unified_assistant and os.environ.get("ASSIGN_M23B_ENABLED") == "1"
     app.state.project_agent = app.state.contact_agent and os.environ.get("ASSIGN_M23_PROJECT_ENABLED") == "1"
-    app.state.reviewed_agent = app.state.contact_agent or os.environ.get("ASSIGN_M23_REVIEWED_ENABLED") == "1"
+    app.state.reviewed_agent = app.state.contact_agent or (not app.state.unified_assistant and os.environ.get("ASSIGN_M23_REVIEWED_ENABLED") == "1")
     if app.state.contact_agent:
         from .m23b_agent_routes import router as contact_router
         from .m23b_agent import Runner as ContactRunner
-        reviewed_runner = ContactRunner(settings,vault)
-        app.include_router(contact_router(settings,reviewed_runner))
+        contact_runner = ContactRunner(settings,vault)
+        app.include_router(contact_router(settings,contact_runner))
         if app.state.project_agent:
             from .m23_project_routes import router as project_router
             from .m23_project_agent import Runner as ProjectRunner
             progress_runner = ProjectRunner(settings,vault)
             app.include_router(project_router(settings,progress_runner))
-    elif app.state.reviewed_agent:
+    if not app.state.unified_assistant and os.environ.get("ASSIGN_M23_REVIEWED_ENABLED") == "1":
         from .m23_reviewed_routes import router as reviewed_router
         from .m23_reviewed_runtime import Runner
         reviewed_runner = Runner(db, vault)
         app.state.reviewed_runner = reviewed_runner
         app.include_router(reviewed_router(db, reviewed_runner))
-    else:
+    if app.state.unified_assistant:
+        from . import unified_assistant
+        assistant_runner = unified_assistant.Runner(db, vault)
+        app.include_router(unified_assistant.router(db, assistant_runner))
+    elif not app.state.reviewed_agent:
         from .m23_research_agent import router as research_agent_router
         app.include_router(research_agent_router(db, vault))
     app.include_router(case_library.router())
-    app.include_router(cpu_byok.router(vault))
+    app.include_router(cpu_byok.router(vault, db))
     app.include_router(cpu_syncraft_generation.router(db, vault))
     app.add_middleware(LocalBoundary)
     app.add_middleware(BodyLimit)
@@ -162,6 +179,8 @@ def create_app(settings=None):
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request, exc):
+        if "/cpu/assistant/" in request.url.path:
+            return JSONResponse({"detail": "ASSISTANT_INVALID_INPUT"}, status_code=422)
         if (request.url.path.startswith("/api/v1/providers/deepseek/") or
                 "/cpu/syncraft/generations" in request.url.path):
             return JSONResponse({"detail":"BYOK_INVALID_INPUT"}, status_code=422)
@@ -284,22 +303,28 @@ def create_app(settings=None):
             items.append({"id":"m23_project","status":"AVAILABLE","version":"1","verified":False,"reason":"ON_DEMAND_PROJECT_REVIEW"})
         if app.state.contact_agent:
             items.append({"id":"m23b_contact","status":"AVAILABLE","verified":False,"version":"1","reason":"STUDY_SCOPED_CONTACT_AGENT"})
+        if app.state.unified_assistant:
+            items.append({"id":"unified_assistant","status":"AVAILABLE","version":"local-byok","verified":True,
+                          "reason":"STUDY_SCOPED_ASSISTANT"})
         return {"mode": "local-review", "items": items}
 
     @app.get("/api/v1/researches/{rid}/cpu/activity")
-    def activity(rid: UUID):
+    def activity(rid: UUID, view: str = "history"):
+        from .discovery_activity import discovery_jobs
+        if view not in {"history", "tasks"}:
+            raise HTTPException(422, "ACTIVITY_VIEW_INVALID")
         with db.transaction() as conn:
             research_management.lookup(conn, rid)
             items = conn.execute("""
                 SELECT * FROM (
-                    SELECT id::text, kind, created_at,
+                    SELECT id::text, kind, created_at, metadata->>'job_id' AS job_id,
                         CASE WHEN kind='CPU_FAILURE' THEN 'FAILED' WHEN kind='CPU_DISCOVERY_STAGE' THEN metadata->>'status' ELSE 'RECORDED' END AS status,
                         coalesce(metadata->>'reason',metadata->>'stage',kind) AS label,
                         coalesce(metadata->>'provenance',
                             CASE WHEN kind='CPU_DEMO' THEN 'SIMULATED' ELSE 'LOCAL_RECORD' END) AS source_type
                     FROM input_batches WHERE research_id=%s AND kind=ANY(%s)
                     UNION ALL
-                    SELECT 'handoff-event-'||e.id, e.kind, e.created_at,
+                    SELECT 'handoff-event-'||e.id, e.kind, e.created_at, NULL::text AS job_id,
                         CASE WHEN e.state='WAITING_EXTERNAL_DRUGCLIP_RESULT' THEN 'WAITING_EXTERNAL'
                              WHEN e.state='HOLD' THEN 'FAILED' ELSE 'RECEIVED' END,
                         e.state, 'LOCAL_HANDOFF_RECORD'
@@ -309,7 +334,22 @@ def create_app(settings=None):
             """, (rid, ["CPU_SOURCE", "CPU_SCREEN", "CPU_SELECTION", "CPU_DEMO", "CPU_EDIT",
                         "CPU_CONTACTS", "CPU_CONTACT_COMPARE", "CPU_ADMET_RESULT", "CPU_REPORT", "CPU_FAILURE", "CPU_REFERENCE_EVIDENCE", "CPU_DISCOVERY_JOB", "CPU_DISCOVERY_STAGE", "CPU_DISCOVERY_EVIDENCE", "CPU_DISCOVERY_REPORT"], rid, cpu_fishing.CONTRACT)
             ).fetchall()
-        return {"research_id": rid, "mode": "LOCAL_CPU", "items": items}
+            jobs = {row["id"]:row for row in discovery_jobs(conn, rid)}
+        visible = []
+        for row in items:
+            if row["kind"] == "CPU_DISCOVERY_JOB":
+                continue
+            if row["kind"] in {"CPU_DISCOVERY_STAGE","CPU_DISCOVERY_EVIDENCE"}:
+                if view == "tasks":
+                    continue
+                parent = jobs.get(row["job_id"])
+                if row["kind"] == "CPU_DISCOVERY_STAGE":
+                    row = {**row,"status":"STAGE_RECORDED","event_status":row["status"],
+                           "job_status":parent["status"] if parent else "LEASE_EXPIRED_NEEDS_REVIEW"}
+            visible.append(row)
+        visible.extend(jobs.values())
+        visible.sort(key=lambda row: (row["created_at"],row["id"]), reverse=True)
+        return {"research_id": rid, "mode": "LOCAL_CPU", "items": visible[:200]}
 
     @app.get("/api/v1/researches")
     def studies():

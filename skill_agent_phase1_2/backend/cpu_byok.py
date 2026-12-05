@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
+import os
 import re
 import threading
 import time
@@ -72,12 +73,20 @@ class SessionVault:
             self.entries.pop(sid, None)
 
 
-def router(vault):
+def router(vault,db=None):
     api = APIRouter(prefix="/api/v1/providers/deepseek")
+
+    def session_status(sid):
+        result=vault.status(sid)
+        if db is not None and os.getenv("ASSIGN_AGENT_AUTH_MODE")=="local-byok":
+            from .cny_ledger import summary
+            with db.transaction() as conn:
+                result["cny_budget"]=summary(conn)
+        return result
 
     @api.get("/status")
     def status(request: Request):
-        return vault.status(request.cookies.get(COOKIE))
+        return session_status(request.cookies.get(COOKIE))
 
     @api.post("/configure")
     async def configure(request: Request):
@@ -93,12 +102,12 @@ def router(vault):
             raise HTTPException(422, "BYOK_KEY_FORMAT")
         sid = request.cookies.get(COOKIE)
         vault.replace(sid, body["key"])
-        return vault.status(sid)
+        return session_status(sid)
 
     @api.post("/clear")
     def clear(request: Request):
         sid = request.cookies.get(COOKIE)
         vault.clear(sid)
-        return vault.status(sid)
+        return session_status(sid)
 
     return api
