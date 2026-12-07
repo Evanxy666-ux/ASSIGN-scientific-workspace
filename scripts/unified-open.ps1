@@ -26,6 +26,9 @@ $reserved=@(18770,18771,18881,18882,18883,19770,19771,19872,19880,19881,15432)
 if($WebPort -eq $ApiPort -or $DatabasePort -in @($ApiPort,$WebPort) -or $WebPort -in $reserved -or $ApiPort -in $reserved -or $DatabasePort -in $reserved){throw 'Select distinct, unused unified ports.'}
 if($DatabaseName -notmatch '^[a-z][a-z0-9_]+$' -or $DatabaseName -in @('postgres','template0','template1','assign','assign_m1') -or $AppRole -notmatch '^[a-z][a-z0-9_]+$'){throw 'Invalid isolated database configuration.'}
 $runtime=Join-Path $root 'runtime'
+$secretRoot=Join-Path $runtime 'secrets'
+Assert-UnifiedPath $secretRoot
+$env:ASSIGN_SECRETS_ROOT=$secretRoot
 $journal=Join-Path $runtime 'service'
 Assert-UnifiedPath $journal
 [IO.Directory]::CreateDirectory($journal)|Out-Null

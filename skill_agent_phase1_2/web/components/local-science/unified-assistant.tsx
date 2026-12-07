@@ -1,7 +1,7 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
 import {ApiError,explain,get,post} from './api-client';
-import {BudgetLine,type Budget} from './assistant-budget';
+import {BudgetLine,CredentialLabel,type Budget,type CredentialStatus} from './assistant-budget';
 import {EvidenceLinks} from './evidence-links';
 import {scopedDate} from './navigation';
 
@@ -30,11 +30,15 @@ export default function UnifiedAssistant({study,en}:{study:string;en:boolean}){
  const [index,setIndex]=useState<Index|null>(null),[id,setId]=useState(''),[run,setRun]=useState<Detail|null>(null),[text,setText]=useState(()=>initialText(en));
  const [permit,setPermit]=useState(false),[busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[error,setError]=useState(''),[showAudit,setShowAudit]=useState(false);
  const [fresh,setFresh]=useState(''),[seq,refresh]=useState(0);
+ const [credential,setCredential]=useState<CredentialStatus|null>(null),[replacing,setReplacing]=useState(false);
  const input=useRef<HTMLInputElement>(null),lock=useRef(false),mounted=useRef(true);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
  useEffect(()=>{const c=new AbortController();get<Index>(api,c.signal).then(item=>{
    if(c.signal.aborted)return;setIndex(item);setId(old=>old||requested()||item.active_run_id||item.runs[0]?.id||'');
- }).catch(e=>{if(!c.signal.aborted)setError(explain(e,en));});return()=>c.abort();},[api,en,seq]);
+ }).catch(e=>{if(!c.signal.aborted)setError(explain(e,en));});
+ get<CredentialStatus>('/providers/deepseek/status',c.signal).then(item=>{if(!c.signal.aborted)setCredential(item);})
+   .catch(e=>{if(!c.signal.aborted)setError(explain(e,en));});
+ return()=>c.abort();},[api,en,seq]);
  useEffect(()=>{if(!id)return;const c=new AbortController();let timer:ReturnType<typeof setTimeout>;
    async function read(){try{const d=await get<Detail>(api+'/runs/'+encodeURIComponent(id),c.signal);
        if(c.signal.aborted)return;if(d.id!==id||d.study_id!==study)throw Error('STUDY_SCOPE_MISMATCH');setRun(d);
@@ -60,19 +64,29 @@ export default function UnifiedAssistant({study,en}:{study:string;en:boolean}){
  function sourceLink(e:Evidence){if(!visible)return null;return <EvidenceLinks key={e.href} studyId={study} runId={visible.id}
    agentKind="assistant" datasetVersion={visible.dataset_version} view={visible.is_archived_m23?'archive':'live'} source={e} en={en}/>;}
  return <div className="research-agent">
-  <section className="panel"><h2>{t('本机 DeepSeek 会话与预算','Local DeepSeek session and budget')}</h2>
-    <p>{index?(index.provider_ready?t('已配置 · 与 SynCraft AI 共用','Configured · shared with SynCraft AI'):t('未配置 · 已保存记录仍可查看','Not configured · saved records are available')):'…'}</p>
-    <label>DeepSeek API Key<input ref={input} type="password" autoComplete="off" spellCheck={false}/></label>
-    <button disabled={busy} onClick={()=>void action(async()=>{const key=input.current?.value.trim();if(!key)return;
-      if(input.current)input.current.value='';await post('/providers/deepseek/configure',{key},crypto.randomUUID());})}>{t('保存本次会话','Save session key')}</button>
-    {index?.provider_ready&&<button disabled={busy} onClick={()=>void action(async()=>{await post('/providers/deepseek/clear',{},crypto.randomUUID());})}>{t('清除 Key','Clear key')}</button>}
+  <section className="panel"><h2>{t('本机 DeepSeek 密钥与预算','Local DeepSeek key and budget')}</h2>
+    {credential?.configured&&<div className="actions">
+      <CredentialLabel status={credential} en={en}/>
+      <button disabled={busy} onClick={()=>setReplacing(value=>!value)}>{replacing?t('取消更换','Cancel replacement'):t('更换 Key','Replace key')}</button>
+      <button disabled={busy} onClick={()=>{if(window.confirm(t('彻底清除本机保存的 DeepSeek Key？','Clear the DeepSeek key saved on this computer?'))){
+        void action(async()=>{setCredential(await post<CredentialStatus>('/providers/deepseek/clear',{},crypto.randomUUID()));setReplacing(false);});
+      }}}>{t('彻底清除','Clear saved key')}</button>
+    </div>}
+    {(!credential?.configured||replacing)&&<>
+      <label>DeepSeek API Key<input ref={input} type="password" autoComplete="off" spellCheck={false} maxLength={255}/></label>
+      {credential?.storage_mode==='LOCAL_DPAPI_PERSISTENT'&&<p><small>{t('使用当前 Windows 账户加密保存，重启后可继续使用。','Encrypted under the current Windows account and available after restart.')}</small></p>}
+      <button disabled={busy||!credential} onClick={()=>void action(async()=>{const key=input.current?.value.trim();if(!key)return;
+        if(input.current)input.current.value='';
+        setCredential(await post<CredentialStatus>('/providers/deepseek/configure',{key},crypto.randomUUID()));
+        setReplacing(false);})}>{credential?.storage_mode==='LOCAL_DPAPI_PERSISTENT'?t('保存并记住本机 Key','Save key on this computer'):t('保存本次会话','Save session key')}</button>
+    </>}
     {index?.cny_budget&&<BudgetLine budget={index.cny_budget} en={en}/>}
   </section>
   <section className="panel"><h2>{t('本次问题','Research question')}</h2><div className="actions">{starterQuestions.map((prompt,i)=><button key={prompt[0]} onClick={()=>setText(prompt[Number(en)])}>{[t('检查任务进度','Study progress'),t('核对研究证据','Review evidence'),t('核对接触比较','Contact comparison')][i]}</button>)}</div>
     <label>{t('研究问题','Question')}<textarea value={text} onChange={e=>setText(e.target.value)} maxLength={1200}/></label>
     <label><input type="checkbox" checked={permit} onChange={e=>setPermit(e.target.checked)}/>{t('允许本次绑定具体任务或构象配对，执行至多一次登记恢复、距离派生或补算。有歧义时先确认对象。','Allow one scoped registration recovery, distance derivation or calculation. Ambiguous objects require confirmation.')}</label>
     <button className="primary" disabled={!index?.provider_ready||!!index.active_run_id||busy||!text.trim()} onClick={submit}>{t('开始分析','Start analysis')}</button>
-    {!index?.provider_ready&&index&&<p>{t('请先在上方配置本机会话，然后可以提交新问题。','Configure the local session above to submit a new question.')}</p>}
+    {!index?.provider_ready&&index&&<p>{t('请先在上方保存本机 Key，然后提交新问题。','Save a local key above to submit a new question.')}</p>}
     {index?.active_run_id&&<button onClick={()=>{pick(index.active_run_id!);setId(index.active_run_id!);}}>{t('查看进行中的分析','View active analysis')}</button>}
     <span role="status" aria-live="polite">{busy&&!error?notice:!error?notice:''}</span>{error&&<p role="alert">{error}</p>}
   </section>

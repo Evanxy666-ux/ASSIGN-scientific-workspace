@@ -136,12 +136,14 @@ def create_app(settings=None):
     app.state.settings = settings
     app.state.sessions = Sessions()
     from . import case_library, cpu_byok, cpu_syncraft_generation
-    vault = cpu_byok.SessionVault(app.state.sessions)
+    app.state.unified_assistant = os.environ.get("ASSIGN_AGENT_AUTH_MODE") == "local-byok"
+    secrets_root = os.environ.get("ASSIGN_SECRETS_ROOT") if app.state.unified_assistant else None
+    storage = cpu_byok.DPAPIVault(secrets_root) if secrets_root else None
+    vault = cpu_byok.SessionVault(app.state.sessions, persistent=storage)
     reviewed_runner = None
     progress_runner = None
     contact_runner = None
     assistant_runner = None
-    app.state.unified_assistant = os.environ.get("ASSIGN_AGENT_AUTH_MODE") == "local-byok"
     app.state.contact_agent = not app.state.unified_assistant and os.environ.get("ASSIGN_M23B_ENABLED") == "1"
     app.state.project_agent = app.state.contact_agent and os.environ.get("ASSIGN_M23_PROJECT_ENABLED") == "1"
     app.state.reviewed_agent = app.state.contact_agent or (not app.state.unified_assistant and os.environ.get("ASSIGN_M23_REVIEWED_ENABLED") == "1")

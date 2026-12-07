@@ -1,10 +1,9 @@
 'use client';
 import {useCallback,useEffect,useRef,useState} from 'react';
-import {BudgetLine,type Budget} from './assistant-budget';
+import {BudgetLine,CredentialLabel,type CredentialStatus as Credential} from './assistant-budget';
 import {ApiError,get,post} from './api-client';
 import type {Candidate,MoleculeProfile,Translate} from './science-types';
 
-type Credential={configured:boolean;cny_budget?:Budget;expires_at?:string|null};
 type ProfileData=MoleculeProfile & {highlighted_svg?:string};
 type ObjectiveResult={descriptor?:string;unit?:string;parent_value?:number;child_value?:number;status:string};
 type Receipt={goal_status?:string;parent?:ProfileData;child?:ProfileData;changed_atoms?:unknown;changed_bonds?:unknown;atom_mapping?:unknown;objective_qualification?:ObjectiveResult;stereo?:unknown};
@@ -16,7 +15,7 @@ const active=(g:Generation)=>['PREPARED','DISPATCHING','SENT','PROCESSING'].incl
 export function reasonText(reason:string|undefined,t:Translate){
   if(!reason)return '';
   if(reason==='DEEPSEEK_CNY_CAP_EXCEEDED')return t('项目累计模型预算不足，本次未派发。','Insufficient budget. This request was not sent.');
-  if(/401|KEY_REQUIRED|CREDENTIAL|INVALID_KEY|AUTHENTICATION/.test(reason))return t('请重新配置本次会话的 Key。','Replace the key for this session.');
+  if(/401|KEY_REQUIRED|CREDENTIAL|INVALID_KEY|AUTHENTICATION/.test(reason))return t('请重新配置本机 DeepSeek Key。','Replace the local DeepSeek key.');
   if(/402|BALANCE|ACCOUNT_UNAVAILABLE/.test(reason))return t('请在 DeepSeek 账户检查余额。','Check your DeepSeek account balance.');
   if(/429|RATE_LIMIT/.test(reason))return t('DeepSeek 已限流。稍后可主动发起新的生成。','DeepSeek rate limited this request. You can start another generation later.');
   if(/MODEL|CONFIGURATION/.test(reason))return t('请检查所选模型和本机会话设置。','Check the selected model and local session settings.');
@@ -85,8 +84,11 @@ export function AiEditing({base,version,candidate,t,onSaved}:{onSaved:()=>void;b
     {credential?.cny_budget&&<BudgetLine budget={credential.cny_budget} en={t('zh','en')==='en'}/>}
     <p><strong>{candidate.mol_id}</strong> · {t('当前母体','Selected parent')}</p>
     <div className="fields">{canEditKey&&<label>DeepSeek API Key<input ref={keyInput} type="password" autoComplete="off" spellCheck={false} maxLength={512} onChange={e=>setHasKey(Boolean(e.target.value.trim()))}/></label>}
-    <div className="actions">{canEditKey&&<button type="button" disabled={!hasKey||busy||loading} onClick={()=>void run('configure')}>{t('配置 Key','Configure key')}</button>}
-    {credential?.configured&&<><span>{t('当前会话已配置','Configured for this session')}</span><button type="button" disabled={busy} onClick={()=>setReplacing(true)}>{t('更换','Replace key')}</button><button type="button" disabled={busy} onClick={()=>void run('clear')}>{t('清除','Clear key')}</button></>}</div></div>
+    <div className="actions">{canEditKey&&<button type="button" disabled={!hasKey||busy||loading} onClick={()=>void run('configure')}>{credential?.storage_mode==='LOCAL_DPAPI_PERSISTENT'?t('保存并记住本机 Key','Save key on this computer'):t('保存本次会话','Save session key')}</button>}
+    {credential?.configured&&<><CredentialLabel status={credential} en={t('zh','en')==='en'}/>
+      <button type="button" disabled={busy} onClick={()=>{forgetInput();setReplacing(value=>!value);}}>{replacing?t('取消更换','Cancel replacement'):t('更换 Key','Replace key')}</button>
+      <button type="button" disabled={busy} onClick={()=>{if(window.confirm(t('彻底清除本机保存的 DeepSeek Key？','Clear the DeepSeek key saved on this computer?')))void run('clear');}}>{t('彻底清除','Clear saved key')}</button>
+    </>}</div></div>
     <label>{t('优化目标','Optimization objective')}<textarea maxLength={500} value={objective} onChange={e=>setObjective(e.target.value)} placeholder={t('例如，保留骨架及立体构型，探索降低 cLogP 的外围改构','For example, preserve the scaffold and stereochemistry while exploring lower cLogP.')}/></label>
     <details><summary>{t('生成设置','Generation settings')}</summary><div className="fields"><label>{t('模型','Model')}<select value={model} onChange={e=>setModel(e.target.value)}><option value="deepseek-flash">DeepSeek Flash</option><option value="deepseek-v4-pro">DeepSeek Pro</option></select></label>
     <label>{t('候选数','Proposals')}<select value={count} onChange={e=>setCount(Number(e.target.value))}>{[1,2,3].map(n=><option key={n}>{n}</option>)}</select></label></div></details>

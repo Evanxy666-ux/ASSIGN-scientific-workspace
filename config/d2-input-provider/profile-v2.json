@@ -1,0 +1,266 @@
+{
+  "argv_template": [
+    "predict",
+    "{JOB}/input/input.yaml",
+    "--seed",
+    "{SEED}",
+    "--out_dir",
+    "{JOB}/outputs",
+    "--cache",
+    "{CACHE}",
+    "--accelerator",
+    "gpu",
+    "--devices",
+    "1",
+    "--model",
+    "boltz2",
+    "--recycling_steps",
+    "3",
+    "--sampling_steps",
+    "200",
+    "--diffusion_samples",
+    "1",
+    "--step_scale",
+    "1.5",
+    "--sampling_steps_affinity",
+    "200",
+    "--diffusion_samples_affinity",
+    "5",
+    "--num_workers",
+    "2",
+    "--use_potentials",
+    "--affinity_use_physical_guidance",
+    "--affinity_mw_correction"
+  ],
+  "dependency_files": [
+    {
+      "name": "01_source_baseline/EXPECTED_PRODUCTION_ASSETS.json",
+      "sha256": "a6023d2234d17c338ec4fc443e8e2632c40f6226bf42c9162769f773ac78b871",
+      "size_bytes": 3410
+    },
+    {
+      "name": "02_protocol_d_overlay/affinity_atom_remap.py",
+      "sha256": "2b470df07a58c37e545f23c08863cdfab73fb7cc2b6356fa88ea42e8a916bdb2",
+      "size_bytes": 8604
+    },
+    {
+      "name": "02_protocol_d_overlay/affinity_trace.py",
+      "sha256": "9bf5c295ea0c0295dcd8481ec1620bf35c08fc644401148945c32a724e903d2c",
+      "size_bytes": 9106
+    },
+    {
+      "name": "02_protocol_d_overlay/boltz2_overlay.py",
+      "sha256": "b7ef04561c621ecae37f24c087ddaa23bee485781df2b933972ab2dd368e379b",
+      "size_bytes": 52434
+    },
+    {
+      "name": "02_protocol_d_overlay/d2_evidence.py",
+      "sha256": "1d90a9fd52481e72b27b0fbded26b3b2a1487435f6b949bf5b145f27415487bb",
+      "size_bytes": 4002
+    },
+    {
+      "name": "02_protocol_d_overlay/d2_remap_provenance_observer.py",
+      "sha256": "f43a30c9c429bc85ad80684dfe6219b8dfb780b746d8702fe3ad9236ae7259c6",
+      "size_bytes": 5486
+    },
+    {
+      "name": "02_protocol_d_overlay/featurizer_d2_hook.py",
+      "sha256": "221d952d90346d6106d842183cebc94254be7a65c8dd5a260c90e2f9e72af1f8",
+      "size_bytes": 4022
+    },
+    {
+      "name": "02_protocol_d_overlay/launch_protocol_d.py",
+      "sha256": "6cd684107a05109a0812a0aa927810753dd0c33899919e80fc27b2959d7c5d49",
+      "size_bytes": 20658
+    },
+    {
+      "name": "02_protocol_d_overlay/launch_protocol_d2.py",
+      "sha256": "9f16a3a9a3338c64bec00377dcab005392dea0f7e197f10100cd9b70ba038b8d",
+      "size_bytes": 8173
+    },
+    {
+      "name": "02_protocol_d_overlay/main_protocol_d.py",
+      "sha256": "b45044656054a0bf69e8207bc1a400abd37f7c5ad8a83f3843bd211596931d4e",
+      "size_bytes": 46054
+    }
+  ],
+  "environment_scientific_fingerprint": "39d4fb5cccaddcc28e68e1c28afc766a85496a41b51e4118fbbc5543f9585741",
+  "job_row_defaults": {
+    "affinity_contact_guidance_update": "FALSE",
+    "affinity_fk_steering": "FALSE",
+    "affinity_physical_guidance_update": "TRUE",
+    "affinity_relative_path": "boltz_results_input/predictions/input/affinity_input.json",
+    "instrumented_source_hash": "b7ef04561c621ecae37f24c087ddaa23bee485781df2b933972ab2dd368e379b",
+    "original_boltz2_hash": "c3f21a4c5e31bdcb81709da131b201944c48d11e00e52aaadd15b3e2512568ab",
+    "patched_module_hash": "b7ef04561c621ecae37f24c087ddaa23bee485781df2b933972ab2dd368e379b",
+    "preaffinity_relative_path": "",
+    "processed_mol_relative_path": "boltz_results_input/processed/mols/input.pkl",
+    "raw_model_relative_path": "boltz_results_input/predictions/input/input_model_0.cif",
+    "runtime_baseline_required": "READ_ONLY_BIND_AND_VERIFY_BEFORE_FUTURE_AUTHORIZATION",
+    "source_original_hash": "b5ded4dac1552af2e079c335d56e64ea580b4d5ca0202a9542385ce3e318c3b3",
+    "source_overlay_hash": "b45044656054a0bf69e8207bc1a400abd37f7c5ad8a83f3843bd211596931d4e"
+  },
+  "parser_source_hashes": {
+    "const.py": "d4cfbcf19e8791f298e8c90db6a723ddbf4ffa85fdc445e5ba1dea33fbbc74d5",
+    "parse/csv.py": "1dcabcac95b69e37336a112bf237ddfe8fb3c4b68d4a0277608a02f6cac8aa9c"
+  },
+  "production_assets": [
+    {
+      "path": "/data/miniforge3/envs/boltz/lib/python3.10/site-packages/boltz/main.py",
+      "sha256": "b5ded4dac1552af2e079c335d56e64ea580b4d5ca0202a9542385ce3e318c3b3",
+      "size": 45798
+    },
+    {
+      "path": "/data/miniforge3/envs/boltz/lib/python3.10/site-packages/boltz/model/models/boltz2.py",
+      "sha256": "c3f21a4c5e31bdcb81709da131b201944c48d11e00e52aaadd15b3e2512568ab",
+      "size": 51678
+    },
+    {
+      "path": "/data/miniforge3/envs/boltz/lib/python3.10/site-packages/boltz/data/feature/featurizerv2.py",
+      "sha256": "af1f9e6ec0c3d7289eb1f7503c3c1c3ee0d9f03436778dd4a7d412b8f7bd9f94",
+      "size": 91444
+    },
+    {
+      "path": "/data/miniforge3/envs/boltz/lib/python3.10/site-packages/boltz/data/module/inferencev2.py",
+      "sha256": "675235dff103d698dc65f2ebaca85a62b664ab28cd09f4b1c0166e6e56b47db4",
+      "size": 12695
+    },
+    {
+      "path": "/data/miniforge3/envs/boltz/lib/python3.10/site-packages/boltz/model/potentials/potentials.py",
+      "sha256": "1e4a79f1454e5a71ca5a3eb82fca5451a7dc2bed8a45df9f0a814f62a6219f38",
+      "size": 28810
+    },
+    {
+      "path": "/data/miniforge3/envs/boltz/lib/python3.10/site-packages/boltz/data/crop/affinity.py",
+      "sha256": "36a1adbc8f3788eb561839805704e95f2233c5e4920070dab860ab9b1aafb18b",
+      "size": 5732
+    },
+    {
+      "path": "/data/miniforge3/envs/boltz/lib/python3.10/site-packages/boltz/data/tokenize/boltz2.py",
+      "sha256": "e35aeb4b1c63df7abc402cf71ac3261447fd2374e557ab1aebd57ce4ff054422",
+      "size": 13530
+    },
+    {
+      "path": "/data/miniforge3/envs/boltz/lib/python3.10/site-packages/boltz/data/types.py",
+      "sha256": "e7e5ede40e0c208bcb966acd04caebb3b017e8a50b85b1aa3cae4cdf83b71707",
+      "size": 22170
+    },
+    {
+      "path": "/data/miniforge3/envs/boltz/lib/python3.10/site-packages/boltz/data/parse/schema.py",
+      "sha256": "c0dae4c89c4c4a22175a433b5a0c68860329d2a292c76224328bdde19b73b743",
+      "size": 62148
+    },
+    {
+      "path": "/data/miniforge3/envs/boltz/lib/python3.10/site-packages/boltz/data/write/writer.py",
+      "sha256": "65b7fd13f6fdd0d06c0f241a9b717529cf1bbe5e2d5fb70e1aa068400ac2f815",
+      "size": 12997
+    },
+    {
+      "path": "/data/miniforge3/envs/boltz/lib/python3.10/site-packages/boltz/model/modules/diffusionv2.py",
+      "sha256": "9eacc8cf7daeb62dffa81a09a1f93d2e268a4b7b68b5b88c2058c5ebf5ca4057",
+      "size": 26623
+    },
+    {
+      "path": "/data/boltz/weights/boltz2_aff.ckpt",
+      "sha256": "dcc5cd3722b1c9eaa34267e4ae32f55cbbf1963f4c19319381ccfa30fdd2ca9e",
+      "size": 2062139170
+    },
+    {
+      "path": "/data/boltz/weights/boltz2_conf.ckpt",
+      "sha256": "090e82ac8c92f5e943fa1b39e7410a44027bea7243c0bbb3caa67a77fc1428e1",
+      "size": 2286561469
+    }
+  ],
+  "protocol": {
+    "affinity": {
+      "contact_guidance": false,
+      "diffusion_samples": 5,
+      "fk_guidance": false,
+      "max_parallel_samples": 1,
+      "mw_correction": true,
+      "physical_guidance": true,
+      "recycling_steps": 5,
+      "sampling_steps": 200
+    },
+    "constraints": {
+      "automatic_chemistry": "D2_IDENTITY_REMAP",
+      "unsupported_nonempty": [
+        "contact_pair_index",
+        "complex_chain_constraints"
+      ],
+      "user_pocket_contact": "NONE"
+    },
+    "model": {
+      "name": "boltz2",
+      "version": "2.2.1",
+      "weights": {
+        "boltz2_aff.ckpt": "dcc5cd3722b1c9eaa34267e4ae32f55cbbf1963f4c19319381ccfa30fdd2ca9e",
+        "boltz2_conf.ckpt": "090e82ac8c92f5e943fa1b39e7410a44027bea7243c0bbb3caa67a77fc1428e1"
+      }
+    },
+    "msa": {
+      "mode": "FROZEN_EXPLICIT",
+      "raw_cap": 8192,
+      "remote_generation_allowed": false
+    },
+    "protocol_id": "D2_IDENTITY_CONSTRAINT_REMAP",
+    "schema_version": 1,
+    "seed_policy": [
+      17,
+      29,
+      43
+    ],
+    "selection": {
+      "allow_posthoc_reselection": false,
+      "method": "IPTM_BEST_IDX"
+    },
+    "source_hashes": {
+      "featurizer_hook_hash": "221d952d90346d6106d842183cebc94254be7a65c8dd5a260c90e2f9e72af1f8",
+      "remap_module_hash": "2b470df07a58c37e545f23c08863cdfab73fb7cc2b6356fa88ea42e8a916bdb2",
+      "source_main_hash": "b45044656054a0bf69e8207bc1a400abd37f7c5ad8a83f3843bd211596931d4e",
+      "source_model_hash": "b7ef04561c621ecae37f24c087ddaa23bee485781df2b933972ab2dd368e379b",
+      "trace_module_hash": "9bf5c295ea0c0295dcd8481ec1620bf35c08fc644401148945c32a724e903d2c"
+    },
+    "structure": {
+      "diffusion_samples": 1,
+      "recycling_steps": 3,
+      "sampling_steps": 200,
+      "step_scale": 1.5,
+      "use_potentials": true
+    },
+    "templates": {
+      "mode": "NONE"
+    }
+  },
+  "runner": {
+    "argv_builder": "single_boltz_argv",
+    "input_gate": "validate_package",
+    "module_entry": "execute_single_job",
+    "name": "remote_boltz_wrapper.py",
+    "sha256": "b255abe2fe0434af9b218dd9670fe28d11c2aed33b025c397a20d0e5c9b37671"
+  },
+  "schema": "assign.d2.input-provider.v1",
+  "scientific_template_sha256": "bd077d9a94cd59c501e88c34168ed31cfe980f547fe5952dcddd393583776d3a",
+  "scope_evidence": [
+    {
+      "canonical_sequence_sha256": "ec6867bc5bacc933a118937a895d4f6d05381eab1f38a3f45a0f957b1f60ec69",
+      "isoform": "canonical",
+      "segments": [
+        [
+          473,
+          746
+        ]
+      ],
+      "sequence_sha256": "c56a9a4ddb6009300e5c87c23168faea859d613489540796ed6259c08d5b37b6",
+      "source_sha256": "bd077d9a94cd59c501e88c34168ed31cfe980f547fe5952dcddd393583776d3a",
+      "target": {
+        "accession": "Q01973",
+        "isoform": "canonical",
+        "sequence_sha256": "ec6867bc5bacc933a118937a895d4f6d05381eab1f38a3f45a0f957b1f60ec69"
+      }
+    }
+  ],
+  "source_manifest_sha256": "e7a38b54f75e7e6414f5ffff543566c42e6987f1fe7df2d2dd633a1b21a7e836",
+  "source_status": "VERIFIED_OFFLINE_PREPARATION_ONLY",
+  "trace_layout": "11_future_trace/{JOB_ID}/attempt_0001"
+}

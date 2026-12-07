@@ -10,6 +10,18 @@ def immutable(path,data):
     path.parent.mkdir(parents=True,exist_ok=True)
     if path.exists():require(path.read_bytes()==data,"immutable destination differs");return
     with path.open("xb") as f:f.write(data)
+def stage_d2_provider(repo, deployment_root, previous):
+    """Publish the Git-managed profile after matching the current pinned D2 manifest."""
+    source = repo / "config/d2-input-provider/profile-v2.json"
+    profile = source.read_bytes()
+    digest = hashlib.sha256(profile).hexdigest()
+    require(digest == previous["provider_sha256"], "Git-managed D2 provider differs from pinned profile")
+    relative = "runtime/d2-input-provider/profile-v2.json"
+    target = deployment_root / relative
+    require(target.resolve() == target, "indirect D2 runtime provider path")
+    immutable(target, profile)
+    return dict(previous, provider_relative_path=relative, provider_sha256=digest)
+
 def check_receipts(path,required,sha,scope):
     rat=read(path)
     require(rat["release_sha"]==sha and rat["env"]==scope,"acceptance index binding mismatch")
@@ -74,6 +86,7 @@ def stage(sha,proof_file,evidence):
     cfg=read(cfg_file)
     require(set(cfg)=={"contract","release_sha","profile","provider_relative_path","provider_sha256"} and cfg["release_sha"]==OLD and cfg["profile"]=="product","invalid old M2 contract")
     require(hash_file(D/cfg["provider_relative_path"])==cfg["provider_sha256"],"D2 provider manifest changed")
+    cfg=stage_d2_provider(dst,D,cfg)
     cfg["release_sha"]=sha;raw=json.dumps(cfg,separators=(",",":"),ensure_ascii=False).encode()
     mh=hashlib.sha256(raw).hexdigest();immutable(D/"runtime/m2-releases"/(mh+".json"),raw)
     directory=ACCEPT/("release-"+sha);directory.mkdir(exist_ok=True)
