@@ -50,11 +50,28 @@ def prepare_evidence(s,staged):
     require(hash_file(web/".next/routes-manifest.json")==s["routes_sha256"],"installed API binding changed")
     verify_web_api_binding(web,20771)
     return proof
-def operation(mode,staged):
-    s=read(staged);proof=prepare_evidence(s,staged)
-    src,dst=("new","old") if mode=="rollback" else ("old","new")
-    origin=staged.parent/(src+".cmd");end=staged.parent/(dst+".cmd")
-    require(POINTER.read_bytes()==origin.read_bytes(),"unexpected active pointer; see existing operation journal")
+def choose_route(mode, directory, manifest, pointer):
+    require(mode in ("publish", "rollback"), "unknown formal release operation")
+    src, dst = ("new", "old") if mode == "rollback" else ("old", "new")
+    origin, end = directory / (src + ".cmd"), directory / (dst + ".cmd")
+    require(pointer.read_bytes() == origin.read_bytes(), "unexpected active pointer; see existing operation journal")
+    return src, dst, origin, end, manifest[dst]
+
+def install_route(route, restart, check_target):
+    require(POINTER.read_bytes() == HOLD, "formal launcher lock is not installed")
+    _src, _dst, _origin, end, target = route
+    start = time.monotonic()
+    write_pointer(end.read_bytes())
+    pointer_switch_ms = ms(start)
+    start = time.monotonic()
+    restart()
+    check_target(target)
+    return {"pointer_switch_ms": pointer_switch_ms, "ready_probe_ms": ms(start)}
+
+def operation(mode,staged,*,prepare=prepare_evidence,restart=launch):
+    s=read(staged);proof=prepare(s,staged)
+    route=choose_route(mode,staged.parent,s,POINTER)
+    src,dst,origin,end,_target=route
     attest(s[src],s[src+"_manifest"])
     with db() as c:
         c.execute("set transaction isolation level repeatable read read only")
@@ -73,7 +90,6 @@ def operation(mode,staged):
     obs=load("formal_observer",QA/"m22/formal-registration-42447e39/registration-observer.py")
     op=staged.parent/(mode+"-"+datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ"));op.mkdir()
     report=dict(operation=mode,source=s[src],target=s[dst],began=now(),status="IN_PROGRESS")
-    was_target_installed=False
     try:
         with db() as c:
             start=time.monotonic()
@@ -87,8 +103,7 @@ def operation(mode,staged):
                 require(Path(read(rec)["repo"]).resolve()==(D/"releases"/s[src]).resolve(),"stale role record owner changed")
                 shutil.copy2(rec,op/(role+".json"))
             c.commit()
-        start=time.monotonic();write_pointer(end.read_bytes());was_target_installed=True;report["pointer_switch_ms"]=ms(start)
-        start=time.monotonic();launch();attest(s[dst],s[dst+"_manifest"]);report["ready_probe_ms"]=ms(start)
+        report.update(install_route(route,restart,lambda target:attest(target,s[dst+"_manifest"])))
         with db() as c:
             c.execute("set transaction isolation level repeatable read read only");_,after=lib.inventory(c)
         diff={k:sum((Counter(hashes)-Counter(after.get(k,[]))).values()) for k,hashes in baseline.items()}
@@ -103,14 +118,14 @@ def operation(mode,staged):
             # The discovered owner can be partially stopped. The ordinary start path
             # verifies surviving roles, and refuses any unknown process.
             try:
-                launch();attest(s[src],s[src+"_manifest"]);report["previous_service_restored"]=True
+                restart();attest(s[src],s[src+"_manifest"]);report["previous_service_restored"]=True
             except Exception as recovery:report["previous_service_restore_error"]=type(recovery).__name__
-        elif was_target_installed and POINTER.read_bytes()==end.read_bytes():
+        elif POINTER.read_bytes()==end.read_bytes():
             try:
                 with db() as c:
                     app_drain.begin_drain(c);write_pointer(HOLD)
                     stop(c,s[dst],obs,app_drain,allow_missing=True);c.commit()
-                write_pointer(origin.read_bytes());launch();attest(s[src],s[src+"_manifest"])
+                write_pointer(origin.read_bytes());restart();attest(s[src],s[src+"_manifest"])
                 report["previous_service_restored"]=True
             except Exception as recovery:
                 report["previous_service_restore_error"]=type(recovery).__name__

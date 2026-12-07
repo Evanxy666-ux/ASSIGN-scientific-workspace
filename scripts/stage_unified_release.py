@@ -22,6 +22,36 @@ def stage_d2_provider(repo, deployment_root, previous):
     immutable(target, profile)
     return dict(previous, provider_relative_path=relative, provider_sha256=digest)
 
+def launcher_for_release(original, old_sha, old_runtime, new_sha, new_runtime):
+    """Update the release pins, preserving previously configured launcher settings."""
+    for reference in (old_sha, new_sha):
+        require(re.fullmatch("[0-9a-f]{40}", reference), "invalid launcher release SHA")
+    for reference in (old_runtime, new_runtime):
+        require(re.fullmatch("[0-9a-f]{64}", reference), "invalid launcher runtime hash")
+    require(original.count(old_sha.encode()) == 1 and original.count(old_runtime.encode()) == 1,
+            "unexpected launcher version binding")
+    launcher = original.replace(old_sha.encode(), new_sha.encode()).replace(old_runtime.encode(), new_runtime.encode())
+    defaults = {
+        b"ASSIGN_AGENT_AUTH_MODE": b"local-byok",
+        b"ASSIGN_ARCHIVED_PROVENANCE_ROOT": rb"D:\ASSIGN\runtime\m23-archived-provenance",
+        b"ASSIGN_LOOPBACK_WEB_PORT": b"20770",
+        b"ASSIGN_DISCOVERY_RECOVER_ON_START": b"0",
+    }
+    additions = []
+    for name, value in defaults.items():
+        assignment = rb'(?im)^\s*set\s+"?' + re.escape(name) + rb'='
+        count = len(re.findall(assignment, launcher))
+        require(count <= 1, "duplicate launcher environment assignment")
+        if not count:
+            additions.append(b'set "' + name + b'=' + value + b'"')
+    if additions:
+        newline = b"\r\n" if b"\r\n" in launcher else b"\n"
+        marker = re.search(rb"(?im)^setlocal\b[^\r\n]*(?:\r\n|\n)", launcher)
+        require(marker is not None, "unknown launcher grammar")
+        offset = marker.end()
+        launcher = launcher[:offset] + newline.join(additions) + newline + launcher[offset:]
+    return launcher
+
 def check_receipts(path,required,sha,scope):
     rat=read(path)
     require(rat["release_sha"]==sha and rat["env"]==scope,"acceptance index binding mismatch")
@@ -92,9 +122,7 @@ def stage(sha,proof_file,evidence):
     directory=ACCEPT/("release-"+sha);directory.mkdir(exist_ok=True)
     live=D/"Open-ASSIGN.cmd";original=(root/"config/Open-ASSIGN.cmd").read_bytes()
     require(live.read_bytes()==original and original.count(OLD.encode())==original.count(old.encode())==1,"original launcher drift")
-    n=original.replace(OLD.encode(),sha.encode()).replace(old.encode(),mh.encode());newline=b"\r\n" if b"\r\n" in n else b"\n"
-    marker=b"setlocal"+newline;require(n.count(marker)==1,"unknown launcher grammar")
-    n=n.replace(marker,marker+newline.join([b'set "ASSIGN_AGENT_AUTH_MODE=local-byok"',b'set "ASSIGN_ARCHIVED_PROVENANCE_ROOT=D:\\ASSIGN\\runtime\\m23-archived-provenance"',b'set "ASSIGN_LOOPBACK_WEB_PORT=20770"'])+newline)
+    n=launcher_for_release(original,OLD,old,sha,mh)
     immutable(directory/"old.cmd",original);immutable(directory/"new.cmd",n)
     result=dict(status="PASS",old=OLD,new=sha,old_manifest=old,new_manifest=mh,build_id=(work/".next/BUILD_ID").read_text().strip(),routes_sha256=hash_file(work/".next/routes-manifest.json"),git_tree=git(dst,"rev-parse","HEAD^{tree}"),old_pointer=hash_file(directory/"old.cmd"),new_pointer=hash_file(directory/"new.cmd"),protection=str(Path(proof_file).resolve()),protection_sha256=hash_file(proof_file),isolation_evidence=str(Path(evidence).resolve()),isolation_sha256=hash_file(evidence))
     immutable(directory/"RELEASE_STAGED.json",json.dumps(result,indent=2).encode());print(str(directory/"RELEASE_STAGED.json"))
