@@ -21,6 +21,12 @@ FORBIDDEN_DIRECTORIES = {
 FORBIDDEN_EXTENSIONS = (b".ckpt", b".dpapi", b".dump", b".ppk")
 CONTENT_RULES = {
     "API_KEY": re.compile(rb"(?<![A-Za-z0-9_])sk-[A-Za-z0-9_-]{16,}"),
+    "GITHUB_TOKEN": re.compile(rb"(?<![A-Za-z0-9_])(?:ghp_|gho_|ghu_|ghs_|ghr_|github_pat_)[A-Za-z0-9_]{16,}"),
+    "LOCAL_USER_HOME_PATH": re.compile(
+        rb"(?i)(?:[a-z]:[\\/]+users|/users|/home)[\\/]+"
+        rb"(?!(?:public|default|all users|user|your_user|example|placeholder|runner|ubuntu|root|test|alice|bob)"
+        rb"(?:[\\/\"\x27\s]|$))[a-z0-9._-]+[\\/]"
+    ),
     "PRIVATE_KEY": re.compile(
         rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----"
         rb"|PuTTY-User-Key-File-[23]:"

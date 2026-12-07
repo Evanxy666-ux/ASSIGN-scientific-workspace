@@ -43,6 +43,8 @@ class HygieneAuditTest(unittest.TestCase):
             "two.ckpt": b"synthetic checkpoint",
             "qa/synthetic.txt": b"baseline\n",
             "large.blob": b"x" * 10_000_001,
+            "github-fixture.txt": b"gh" + b"p_" + b"syntheticGithubOnly01928374",
+            "workstation-fixture.txt": b"C:" + b"/Users/" + b"synthetic-dev-319" + b"/Desktop/source.txt",
         }
         for path, content in fixtures.items():
             target = cls.repo / path
@@ -144,6 +146,8 @@ class HygieneAuditTest(unittest.TestCase):
             ("two.ckpt", "FORBIDDEN_EXTENSION"),
             ("qa/synthetic.txt", "FORBIDDEN_DIRECTORY"),
             ("large.blob", "BLOB_TOO_LARGE"),
+            ("github-fixture.txt", "GITHUB_TOKEN"),
+            ("workstation-fixture.txt", "LOCAL_USER_HOME_PATH"),
         } <= hits)
 
     def test_public_repository_blocks_even_with_clean_approved_history(self):
