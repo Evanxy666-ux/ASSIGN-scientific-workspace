@@ -1,0 +1,360 @@
+"""Remote Boltz execution with an atomically claimed job directory and watchdog."""
+import argparse
+import csv
+import hashlib
+import importlib.metadata
+import importlib.util
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import signal
+import subprocess
+import sys
+import tarfile
+import time
+from uuid import UUID, uuid4
+from zipfile import ZipFile
+
+
+TERMINAL = {"COMPLETED", "FAILED", "CANCELLED"}
+MAX_RESULT_BYTES = 128 * 1024**2
+BOLTZ_VERSION = "2.2.1"
+MSA_SERVER = "https://api.colabfold.com"
+
+
+def read(path):
+    return json.loads(path.read_bytes())
+
+
+def save(path, record):
+    temporary = path.with_name("." + path.name + "." + uuid4().hex)
+    try:
+        with temporary.open("x", encoding="utf-8") as output:
+            json.dump(record, output, sort_keys=True)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def check_job(job):
+    if not job.is_absolute() or job.resolve() != job or not job.is_dir():
+        raise ValueError("M3_INVALID_REMOTE_JOB_DIRECTORY")
+    UUID(job.name)
+
+
+def probe():
+    try:
+        installed = importlib.metadata.version("boltz")
+    except importlib.metadata.PackageNotFoundError:
+        installed = None
+    try:
+        driver = subprocess.check_output(["nvidia-smi", "--query-gpu=driver_version",
+                                          "--format=csv,noheader"], text=True, timeout=8).splitlines()[0]
+    except (OSError, subprocess.SubprocessError, IndexError):
+        driver = None
+    try:
+        os_release = platform.freedesktop_os_release()
+    except OSError:
+        os_release = {}
+    try:
+        cuda = subprocess.check_output(
+            [sys.executable, "-I", "-c", "import torch;print(torch.version.cuda or '')"],
+            text=True, timeout=18, stderr=subprocess.DEVNULL,
+        ).strip()
+    except (OSError, subprocess.SubprocessError):
+        cuda = ""
+    compatible = (
+        re.fullmatch(r"12\.[1-4](?:\.[0-9]+)?", cuda) is not None and os_release.get("ID") == "ubuntu" and os_release.get("VERSION_ID") == "22.04"
+        and platform.machine() == "x86_64" and sys.version_info[:2] in {(3, 10), (3, 11)}
+        and driver is not None and driver.partition(".")[0].isdigit()
+        and int(driver.partition(".")[0]) >= 535
+    )
+    sources = {}
+    specification = importlib.util.find_spec("boltz")
+    if specification and specification.submodule_search_locations and installed == BOLTZ_VERSION:
+        source_root = Path(next(iter(specification.submodule_search_locations))) / "data"
+        for name in ("const.py", "parse/csv.py"):
+            source = source_root / name
+            if source.is_file():
+                sources[name] = file_hash(source)
+    return {"status": "READY" if compatible and installed == BOLTZ_VERSION else "UNVERIFIED",
+            "boltz_source_sha256": sources,
+            "os_id": os_release.get("ID"), "os_version": os_release.get("VERSION_ID"),
+            "machine": platform.machine(), "python": platform.python_version(),
+            "nvidia_driver": driver, "torch_cuda": cuda or None, "boltz": installed}
+
+
+def status(job):
+    path = job / "job_state.json"
+    if path.exists():
+        return read(path)
+    if (job / "launch.lock").exists():
+        try:
+            lease = read(job / "launch.lock")
+        except ValueError:
+            return {"status": "SUBMITTING_IN_FLIGHT"}
+        return {"status": "SUBMITTING_IN_FLIGHT", "attempt_id": lease.get("attempt_id")}
+    return {"status": "NOT_SUBMITTED"}
+
+
+def submit(job, attempt_id, max_runtime_sec):
+    check_job(job)
+    attempt = str(UUID(attempt_id))
+    if not 1 <= max_runtime_sec <= 14400:
+        raise ValueError("M3_INVALID_REMOTE_DEADLINE")
+    descriptor = job / "request.json"
+    request = read(descriptor)
+    if request["attempt_id"] != attempt or request["kind"] not in ("PREDICTION", "MSA_FREEZE"):
+        raise ValueError("M3_REMOTE_REQUEST_MISMATCH")
+    if (job / "job_state.json").exists():
+        current = status(job)
+        if current.get("attempt_id") != attempt:
+            raise ValueError("M3_REMOTE_ATTEMPT_CONFLICT")
+        return current
+    try:
+        fd = os.open(job / "launch.lock", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        current = status(job)
+        if current.get("attempt_id") not in (None, attempt):
+            raise ValueError("M3_REMOTE_ATTEMPT_CONFLICT")
+        return current
+    deadline = time.time() + max_runtime_sec
+    with os.fdopen(fd, "w", encoding="utf-8") as output:
+        json.dump({"attempt_id": attempt, "deadline_epoch": deadline}, output)
+        output.flush()
+        os.fsync(output.fileno())
+    state = {"job_id": job.name, "attempt_id": attempt, "deadline_epoch": deadline, "status": "SUBMITTED"}
+    save(job / "job_state.json", state)
+    entry = "import runpy,sys; runpy.run_path(sys.argv[1])['run_worker'](sys.argv[2])"
+    try:
+        with (job / "supervisor.log").open("ab") as log:
+            subprocess.Popen(
+                [sys.executable, "-I", "-B", "-c", entry, str(Path(__file__).resolve()), str(job)],
+                stdin=subprocess.DEVNULL, stdout=log, stderr=log, cwd=job, start_new_session=True,
+            )
+    except OSError:
+        save(job / "job_state.json", {**state, "status": "FAILED", "error_code": "M3_SUPERVISOR_START_FAILED"})
+    return status(job)
+
+
+def process_identity(pid):
+    stat = (Path("/proc") / str(pid) / "stat").read_text()
+    return {
+        "pid": pid,
+        "process_start_time": int(stat.rsplit(")", 1)[1].split()[19]),
+        "host_boot_id": Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
+    }
+
+
+def group_signal(process, identity, sig):
+    if identity is None:
+        process.send_signal(sig)
+        return
+    try:
+        if process_identity(process.pid) == identity:
+            os.killpg(process.pid, sig)
+    except FileNotFoundError:
+        pass
+    except ProcessLookupError:
+        pass
+
+
+def msa_worker(job):
+    from boltz.data.msa.mmseqs2 import run_mmseqs2
+
+    request = read(job / "request.json")
+    sequence = (job / "sequence.txt").read_text(encoding="ascii").strip()
+    if not re.fullmatch("[ACDEFGHIKLMNPQRSTVWY]{1,20000}", sequence):
+        raise ValueError("M3_INVALID_MSA_SEQUENCE")
+    if request.get("msa_mode") != "STAGE0_FREEZE_EXTERNAL" or request.get("external_msa_disclosed") is not True:
+        raise ValueError("M3_EXTERNAL_MSA_NOT_APPROVED")
+    if not hasattr(tarfile, "data_filter"):
+        raise ValueError("M3_REMOTE_SAFE_ARCHIVE_SUPPORT_REQUIRED")
+    tarfile.TarFile.extraction_filter = staticmethod(tarfile.data_filter)
+    matches = run_mmseqs2(sequence, prefix=str(job / "msa_work"), use_pairing=False, host_url=MSA_SERVER)
+    lines = matches[0].replace("\x00", "").splitlines()
+    rows = [row.strip() for row in lines if row.strip() and not row.startswith(">")]
+    if not rows or rows[0] != sequence:
+        raise ValueError("M3_MSA_QUERY_MISMATCH")
+    (job / "results").mkdir()
+    with (job / "results/window.csv").open("x", encoding="ascii", newline="") as output:
+        writer = csv.writer(output)
+        writer.writerow(("key", "sequence"))
+        writer.writerows((-1, row) for row in rows)
+
+
+def execution(job, request):
+    if importlib.metadata.version("boltz") != BOLTZ_VERSION:
+        raise ValueError("M3_REMOTE_BOLTZ_VERSION_MISMATCH")
+    if request["kind"] == "MSA_FREEZE":
+        entry = "from pathlib import Path; import runpy,sys; runpy.run_path(sys.argv[1])['msa_worker'](Path(sys.argv[2]))"
+        return [sys.executable, "-I", "-c", entry, str(Path(__file__).resolve()), str(job)]
+    if request.get("protocol") != "STANDARD":
+        raise ValueError("M3_D2_VERIFIED_RUNNER_REQUIRED")
+    config = read(job / "prediction_config.json")
+    manifest = read(job / "manifest.json")
+    for name, expected in manifest["member_hashes"].items():
+        if Path(name).name != name or file_hash(job / name) != expected:
+            raise ValueError("M3_REMOTE_INPUT_DIGEST_MISMATCH")
+    if manifest.get("protocol") != "STANDARD" or manifest.get("seed") != request.get("seed"):
+        raise ValueError("M3_REMOTE_INPUT_MANIFEST_MISMATCH")
+    document = read(job / "input.yaml")
+    msa = document["sequences"][0]["protein"]["msa"]
+    pinned_msa = request.get("frozen_msa_sha256")
+    if pinned_msa:
+        if msa not in {"msa.a3m", "msa.csv"} or file_hash(job / msa) != pinned_msa:
+            raise ValueError("M3_REMOTE_MSA_DIGEST_MISMATCH")
+    elif msa != "empty" or request.get("msa_mode") != "SINGLE_SEQUENCE":
+        raise ValueError("M3_FROZEN_MSA_REQUIRED")
+    argv = [sys.executable, "-m", "boltz.main", "predict", "input.yaml", "--model", "boltz2",
+            "--seed", str(request["seed"]), "--out_dir", "results"]
+    options = {"recycling": "--recycling_steps", "sampling": "--sampling_steps", "samples": "--diffusion_samples",
+               "affinity_sampling": "--sampling_steps_affinity", "affinity_samples": "--diffusion_samples_affinity"}
+    for name, flag in options.items():
+        value = config[name]
+        if type(value) is not int or not 1 <= value <= 1000:
+            raise ValueError("M3_REMOTE_PREDICTION_CONFIG_INVALID")
+        argv.extend((flag, str(value)))
+    for key, flag in (("potentials", "--use_potentials"), ("mw_correction", "--affinity_mw_correction")):
+        if config.get(key) is True:
+            argv.append(flag)
+    return argv
+
+
+def run_worker(job_dir, command_factory=execution):
+    job = Path(job_dir)
+    current = status(job)
+    request = read(job / "request.json")
+    process = None
+    process_info = None
+    try:
+        if time.time() >= current["deadline_epoch"] or (job / "cancel.request").exists():
+            save(job / "job_state.json", {**current, "status": "CANCELLED"})
+            return
+        command = command_factory(job, request)
+        with (job / "execution.log").open("ab") as log:
+            process = subprocess.Popen(
+                command, stdin=subprocess.DEVNULL, stdout=log, stderr=log, cwd=job,
+                start_new_session=True,
+            )
+        if sys.platform.startswith("linux") and process.poll() is None:
+            try:
+                process_info = process_identity(process.pid)
+            except FileNotFoundError:
+                pass
+        current.update(process_info or {"pid": process.pid}, status="RUNNING")
+        save(job / "job_state.json", current)
+        while process.poll() is None:
+            cancelled = (job / "cancel.request").exists()
+            overdue = time.time() >= current["deadline_epoch"]
+            if cancelled or overdue:
+                group_signal(process, process_info, signal.SIGTERM)
+                try:
+                    process.wait(timeout=8)
+                except subprocess.TimeoutExpired:
+                    group_signal(process, process_info, signal.SIGKILL)
+                    process.wait(timeout=8)
+                reason = "M3_REMOTE_CANCELLED" if cancelled else "M3_REMOTE_RUNTIME_LIMIT"
+                save(job / "job_state.json", {**current, "status": "CANCELLED", "error_code": reason})
+                return
+            time.sleep(0.25)
+        succeeded = process.returncode == 0
+        save(job / "job_state.json", {**current, "status": "COMPLETED" if succeeded else "FAILED",
+                                      "error_code": None if succeeded else "M3_REMOTE_PROCESS_FAILED"})
+    except Exception as exc:
+        if process is not None and process.poll() is None:
+            group_signal(process, process_info, getattr(signal, "SIGKILL", signal.SIGTERM))
+        message = str(exc)
+        safe = message if re.fullmatch("M3_[A-Z0-9_]+", message) else "M3_REMOTE_SUPERVISOR_FAILED"
+        save(job / "job_state.json", {**current, "status": "FAILED", "error_code": safe})
+
+
+def file_hash(path):
+    with path.open("rb") as stream:
+        h = hashlib.sha256()
+        for block in iter(lambda: stream.read(1024**2), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def pack(job):
+    current = status(job)
+    if current["status"] != "COMPLETED":
+        raise ValueError("M3_REMOTE_RESULT_NOT_READY")
+    result = job / "results"
+    if not result.is_dir() or result.resolve() != result:
+        raise ValueError("M3_REMOTE_RESULT_PATH_INVALID")
+    members = {}
+    total = 0
+    packed = job / "result.zip"
+    temporary = job / ("." + uuid4().hex + ".zip")
+    try:
+        with ZipFile(temporary, "x") as archive:
+            for path in sorted(result.rglob("*")):
+                if path.resolve() != path:
+                    raise ValueError("M3_REMOTE_RESULT_PATH_INVALID")
+                if path.is_file():
+                    total += path.stat().st_size
+                    if total > MAX_RESULT_BYTES:
+                        raise ValueError("M3_REMOTE_RESULT_TOO_LARGE")
+                    name = path.relative_to(result).as_posix()
+                    archive.write(path, name)
+                    members[name] = file_hash(path)
+            if not members or "m3-result-manifest.json" in members:
+                raise ValueError("M3_REMOTE_RESULT_EMPTY")
+            archive.writestr("m3-result-manifest.json", json.dumps({
+                "attempt_id": current["attempt_id"], "job_id": job.name, "members": members,
+            }, sort_keys=True))
+        os.replace(temporary, packed)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return {"status": "PACKED", "sha256": file_hash(packed), "bytes": packed.stat().st_size}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    actions = parser.add_subparsers(dest="command", required=True)
+    actions.add_parser("probe")
+    bootstrap = actions.add_parser("bootstrap")
+    bootstrap.add_argument("--approved", action="store_true")
+    for command in ("submit", "status", "cancel", "pack"):
+        action = actions.add_parser(command)
+        action.add_argument("job", type=Path)
+        if command == "submit":
+            action.add_argument("--attempt-id", required=True)
+            action.add_argument("--max-runtime-sec", type=int, required=True)
+    args = parser.parse_args()
+    if args.command == "probe":
+        response = probe()
+    elif args.command == "bootstrap":
+        if not args.approved:
+            raise ValueError("M3_BOOTSTRAP_APPROVAL_REQUIRED")
+        subprocess.run([sys.executable, "-m", "pip", "install", f"boltz=={BOLTZ_VERSION}"],
+                       stdout=sys.stderr, check=True, timeout=900)
+        response = probe()
+    else:
+        check_job(args.job)
+        if args.command == "submit":
+            response = submit(args.job, args.attempt_id, args.max_runtime_sec)
+        elif args.command == "pack":
+            response = pack(args.job)
+        else:
+            response = status(args.job)
+            if args.command == "cancel" and response["status"] not in TERMINAL | {"NOT_SUBMITTED"}:
+                (args.job / "cancel.request").touch()
+    print(json.dumps(response))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        message = str(error)
+        print(json.dumps({"status": "ERROR", "error_code": (
+            message if re.fullmatch("M3_[A-Z0-9_]+", message) else "M3_REMOTE_REQUEST_FAILED"
+        )}))
+        sys.exit(2)

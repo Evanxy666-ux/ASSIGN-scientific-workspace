@@ -9,6 +9,7 @@ import {StudyDirectory,recordVisit} from './study-directory';
 import {Activity} from './activity';
 import ScienceWorkspace from './science-workspace';
 import UnifiedAssistant from './unified-assistant';
+import {CloudServerPanel} from './cloud-server-panel';
 
 type Study = {id:string; name:string; display_name?:string; target_accession:string; created_at?:string;species?:string;target_name?:string;objective?:string;archived?:boolean;study_purpose?:'QA_DEMO'|'RESEARCH'|'UNCLASSIFIED';accepted_derivative_count?:number};
 type Capability = {id:string; status:string; version?:string|null; reason?:string|null; verified?:boolean};
@@ -149,7 +150,7 @@ export default function Workspace({view}:{view:View}){
     failure!=null?<p role="alert" className="error">{explain(failure,en)} <button onClick={()=>void refresh()}>{t('重新载入','Reload')}</button></p>:
     busy?<p role="status">{t('正在读取本地研究…','Loading local research…')}</p>:
     selected&&!study?<section className="panel" role="alert">{t('未找到当前研究。','Study not found.')} <a href="/research">{t('返回研究列表','Back to studies')}</a></section>:
-    toolsView?guardScope(<section>{capError!=null?<p role="alert">{explain(capError,en)} <button onClick={()=>void refresh()}>{t('刷新','Reload')}</button></p>:caps.length===0?<p role="status">{t('正在检查本地工具…','Checking local tools…')}</p>:caps.map(cap=><article key={cap.id} className="row"><div><strong>{capabilityName(cap.id,en)}</strong>{cap.reason&&<small>{capabilityReason(cap,en)}</small>}</div><div className="end"><span>{statusName(cap.status,en)}</span>{cap.version&&<small>{cap.version}</small>}</div></article>)}</section>):
+    toolsView?guardScope(<section><CloudServerPanel en={en}/>{capError!=null?<p role="alert">{explain(capError,en)} <button onClick={()=>void refresh()}>{t('刷新','Reload')}</button></p>:caps.length===0?<p role="status">{t('正在检查本地工具…','Checking local tools…')}</p>:caps.map(cap=><article key={cap.id} className="row"><div><strong>{capabilityName(cap.id,en)}</strong>{cap.reason&&<small>{capabilityReason(cap,en)}</small>}</div><div className="end"><span>{statusName(cap.status,en)}</span>{cap.version&&<small>{cap.version}</small>}</div></article>)}</section>):
     showForm?<section className="panel"><h2>{t('新建研究','Create study')}</h2><form onSubmit={e=>void create(e)}><fieldset disabled={posting}>
       <label>{t('研究名称','Study name')}<input autoFocus required maxLength={160} value={name} onChange={e=>{setName(e.target.value);setDuplicates([]);}}/></label>
       <label>{t('靶点蛋白编号','Target accession')}<input required maxLength={40} pattern="[A-Za-z0-9_\-]+" value={target} placeholder="UniProt accession" onChange={e=>{setTarget(e.target.value);setDuplicates([]);}}/></label>

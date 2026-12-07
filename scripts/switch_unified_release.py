@@ -68,7 +68,7 @@ def install_route(route, restart, check_target):
     check_target(target)
     return {"pointer_switch_ms": pointer_switch_ms, "ready_probe_ms": ms(start)}
 
-def operation(mode,staged,*,prepare=prepare_evidence,restart=launch):
+def operation(mode,staged,*,prepare=prepare_evidence,restart=launch,after_drain=None):
     s=read(staged);proof=prepare(s,staged)
     route=choose_route(mode,staged.parent,s,POINTER)
     src,dst,origin,end,_target=route
@@ -102,6 +102,8 @@ def operation(mode,staged,*,prepare=prepare_evidence,restart=launch):
                 rec=D/"runtime/service"/(role+".json")
                 require(Path(read(rec)["repo"]).resolve()==(D/"releases"/s[src]).resolve(),"stale role record owner changed")
                 shutil.copy2(rec,op/(role+".json"))
+            if mode == "publish" and after_drain is not None:
+                report["additive_extension"] = after_drain(c)
             c.commit()
         report.update(install_route(route,restart,lambda target:attest(target,s[dst+"_manifest"])))
         with db() as c:

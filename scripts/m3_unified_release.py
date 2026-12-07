@@ -204,11 +204,28 @@ def switch_release(mode, candidate_path, lease):
                 env=settings, check=True, timeout=80, stdout=subprocess.DEVNULL,
             )
 
+    def apply_m3_extension(connection):
+        # The active service is fenced and stopped. This operation is additive
+        # and shares the drain transaction, so a failed migration rolls back.
+        from importlib.util import module_from_spec, spec_from_file_location
+        from psycopg.rows import dict_row
+        source = CHECKOUT / "skill_agent_phase1_2/backend/extension_migrations.py"
+        spec = spec_from_file_location("skill_agent_phase1_2.backend._m3_release_extension", source)
+        module = module_from_spec(spec)
+        spec.loader.exec_module(module)
+        original = connection.row_factory
+        connection.row_factory = dict_row
+        try:
+            return module.verify_or_apply_m3(connection)
+        finally:
+            connection.row_factory = original
+
     with CUTOVER_LOCK.open("a+b") as lock:
         lock.seek(0)
         msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
         try:
-            switch.operation(mode, staged, prepare=verify, restart=restart)
+            switch.operation(mode, staged, prepare=verify, restart=restart,
+                             after_drain=apply_m3_extension if candidate["stage"] == "PHASE_B" else None)
         finally:
             lock.seek(0)
             msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)

@@ -4,6 +4,7 @@ from ctypes import wintypes
 from datetime import datetime, timezone
 import json
 import os
+import re
 from pathlib import Path
 import stat
 import tempfile
@@ -71,7 +72,12 @@ def _direct_path(path):
 
 
 class DPAPIVault:
-    def __init__(self, root):
+    def __init__(self, root, *, filename="deepseek-api-key.dpapi"):
+        if filename != "deepseek-api-key.dpapi" and not re.fullmatch(
+            r"cloud-profile-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.dpapi",
+            filename,
+        ):
+            raise VaultError("INVALID_SECRET_FILENAME")
         self.root = Path(root)
         if (
             not self.root.is_absolute()
@@ -80,7 +86,7 @@ class DPAPIVault:
             or ".." in self.root.parts
         ):
             raise VaultError("LOCAL_ABSOLUTE_SECRET_ROOT_REQUIRED")
-        self.path = self.root / "deepseek-api-key.dpapi"
+        self.path = self.root / filename
 
     def read(self):
         try:

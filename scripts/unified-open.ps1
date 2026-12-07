@@ -29,6 +29,7 @@ $runtime=Join-Path $root 'runtime'
 $secretRoot=Join-Path $runtime 'secrets'
 Assert-UnifiedPath $secretRoot
 $env:ASSIGN_SECRETS_ROOT=$secretRoot
+$env:ASSIGN_ENABLE_M3_CLOUD='1'
 $journal=Join-Path $runtime 'service'
 Assert-UnifiedPath $journal
 [IO.Directory]::CreateDirectory($journal)|Out-Null
@@ -99,7 +100,7 @@ function EnsureRole([string]$Role,[int]$number) {
         $launch=Join-Path $PSScriptRoot 'preview.ps1'
         $params=@('-NoProfile','-ExecutionPolicy','RemoteSigned','-File',('"' + $launch + '"'),'-Action',$Role,
                   '-DatabaseUrl',"postgresql://${AppRole}@127.0.0.1:${DatabasePort}/${DatabaseName}",
-                  '-WorkspaceRoot',('"' + $root + '"'),'-Python',('"' + (Join-Path $root 'environments/platform/Scripts/python.exe') + '"'),
+                  '-WorkspaceRoot',('"' + $root + '"'),'-Python',('"' + (Join-Path $root 'environments/platform-m3/Scripts/python.exe') + '"'),
                   '-RdkitPython',('"' + (Join-Path $root 'environments/chemistry/Scripts/python.exe') + '"'),
                   '-WebPort',[string]$WebPort,'-ApiPort',[string]$ApiPort)
         $stamp=[DateTime]::UtcNow.ToString('yyyyMMddHHmmssfff')

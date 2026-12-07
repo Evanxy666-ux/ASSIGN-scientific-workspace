@@ -29,12 +29,14 @@ WRITES={"recover_interrupted_registration","ensure_heavy_atom_distance_compariso
 SELECTOR="choose_study_action"
 CLAIMS={"type":"array","items":{"type":"string"}}
 FIELDS={
+    "create_cloud_boltz_plan_card":{"target":STR},
     "recover_interrupted_registration":{"target":STR},
     "ensure_heavy_atom_distance_comparison":{"target":STR,"method":{"type":"string","enum":["HEAVY_ATOM_DISTANCE"]},"threshold":{"type":"number"}},
     "finish":{"claims":CLAIMS,"limitations":CLAIMS,"next_step":STR},
 }
 DESCRIPTION={
     **data.READ_TOOLS,
+    **data.M3_TOOLS,
     "read_saved_reports":"Read only frozen binding-prediction report snapshots. Other report categories are counted in study progress.",
     "recover_interrupted_registration":"Restore one observed job with a verified local terminal result.",
     "ensure_heavy_atom_distance_comparison":"Reuse, derive, or create one qualified local distance comparison. Threshold in angstrom.",
@@ -105,11 +107,15 @@ def request_body(state):
     for obs in state["actual_observations"]:
         if obs.get("origin")=="platform_after_model_action" and obs.get("tool")=="readback":
             already_read.clear()
-        elif obs.get("tool") in data.READ_TOOLS:
+        elif obs.get("tool") in data.READ_TOOLS or obs.get("tool") in data.M3_TOOLS:
             already_read.add(obs["tool"])
     options=[name for name in data.READ_TOOLS if name not in already_read]
     action=state.get("action_audit") or {}
     offers=targets(state)
+    if state.get("platform_preload", {}).get("m3_cloud") and re.search(r"云|boltz|预测|构建体|cloud", state["objective"], re.I):
+        for name in data.M3_TOOLS:
+            if name not in already_read and (name != "create_cloud_boltz_plan_card" or any("cloud_profile" in target for target in offers.values())):
+                options.append(name)
     if state["allow_local_action"] and not state["side_effects_used"]:
         if any("job_id" in t for t in offers.values()):
             options.append("recover_interrupted_registration")

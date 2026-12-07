@@ -1,4 +1,6 @@
 """Study-scoped observations and binding catalogs for the local scientific assistant."""
+import re
+import os
 import json
 from uuid import UUID
 from urllib.parse import urlencode, urlsplit, parse_qs
@@ -12,6 +14,14 @@ from .cpu_storage import get_blob
 from . import m2_analysis_jobs as jobs, m22_native_analysis as native
 from . import m2_prediction_results as predictions
 from ..scientific.contracts import digest
+
+M3_TOOLS = {
+    "inspect_cloud_servers": "Check verified cloud readiness without connecting or exposing server addresses.",
+    "propose_construct_window": "Read registered construct ranges and explicitly matched molecule options for a draft.",
+    "create_cloud_boltz_plan_card": "Save a draft from a cloud option already observed. Never dispatch a job.",
+    "inspect_cloud_boltz_plan": "Read this study's saved cloud plan and job statuses without starting work.",
+}
+
 
 READ_TOOLS = {
     "inspect_study_progress": "Read registered study stages and counts; missing data alone does not establish a failure.",
@@ -37,7 +47,54 @@ def preload(c, rid):
     row=research_management.lookup(c,rid)
     _,counts=evidence.inventory(c,rid)
     return {"origin":"preload","citable":False,"name":row.get("display_name") or row.get("name"),
-            "target":row["target_accession"],"species":row.get("species"),"counts":counts}
+            "target":row["target_accession"],"species":row.get("species"),"counts":counts,
+            "m3_cloud":os.environ.get("ASSIGN_ENABLE_M3_CLOUD") == "1"}
+
+
+def cloud_observation(db, rid, aid, name, state, args):
+    from .m3_cloud_jobs import PlanInput, create_plan, evidence_targets
+    from . import unified_assistant_decision
+
+    href = study_page(rid, "research-agent")
+    targets = []
+    with db.transaction() as conn:
+        servers = conn.execute("""SELECT id,name FROM m3_cloud_server_profile
+            WHERE host_key_fingerprint IS NOT NULL AND last_probe_json->>'status'='READY'
+            ORDER BY is_default DESC,created_at,id LIMIT 3""").fetchall()
+        if name == "inspect_cloud_servers":
+            line = "当前无已固定指纹并通过环境检查的云服务器。" if not servers else f"当前有 {len(servers)} 台已检验云服务器可用于方案草拟。"
+        elif name == "propose_construct_window":
+            identities = evidence_targets(conn, rid)
+            objective = state["objective"].casefold()
+            molecules = [row for row in identities["molecules"]
+                         if row["id"].casefold() in objective or (row.get("name") and row["name"].casefold() in objective)]
+            windows = [c for c in identities["constructs"] if c["positions"]]
+            requested = re.search(r"(\d+)\s*(?:[-–—]|\.\.|至)\s*(\d+)", objective)
+            if requested:
+                start, end = map(int, requested.groups())
+                windows = [c for c in windows if c["positions"][0] == start and c["positions"][-1] == end]
+            if len(molecules) == 1 and len(windows) == 1 and servers:
+                window = windows[0]
+                targets = [{"cloud_profile": str(row["id"]), "cloud_molecule": molecules[0]["id"],
+                            "cloud_construct": str(window["id"]),
+                            "label": f"{identities['target_accession']} {window['positions'][0]}–{window['positions'][-1]} / {molecules[0]['name']}"}
+                           for row in servers[:1]]
+            line = "已登记的构建体与分子可以生成待审批方案。" if targets else "需要先确认唯一分子、已登记构建体窗口和已检验云服务器。"
+        elif name == "create_cloud_boltz_plan_card":
+            selected = unified_assistant_decision.targets(state).get(args.get("target"), {})
+            if not {"cloud_profile", "cloud_molecule", "cloud_construct"} <= set(selected):
+                line = "没有已观察且可唯一绑定的分子、窗口和服务器，已停止草拟。"
+            else:
+                plan = create_plan(conn, rid, PlanInput(profile_id=selected["cloud_profile"],
+                    construct_id=selected["cloud_construct"], molecule_ids=[selected["cloud_molecule"]], seeds=[17],
+                    msa_mode="STAGE0_FREEZE_EXTERNAL", external_msa_disclosed=True), assistant_run_id=aid)
+                line = ("已找到满足当前输入的登记结果。" if plan["status"] == "REUSED"
+                        else "已保存待人工审批的云端方案，尚未提交计算。")
+        else:
+            plans = conn.execute("SELECT status,count(*) AS n FROM m3_cloud_boltz_plan WHERE study_id=%s GROUP BY status",
+                                 (rid,)).fetchall()
+            line = "未找到本研究已登记云端方案。" if not plans else "本研究方案状态 " + " / ".join(f"{row['status']} {row['n']}" for row in plans)
+    return {"tool":name,"origin":"model","targets":targets,"evidence":[fact("云端 Boltz-2",line,href,{"study":str(rid),"tool":name})]}
 
 
 def pose_catalog(c, rid):

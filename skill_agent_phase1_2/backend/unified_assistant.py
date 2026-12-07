@@ -209,7 +209,8 @@ class Runner:
                         continue
                 if name in decision.WRITES:self.local_action(rid,aid,name,args,target)
                 else:
-                    result=tools.observed(self.db,rid,name)
+                    result = (tools.cloud_observation(self.db, rid, aid, name, st, args)
+                              if name in tools.M3_TOOLS else tools.observed(self.db, rid, name))
                     with self.db.transaction() as c:
                         st=load(c,rid,aid,True)
                         if self.stopped(c,st):return

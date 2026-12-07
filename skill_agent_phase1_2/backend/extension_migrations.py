@@ -13,9 +13,9 @@ TABLES = ("assign_extension_migrations","assistant_run","cny_provider_ledger","c
 RECEIPT_SHA = "4565c7ea23e48734e95e18a76fd0d1c553c50d75636c08f8a5381232597bc5fb"
 
 
-def fingerprint(conn):
+def fingerprint(conn, tables=TABLES):
     """Hash actual names, types, order, defaults, checks, FK targets and indexes."""
-    params=(list(TABLES),)
+    params=(list(tables),)
     queries=[
         """SELECT c.relname,a.attname,a.attnum,format_type(a.atttypid,a.atttypmod) AS type,
             a.attnotnull,a.attidentity,pg_get_expr(d.adbin,d.adrelid) AS default_expr
@@ -151,6 +151,33 @@ def verify_or_apply(conn, *, verify_only=False):
             "alembic_version":rev[0]["version_num"],"budget":ledger.summary(conn)}
 
 
+M3_VERSION = "ext_0002_m3_cloud_profiles_and_boltz_jobs"
+M3_TABLES = ("m3_cloud_server_profile", "m3_cloud_boltz_plan", "m3_cloud_boltz_job")
+
+
+def verify_or_apply_m3(conn, *, verify_only=False):
+    conn.execute("SET LOCAL search_path TO public, pg_catalog")
+    conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (M3_VERSION,))
+    if [row["version_num"] for row in conn.execute("SELECT version_num FROM alembic_version").fetchall()] != ["0034_research_management"]:
+        raise RuntimeError("M3_BASE_REVISION_MISMATCH")
+    raw = (FILES / (M3_VERSION + ".sql")).read_bytes().replace(b"\r\n", b"\n")
+    sha = hashlib.sha256(raw).hexdigest()
+    row = conn.execute("SELECT script_sha256,schema_fingerprint FROM assign_extension_migrations WHERE version=%s",
+                       (M3_VERSION,)).fetchone()
+    if row is None:
+        if verify_only:
+            raise RuntimeError("M3_EXTENSION_REQUIRED")
+        conn.execute(raw.decode("utf-8"), prepare=False)
+        current = fingerprint(conn, M3_TABLES)
+        conn.execute("INSERT INTO assign_extension_migrations(version,script_sha256,schema_fingerprint) VALUES(%s,%s,%s)",
+                     (M3_VERSION, sha, current))
+        return {"version": M3_VERSION, "applied": True, "schema_fingerprint": current}
+    current = fingerprint(conn, M3_TABLES)
+    if row["script_sha256"] != sha or row["schema_fingerprint"] != current:
+        raise RuntimeError("M3_EXTENSION_SCHEMA_DRIFT")
+    return {"version": M3_VERSION, "applied": False, "schema_fingerprint": current}
+
+
 def main():
     import argparse
     import psycopg
@@ -160,6 +187,7 @@ def main():
     action=parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--apply",action="store_true")
     action.add_argument("--check",action="store_true")
+    parser.add_argument("--m3", action="store_true", help="Use the independently versioned M3 extension")
     parser.add_argument("--port",type=int,required=True)
     parser.add_argument("--database",required=True)
     parser.add_argument("--user",required=True)
@@ -168,7 +196,8 @@ def main():
                          row_factory=dict_row,connect_timeout=5) as conn:
         if args.check:
             conn.execute("SET TRANSACTION READ ONLY")
-        result=verify_or_apply(conn,verify_only=args.check)
+        operation = verify_or_apply_m3 if args.m3 else verify_or_apply
+        result=operation(conn,verify_only=args.check)
     print(json.dumps(result,ensure_ascii=False,sort_keys=True))
 
 

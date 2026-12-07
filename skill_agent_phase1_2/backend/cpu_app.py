@@ -89,6 +89,9 @@ def create_app(settings=None):
             from .extension_migrations import verify_or_apply
             with db.transaction() as conn:
                 verify_or_apply(conn, verify_only=True)
+                if application.state.m3_cloud:
+                    from .extension_migrations import verify_or_apply_m3
+                    verify_or_apply_m3(conn, verify_only=True)
             await asyncio.to_thread(assistant_runner.recover_interrupted)
             await asyncio.to_thread(cpu_syncraft_generation.reconcile_orphaned_dispatches, db)
         if application.state.unified_assistant or not application.state.reviewed_agent:
@@ -109,6 +112,7 @@ def create_app(settings=None):
             import logging
             logging.getLogger(__name__).warning("Discovery recovery waiting for local database")
         timer = asyncio.create_task(expire_keys())
+        cloud_schedule = asyncio.create_task(cloud_worker.run()) if cloud_worker else None
         recovery = (asyncio.create_task(recover_discoveries())
                     if (application.state.unified_assistant or not application.state.reviewed_agent) and m22_release_controls.may_resume_discovery() else None)
         try:
@@ -118,6 +122,10 @@ def create_app(settings=None):
                 recovery.cancel()
                 with suppress(asyncio.CancelledError):
                     await recovery
+            if cloud_schedule:
+                cloud_schedule.cancel()
+                with suppress(asyncio.CancelledError):
+                    await cloud_schedule
             timer.cancel()
             with suppress(asyncio.CancelledError):
                 await timer
@@ -173,6 +181,13 @@ def create_app(settings=None):
     app.include_router(case_library.router())
     app.include_router(cpu_byok.router(vault, db))
     app.include_router(cpu_syncraft_generation.router(db, vault))
+    app.state.m3_cloud = app.state.unified_assistant and os.environ.get("ASSIGN_ENABLE_M3_CLOUD") == "1"
+    cloud_worker = None
+    if app.state.m3_cloud:
+        from . import m3_cloud_jobs, m3_cloud_profiles
+        app.include_router(m3_cloud_profiles.router(db))
+        app.include_router(m3_cloud_jobs.router(db))
+        cloud_worker = m3_cloud_jobs.CloudWorker(db)
     app.add_middleware(LocalBoundary)
     app.add_middleware(BodyLimit)
 
@@ -181,6 +196,8 @@ def create_app(settings=None):
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request, exc):
+        if "/api/v1/m3/" in request.url.path or "/cpu/m3/" in request.url.path:
+            return JSONResponse({"detail": "M3_INPUT_INVALID"}, status_code=422)
         if "/cpu/assistant/" in request.url.path:
             return JSONResponse({"detail": "ASSISTANT_INVALID_INPUT"}, status_code=422)
         if (request.url.path.startswith("/api/v1/providers/deepseek/") or

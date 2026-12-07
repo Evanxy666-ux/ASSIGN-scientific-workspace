@@ -10,6 +10,7 @@ import {BindingOutputs} from './binding-outputs';
 import {BindingOverview,seedEstimateLabel} from './binding-overview';
 import {BindingOptimization} from './binding-optimization';
 import {BindingJobs} from './binding-jobs';
+import {CloudBoltzPlanCard} from './cloud-boltz-plan-card';
 import {useBindingPreference} from './binding-preferences';
 import './binding-ui.css';
 
@@ -177,6 +178,7 @@ export function BindingWorkspace({base,study,t,en}:{base:string;study:string;t:T
     <details className="bp-operation"><summary>{t('准备和下载预测输入','Prepare and download prediction inputs')}</summary>
       <BindingPackages base={base} study={study} registryRevision={data.assets.molecules.length+data.predictions.runs.length} t={t} en={en}/>
     </details></div>
+    <CloudBoltzPlanCard study={study} en={en}/>
     <BindingJobs base={base} t={t} en={en} runs={data?.predictions.runs||[]}/>
     <section className="bp-card"><h2>{t('已登记预测任务','Registered prediction runs')} · {data.predictions.runs.length}</h2>
       {data.predictions.runs.length?<ResultRows values={{runs:data.predictions.runs}} t={t}/>:<p>{t('尚无已登记的预测任务。','No registered prediction runs.')}</p>}

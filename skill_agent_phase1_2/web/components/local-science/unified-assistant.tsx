@@ -3,6 +3,7 @@ import {useEffect,useRef,useState} from 'react';
 import {ApiError,explain,get,post} from './api-client';
 import {BudgetLine,CredentialLabel,type Budget,type CredentialStatus} from './assistant-budget';
 import {EvidenceLinks} from './evidence-links';
+import {CloudBoltzPlanCard} from './cloud-boltz-plan-card';
 import {scopedDate} from './navigation';
 
 export const starterQuestions=[
@@ -64,6 +65,7 @@ export default function UnifiedAssistant({study,en}:{study:string;en:boolean}){
  function sourceLink(e:Evidence){if(!visible)return null;return <EvidenceLinks key={e.href} studyId={study} runId={visible.id}
    agentKind="assistant" datasetVersion={visible.dataset_version} view={visible.is_archived_m23?'archive':'live'} source={e} en={en}/>;}
  return <div className="research-agent">
+  <CloudBoltzPlanCard study={study} en={en} compact/>
   <section className="panel"><h2>{t('本机 DeepSeek 密钥与预算','Local DeepSeek key and budget')}</h2>
     {credential?.configured&&<div className="actions">
       <CredentialLabel status={credential} en={en}/>
