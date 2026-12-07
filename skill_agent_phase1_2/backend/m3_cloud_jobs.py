@@ -310,7 +310,8 @@ def persist_result(conn, job, plan, construct, profile, raw):
     fresh.result_members(grant, files)
     preview = m2_prediction_results.validate(conn, job["study_id"], files, "boltz_native")
     fresh.reviewed_summary(conn, job["study_id"], grant, preview)
-    outcome = m2_prediction_results.commit(conn, job["study_id"], files, "boltz_native", preview)
+    outcome = m2_prediction_results.commit(conn, job["study_id"], files, "boltz_native", preview,
+                                           cloud_job_id=job["id"])
     if len(outcome["run_ids"]) != 1:
         raise ValueError("M3_RESULT_RUN_COUNT_MISMATCH")
     from . import m22_native_analysis
@@ -403,9 +404,12 @@ class CloudWorker:
                     with self.db.transaction() as conn:
                         state_row = conn.execute("SELECT * FROM m3_cloud_boltz_job WHERE id=%s FOR UPDATE", (job["id"],)).fetchone()
                         if state_row["status"] != "COMPLETED":
+                            artifact = put_blob(raw)
+                            conn.execute("""UPDATE m3_cloud_boltz_job SET status='COMMITTING',result_bundle_sha256=%s
+                                           WHERE id=%s""", (artifact, job["id"]))
                             persist_result(conn, state_row, plan, construct, profile, raw)
-                            conn.execute("""UPDATE m3_cloud_boltz_job SET status='COMPLETED',result_bundle_sha256=%s,
-                                           error_code=NULL,updated_at=now() WHERE id=%s""", (put_blob(raw), job["id"]))
+                            conn.execute("""UPDATE m3_cloud_boltz_job SET status='COMPLETED',
+                                           error_code=NULL,updated_at=now() WHERE id=%s""", (job["id"],))
                             finish_plan(conn, plan["id"])
                 else:
                     state = "CANCELLED" if state == "NOT_SUBMITTED" else state

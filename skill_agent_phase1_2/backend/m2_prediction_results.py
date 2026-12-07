@@ -361,7 +361,29 @@ def _existing_native(conn, rid, run):
     return None
 
 
-def commit(conn,rid,files,kind,preview):
+def _m3_output_custody(conn, rid, job_id, run):
+    # Internal entry from the pinned-SSH worker after integrity checking its
+    # archived result. Upload APIs never supply a cloud job ID.
+    job = conn.execute(
+        """SELECT j.*,p.approved_at,p.plan_sha256,p.approved_scope_json
+           FROM m3_cloud_boltz_job j JOIN m3_cloud_boltz_plan p ON p.id=j.plan_id
+           WHERE j.id=%s AND j.study_id=%s AND j.job_kind='PREDICTION' AND j.status='COMMITTING'
+           FOR UPDATE OF j""", (job_id,rid),
+    ).fetchone()
+    spec = run.get("registered_specification") or {}
+    require(job and job["approved_at"] and job["result_bundle_sha256"]
+            and digest(job["approved_scope_json"]) == job["plan_sha256"]
+            and run.get("adapter") == "BOLTZ_NATIVE_V1"
+            and job["package_sha256"] == spec.get("package_sha256")
+            and job["molecule_id"] == str(run.get("molecule_id"))
+            and str(job["approved_scope_json"]["construct_id"]) == str(run.get("construct_id"))
+            and job["seed"] == spec.get("requested_seed")
+            and run.get("poses"), "M3_CLOUD_OUTPUT_CUSTODY_REQUIRED")
+    return {"job_id": str(job["id"]), "attempt_id": str(job["attempt_id"]),
+            "result_bundle_sha256":job["result_bundle_sha256"], "approved_plan_sha256":job["plan_sha256"]}
+
+
+def commit(conn,rid,files,kind,preview,*,cloud_job_id=None):
     """Called inside the locked, revalidated intake transaction. Preserve source files once."""
     study=research_management.lookup(conn,rid)
     require(str(rid)==preview["research_id"] and kind==preview["kind"] and
@@ -384,6 +406,13 @@ def commit(conn,rid,files,kind,preview):
             existing = row["metadata"] if row else None
         if existing:
             stored.append(qualified_read(existing));continue
+        if cloud_job_id is not None:
+            require(kind == "boltz_native" and len(preview["runs"]) == 1, "M3_SINGLE_NATIVE_OUTPUT_REQUIRED")
+            r["m3_output_custody"] = _m3_output_custody(conn, rid, cloud_job_id, r)
+            if r.get("result_binding") == "INPUT_ONLY_OUTPUT_PROVENANCE_REQUIRED":
+                # Keeping the raw returned structure does not independently
+                # qualify affinity, verified seeds, PLIP, or scientific units.
+                r["result_binding"] = "M3_CLOUD_TRANSPORT_BOUND_OUTPUT"
         require(r.get("result_binding") != "INPUT_ONLY_OUTPUT_PROVENANCE_REQUIRED",
                 "NATIVE_MATCHING_EXECUTION_EVIDENCE_REQUIRED")
         if r["adapter"] == "BOLTZ_NATIVE_V1":
