@@ -62,6 +62,31 @@ def secret_for(profile):
     return record["key"]
 
 
+def lock_profile(conn, profile_id):
+    conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("M3_PROFILE_" + str(profile_id),))
+
+
+def retire_profile(conn, profile_id, *, delete):
+    lock_profile(conn, profile_id)
+    profile = profile_by_id(conn, profile_id)
+    histories = conn.execute(
+        """SELECT status FROM m3_cloud_boltz_plan WHERE server_profile_id=%s""", (profile_id,)
+    ).fetchall()
+    if any(row["status"] in {"APPROVED", "MSA_FREEZING", "RUNNING"} for row in histories):
+        raise HTTPException(409, "M3_CLOUD_SERVER_BUSY")
+    if delete and histories:
+        raise HTTPException(409, "M3_PROFILE_HAS_PLAN_HISTORY")
+    key_vault(profile["secret_ref"]).clear()
+    if delete:
+        conn.execute("DELETE FROM m3_cloud_server_profile WHERE id=%s", (profile_id,))
+    else:
+        conn.execute(
+            """UPDATE m3_cloud_server_profile SET last_probe_json=NULL, last_probed_at=NULL,
+               profile_revision=profile_revision+1, updated_at=now() WHERE id=%s""", (profile_id,)
+        )
+    return {"status": "DELETED" if delete else "CREDENTIAL_CLEARED"}
+
+
 def profile_by_id(conn, profile_id):
     row = conn.execute("SELECT * FROM m3_cloud_server_profile WHERE id=%s", (profile_id,)).fetchone()
     if not row:
@@ -107,6 +132,16 @@ def router(db):
             raise HTTPException(503, "M3_LOCAL_VAULT_UNAVAILABLE") from None
         return view(row)
 
+    @api.delete("/{profile_id}")
+    def delete_profile(profile_id: UUID):
+        with db.transaction() as conn:
+            return retire_profile(conn, profile_id, delete=True)
+
+    @api.post("/{profile_id}/clear-credential")
+    def clear_credential(profile_id: UUID):
+        with db.transaction() as conn:
+            return retire_profile(conn, profile_id, delete=False)
+
     @api.get("/{profile_id}/host-key")
     async def get_fingerprint(profile_id: UUID):
         with db.transaction() as conn:
@@ -134,6 +169,10 @@ def router(db):
     @api.post("/{profile_id}/reset-trust")
     def reset(profile_id: UUID):
         with db.transaction() as conn:
+            lock_profile(conn, profile_id)
+            if conn.execute("""SELECT 1 FROM m3_cloud_boltz_plan WHERE server_profile_id=%s
+                               AND status IN ('APPROVED','MSA_FREEZING','RUNNING')""", (profile_id,)).fetchone():
+                raise HTTPException(409, "M3_CLOUD_SERVER_BUSY")
             profile_by_id(conn, profile_id)
             row = conn.execute(
                 """UPDATE m3_cloud_server_profile SET host_key_fingerprint=NULL, last_probe_json=NULL,

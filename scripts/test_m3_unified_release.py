@@ -169,3 +169,32 @@ def test_publish_restart_failure_reinstalls_known_baseline(tmp_path, monkeypatch
     assert pointer.read_bytes() == b"old launcher"
     report = json.loads(next(tmp_path.glob("publish-*/SWITCH.json")).read_bytes())
     assert report["status"] == "BLOCKED" and report["previous_service_restored"] is True
+
+
+def test_m3_extension_loads_only_the_reviewed_release_and_restores_connection(tmp_path, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from psycopg.rows import dict_row
+    import m3_unified_release as release
+
+    sha = "a" * 40
+    target = tmp_path / sha
+    package = target / "skill_agent_phase1_2"
+    backend = package / "backend"
+    backend.mkdir(parents=True)
+    scientific = package / "scientific"
+    scientific.mkdir()
+    (scientific / "contracts.py").write_text("ORIGIN = 'target release'\n",encoding="utf-8")
+    (backend / "extension_migrations.py").write_text(
+        "from ..scientific.contracts import ORIGIN\n"
+        "def verify_or_apply_m3(connection):\n"
+        "    return ORIGIN, connection.row_factory.__name__\n",encoding="utf-8")
+    old = object()
+    monkeypatch.setitem(sys.modules, "skill_agent_phase1_2.backend.extension_migrations", old)
+    monkeypatch.setattr(release, "git", lambda directory, *args: "" if args[0] == "status" else directory.name)
+    sentinel = object()
+    conn = SimpleNamespace(row_factory=sentinel)
+    assert release.apply_m3_extension(conn,target) == ("target release",dict_row.__name__)
+    assert conn.row_factory is sentinel
+    assert sys.modules["skill_agent_phase1_2.backend.extension_migrations"] is old
+    assert not any(name.startswith("_assign_m3_release_") for name in sys.modules)

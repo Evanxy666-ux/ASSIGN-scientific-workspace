@@ -41,6 +41,7 @@ CREATE TABLE m3_cloud_boltz_plan (
     status text NOT NULL CHECK (status IN ('PROPOSED','APPROVED','MSA_FREEZING','RUNNING','COMPLETED','PARTIAL','FAILED','CANCELLED')),
     plan_sha256 text NOT NULL,
     approved_at timestamptz,
+    cancel_requested_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now()
 );
@@ -73,3 +74,4 @@ CREATE TABLE m3_cloud_boltz_job (
 CREATE INDEX idx_m3_job_plan ON m3_cloud_boltz_job (plan_id, created_at);
 CREATE INDEX idx_m3_job_active ON m3_cloud_boltz_job (server_profile_id, status);
 GRANT SELECT, INSERT, UPDATE ON m3_cloud_server_profile, m3_cloud_boltz_plan, m3_cloud_boltz_job TO assign_unified_app;
+GRANT DELETE ON m3_cloud_server_profile TO assign_unified_app;

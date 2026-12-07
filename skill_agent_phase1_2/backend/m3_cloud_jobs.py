@@ -11,13 +11,13 @@ from uuid import UUID, uuid4
 from zipfile import ZipFile
 
 from fastapi import APIRouter, HTTPException
-from pydantic import Field, StrictInt
+from pydantic import Field, StrictBool, StrictInt
 
 from ..scientific.contracts import digest
 from . import m2_packages, m2_prediction_results, m3_msa_vault
 from .cpu_storage import get_blob, put_blob
 from .db import json_value, serializable
-from .m3_cloud_profiles import CloudRoute, profile_by_id, secret_for
+from .m3_cloud_profiles import CloudRoute, lock_profile, profile_by_id, secret_for
 from .m3_ssh_client import RunnerTransport, connect
 from .models import StrictModel
 
@@ -53,6 +53,7 @@ class AlignmentRequest(StrictModel):
 
 class Approval(StrictModel):
     plan_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    confirm_external_msa: StrictBool = False
 
 
 def reject(code, status=422):
@@ -105,20 +106,20 @@ def create_plan(conn, rid, body, assistant_run_id=None):
     construct = next((row for row in constructs if str(row["id"]) == str(body.construct_id)), None)
     if construct is None or any(molecule not in registered for molecule in body.molecule_ids):
         reject("M3_REGISTERED_INPUT_REQUIRED")
-    profile = profile_by_id(conn, body.profile_id)
     found = existing_run(conn, rid, body.molecule_ids, body.construct_id, body.seeds, body.protocol)
     if len(found) == len(body.molecule_ids) * len(body.seeds):
         return {"status": "REUSED", "results": found}
+    lock_profile(conn, body.profile_id)
+    profile = profile_by_id(conn, body.profile_id)
     if not profile["host_key_fingerprint"] or (profile["last_probe_json"] or {}).get("status") != "READY":
         reject("M3_CONFIRMED_CLOUD_HOST_REQUIRED", 409)
     if body.protocol == "D2":
         reject("M3_D2_ORIGINALS_AND_LIVE_ATTESTATION_REQUIRED", 409)
-    if body.msa_mode == "STAGE0_FREEZE_EXTERNAL" and not body.external_msa_disclosed:
-        reject("M3_EXTERNAL_MSA_DISCLOSURE_REQUIRED")
     locked = m3_msa_vault.frozen_record(conn, rid, study["target_accession"], construct["sequence"])
     if body.msa_mode == "FROZEN_REUSE" and locked is None:
         reject("M3_FROZEN_MSA_REQUIRED", 409)
     msa_hash = locked[0]["msa_sha256"] if locked and body.msa_mode != "SINGLE_SEQUENCE" else None
+    msa_mode = "FROZEN_REUSE" if msa_hash else body.msa_mode
     positions = [n for n in construct["canonical_positions"] if n is not None]
     if not positions:
         reject("M3_CANONICAL_MAPPING_REQUIRED")
@@ -130,8 +131,9 @@ def create_plan(conn, rid, body, assistant_run_id=None):
         "mapping_sha256": digest(construct["canonical_positions"]),
         "canonical_start": min(positions), "canonical_end": max(positions), "length": len(construct["sequence"]),
         "molecules": {m: registered[m]["identity_hash"] for m in body.molecule_ids},
-        "seeds": sorted(body.seeds), "msa_mode": body.msa_mode,
-        "initial_msa_sha256": msa_hash, "external_msa_disclosed": body.external_msa_disclosed,
+        "seeds": sorted(body.seeds), "msa_mode": msa_mode,
+        "initial_msa_sha256": msa_hash,
+        "external_msa_recipient": "https://api.colabfold.com" if msa_mode == "STAGE0_FREEZE_EXTERNAL" else None,
         "max_job_runtime_sec": body.max_job_runtime_sec, "max_plan_runtime_sec": body.max_plan_runtime_sec,
         "model_cost": {"currency": "CNY", "prediction_dispatch_micro_cny": 0, "ledger_limit_cny": 100},
         "gpu_task_cap": len(body.seeds) * len(body.molecule_ids), "cloud_instance_user_shutdown_required": True,
@@ -145,8 +147,8 @@ def create_plan(conn, rid, body, assistant_run_id=None):
         (uuid4(), rid, assistant_run_id, body.profile_id, body.protocol, body.construct_id,
          json_value({k: scope[k] for k in ("target_accession", "sequence_sha256", "mapping_sha256",
                                              "canonical_start", "canonical_end", "length")}),
-         json_value(body.molecule_ids), json_value(scope["seeds"]), body.msa_mode, msa_hash,
-         body.external_msa_disclosed, body.max_job_runtime_sec, body.max_plan_runtime_sec,
+         json_value(body.molecule_ids), json_value(scope["seeds"]), msa_mode, msa_hash,
+         False, body.max_job_runtime_sec, body.max_plan_runtime_sec,
          json_value(scope), digest(scope)),
     ).fetchone()
     return serializable(row)
@@ -190,27 +192,47 @@ def enqueue_predictions(conn, plan, profile):
     conn.execute("UPDATE m3_cloud_boltz_plan SET status='RUNNING',updated_at=now() WHERE id=%s", (plan["id"],))
 
 
-def approve_plan(conn, rid, plan_id, sha):
+def approve_plan(conn, rid, plan_id, sha, *, confirm_external_msa=False):
     plan = plan_by_id(conn, rid, plan_id, lock=True)
     if sha != plan["plan_sha256"]:
         reject("M3_APPROVAL_SCOPE_MISMATCH", 409)
     if plan["status"] != "PROPOSED":
         return serializable(plan)
+    lock_profile(conn, plan["server_profile_id"])
     profile, _ = verify_scope(conn, plan)
-    conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",
-                 ("M3_PROFILE_" + str(profile["id"]),))
+    if (profile.get("last_probe_json") or {}).get("status") != "READY":
+        reject("M3_CONFIRMED_CLOUD_HOST_REQUIRED", 409)
+    external = plan["msa_mode"] == "STAGE0_FREEZE_EXTERNAL" and not plan["frozen_msa_sha256"]
+    if external and (not confirm_external_msa
+                     or plan["approved_scope_json"].get("external_msa_recipient") != "https://api.colabfold.com"):
+        reject("M3_EXTERNAL_MSA_DISCLOSURE_REQUIRED", 409)
     busy = conn.execute(
         "SELECT 1 FROM m3_cloud_boltz_plan WHERE server_profile_id=%s AND status=ANY(%s)",
         (profile["id"], list(ACTIVE_PLANS)),
     ).fetchone()
     if busy:
         reject("M3_CLOUD_SERVER_BUSY", 409)
-    conn.execute("UPDATE m3_cloud_boltz_plan SET approved_at=now(),status='APPROVED' WHERE id=%s", (plan["id"],))
-    if plan["msa_mode"] == "STAGE0_FREEZE_EXTERNAL" and not plan["frozen_msa_sha256"]:
+    conn.execute("""UPDATE m3_cloud_boltz_plan SET approved_at=now(),status='APPROVED',
+                    external_msa_disclosed=%s WHERE id=%s""", (external, plan["id"]))
+    if external:
         job_row(conn, plan, "MSA_FREEZE", "", 0, profile)
         conn.execute("UPDATE m3_cloud_boltz_plan SET status='MSA_FREEZING' WHERE id=%s", (plan["id"],))
     else:
         enqueue_predictions(conn, plan, profile)
+    return serializable(plan_by_id(conn, rid, plan_id))
+
+
+def cancel_plan(conn, rid, plan_id):
+    plan = plan_by_id(conn, rid, plan_id, lock=True)
+    if plan["status"] == "PROPOSED":
+        conn.execute("""UPDATE m3_cloud_boltz_plan SET status='CANCELLED',
+                        cancel_requested_at=now(),updated_at=now() WHERE id=%s""", (plan_id,))
+    elif plan["status"] in ACTIVE_PLANS:
+        conn.execute("""UPDATE m3_cloud_boltz_plan SET cancel_requested_at=COALESCE(cancel_requested_at,now()),
+                        updated_at=now() WHERE id=%s""", (plan_id,))
+        conn.execute("""UPDATE m3_cloud_boltz_job SET status='CANCELLED',error_code='M3_USER_CANCELLED',
+                        updated_at=now() WHERE plan_id=%s AND status='QUEUED'""", (plan_id,))
+        finish_plan(conn, plan_id)
     return serializable(plan_by_id(conn, rid, plan_id))
 
 
@@ -277,9 +299,15 @@ def finish_plan(conn, plan_id):
     states = [row["status"] for row in rows]
     if not states or any(state in ACTIVE_JOBS for state in states):
         return
-    status = "COMPLETED" if all(state == "COMPLETED" for state in states) else (
-        "PARTIAL" if "COMPLETED" in states else "FAILED"
-    )
+    plan = conn.execute("SELECT cancel_requested_at FROM m3_cloud_boltz_plan WHERE id=%s", (plan_id,)).fetchone()
+    if plan["cancel_requested_at"]:
+        count = conn.execute("""SELECT count(*) AS n FROM m3_cloud_boltz_job
+                                WHERE plan_id=%s AND status='COMPLETED' AND job_kind='PREDICTION'""", (plan_id,)).fetchone()["n"]
+        status = "PARTIAL" if count else "CANCELLED"
+    else:
+        status = "COMPLETED" if all(state == "COMPLETED" for state in states) else (
+            "PARTIAL" if "COMPLETED" in states else "FAILED"
+        )
     conn.execute("UPDATE m3_cloud_boltz_plan SET status=%s,updated_at=now() WHERE id=%s", (status, plan_id))
 
 
@@ -291,7 +319,9 @@ def persist_result(conn, job, plan, construct, profile, raw):
         plan["frozen_msa_sha256"] = alignment["msa_sha256"]
         conn.execute("UPDATE m3_cloud_boltz_plan SET frozen_msa_sha256=%s WHERE id=%s",
                      (alignment["msa_sha256"], plan["id"]))
-        enqueue_predictions(conn, plan, profile)
+        current = plan_by_id(conn, job["study_id"], plan["id"], lock=True)
+        if not current["cancel_requested_at"]:
+            enqueue_predictions(conn, plan, profile)
         return
     # Keep the whole result ZIP as an immutable artifact. The native intake
     # handles just its prediction files and the unchanged registered inputs.
@@ -363,8 +393,10 @@ class CloudWorker:
                 finish_plan(conn, plan["id"])
                 return
             remaining = int(plan["max_plan_runtime_sec"] - (utcnow() - plan["approved_at"]).total_seconds())
-            if remaining <= 0 and job["status"] in {"QUEUED", "UPLOADING"}:
-                set_job(conn, job["id"], "CANCELLED", error="M3_PLAN_RUNTIME_LIMIT")
+            stopping = bool(plan["cancel_requested_at"])
+            if (stopping or remaining <= 0) and job["status"] in {"QUEUED", "UPLOADING"}:
+                code = "M3_USER_CANCELLED" if stopping else "M3_PLAN_RUNTIME_LIMIT"
+                set_job(conn, job["id"], "CANCELLED", error=code)
                 finish_plan(conn, plan["id"])
                 return
             payload = None
@@ -382,15 +414,19 @@ class CloudWorker:
                         set_job(conn, job["id"], "SUBMITTING_IN_FLIGHT")
                 remote = await transport.command("status", job["id"])
                 remaining = int(plan["max_plan_runtime_sec"] - (utcnow() - plan["approved_at"]).total_seconds())
-                if remote["status"] == "NOT_SUBMITTED" and remaining > 0:
-                    if not payload and job["status"] != "SUBMITTING_IN_FLIGHT":
-                        with self.db.transaction() as conn:
-                            set_job(conn, job["id"], "RECONCILE", error="M3_REMOTE_JOB_MISSING_AFTER_SUBMIT")
-                        return
-                    remote = await transport.command("submit", job["id"], attempt_id=job["attempt_id"],
-                                                     timeout=min(remaining, plan["max_job_runtime_sec"]))
-                if remaining <= 0 and remote["status"] not in {"COMPLETED", "CANCELLED", "FAILED", "NOT_SUBMITTED"}:
-                    await transport.command("cancel", job["id"])
+                if remote["status"] == "NOT_SUBMITTED" and remaining > 0 and not stopping:
+                    # Serialize the final launch against a concurrent cancellation.
+                    with self.db.transaction() as conn:
+                        locked = plan_by_id(conn, job["study_id"], plan["id"], lock=True)
+                        stopping = bool(locked["cancel_requested_at"])
+                        if not stopping:
+                            if not payload and job["status"] != "SUBMITTING_IN_FLIGHT":
+                                set_job(conn, job["id"], "RECONCILE", error="M3_REMOTE_JOB_MISSING_AFTER_SUBMIT")
+                                return
+                            remote = await transport.command("submit", job["id"], attempt_id=job["attempt_id"],
+                                                             timeout=min(remaining, plan["max_job_runtime_sec"]))
+                if (stopping or remaining <= 0) and remote["status"] not in {"COMPLETED", "CANCELLED", "FAILED", "NOT_SUBMITTED"}:
+                    remote = await transport.command("cancel", job["id"])
                 if remote.get("attempt_id") not in (None, str(job["attempt_id"])):
                     raise ValueError("M3_REMOTE_ATTEMPT_CONFLICT")
                 state = remote["status"]
@@ -417,7 +453,8 @@ class CloudWorker:
                         conn.execute(
                             """UPDATE m3_cloud_boltz_job SET status=%s,remote_pid=%s,remote_boot_id=%s,
                              error_code=%s,updated_at=now() WHERE id=%s AND status <> 'COMPLETED'""",
-                            (state, remote.get("pid"), remote.get("host_boot_id"), remote.get("error_code"), job["id"]),
+                            (state, remote.get("pid"), remote.get("host_boot_id"),
+                             remote.get("error_code") or ("M3_USER_CANCELLED" if stopping and state == "CANCELLED" else None), job["id"]),
                         )
                         finish_plan(conn, plan["id"])
         except (OSError, TimeoutError, ConnectionError):
@@ -481,6 +518,12 @@ def router(db):
     @api.post("/plans/{plan_id}/approve")
     def approve(rid: UUID, plan_id: UUID, body: Approval):
         with db.transaction() as conn:
-            return approve_plan(conn, rid, plan_id, body.plan_sha256)
+            return approve_plan(conn, rid, plan_id, body.plan_sha256,
+                                confirm_external_msa=body.confirm_external_msa)
+
+    @api.post("/plans/{plan_id}/cancel")
+    def cancel(rid: UUID, plan_id: UUID):
+        with db.transaction() as conn:
+            return cancel_plan(conn, rid, plan_id)
 
     return api

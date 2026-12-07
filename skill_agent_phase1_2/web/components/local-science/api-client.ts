@@ -46,9 +46,15 @@ export async function getFile(path:string) {
   if(!response.ok) await parse<never>(response);
   return response;
 }
-export async function post<T>(path:string, body:unknown, key:string,signal?:AbortSignal) {
+export function post<T>(path:string, body:unknown, key:string,signal?:AbortSignal) {
+  return change<T>('POST',path,body,key,signal);
+}
+export function remove<T>(path:string,key:string) {
+  return change<T>('DELETE',path,undefined,key);
+}
+async function change<T>(method:'POST'|'DELETE',path:string,body:unknown,key:string,signal?:AbortSignal) {
   const payload=JSON.stringify(body);
-  const send=(token:string)=>fetch('/api/v1'+path,{method:'POST',credentials:'same-origin',cache:'no-store',signal,
+  const send=(token:string)=>fetch('/api/v1'+path,{method,credentials:'same-origin',cache:'no-store',signal,
     headers:{'Content-Type':'application/json','X-CSRF-Token':token,'Idempotency-Key':key},body:payload});
   const original=session();
   try {return await parse<T>(await send(await original));}
@@ -70,6 +76,9 @@ export function explain(error:unknown, en:boolean) {
     if (error.code==='BYOK_KEY_REQUIRED')return en?'Configure this local session before submitting.':'当前本机会话尚未配置，请先配置后提交。';
     if (error.code==='ASSISTANT_OBJECTIVE_CONTAINS_PRIVATE_DATA')return en?'Remove credentials or private paths from the question.':'请移除问题中的凭据或本机私有路径。';
     if (error.status===422 || error.status===400) return en?'Check the input fields and file format.':'请检查输入字段和文件格式。';
+    if (error.code==='M3_PROFILE_HAS_PLAN_HISTORY')return en?'This server has saved plans. Clear its credential to retain that history.':'此服务器有历史方案。可清除凭据并保留记录。';
+    if (error.code==='M3_CLOUD_SERVER_BUSY')return en?'Stop the active plan and wait for its tasks to end before changing this server.':'请先停止正在运行的方案，等任务结束后再修改服务器。';
+    if (error.code==='M3_EXTERNAL_MSA_DISCLOSURE_REQUIRED')return en?'Confirm the external MSA transfer on the approval card.':'请在审批卡确认外部 MSA 序列发送。';
     if (error.status===409) return en?'Study data has changed. Reload the view before retrying.':'研究记录已更改，请先重新载入。';
     if (error.status===404) return en?'This study or resource is unavailable.':'当前研究或资料不存在。';
   }

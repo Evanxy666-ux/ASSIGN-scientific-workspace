@@ -3,12 +3,13 @@
 import {FormEvent, useCallback, useEffect, useState} from 'react';
 import {explain, get, post} from './api-client';
 import {profileEndpoint, type CloudProfile} from './cloud-server-panel';
+import styles from './m3-cloud.module.css';
 
 type Options = {target_accession:string;molecules:{id:string;name:string}[];
   constructs:{id:string;type:string;positions:(number|null)[]}[]};
 type Plan = {id:string;status:string;plan_sha256:string;seeds_json:number[];molecule_ids_json:string[];
   max_job_runtime_sec:number;max_plan_runtime_sec:number;protocol:string;msa_mode:string;external_msa_disclosed:boolean;
-  frozen_msa_sha256:string|null;construct_window_json:{target_accession:string;canonical_start:number;canonical_end:number};
+  cancel_requested_at:string|null;frozen_msa_sha256:string|null;construct_window_json:{target_accession:string;canonical_start:number;canonical_end:number};
   jobs?:{id:string;status:string;seed:number;job_kind:string;imported_prediction_run_id?:string;error_code?:string}[]};
 
 export function CloudBoltzPlanCard({study,en,compact=false}:{study:string;en:boolean;compact?:boolean}) {
@@ -22,6 +23,11 @@ export function CloudBoltzPlanCard({study,en,compact=false}:{study:string;en:boo
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState('');
   const [reused,setReused] = useState(false);
+  const [confirmedPlan,setConfirmedPlan] = useState<string|null>(null);
+  const disclosure=t('ColabFold MMseqs2（https://api.colabfold.com）仅接收这个蛋白窗口的氨基酸序列，配体不会发送。',
+    'ColabFold MMseqs2 (https://api.colabfold.com) receives only this protein window’s amino acid sequence. Ligands stay local.');
+  const requiresConsent=active?.msa_mode==='STAGE0_FREEZE_EXTERNAL'&&!active.frozen_msa_sha256;
+  const mayStop=active&&!active.cancel_requested_at&&['PROPOSED','APPROVED','MSA_FREEZING','RUNNING'].includes(active.status);
   const base = '/researches/'+encodeURIComponent(study)+'/cpu/m3';
   const refresh = useCallback(async () => setPlans(await get<Plan[]>(base+'/plans')), [base]);
 
@@ -52,7 +58,7 @@ export function CloudBoltzPlanCard({study,en,compact=false}:{study:string;en:boo
     try {
       const plan=await post<Plan>(base+'/plans',{
         profile_id:form.get('profile'),construct_id:form.get('construct'),molecule_ids:form.getAll('molecules'),
-        seeds,protocol:'STANDARD',msa_mode:mode,external_msa_disclosed:form.has('msa_disclosed'),
+        seeds,protocol:'STANDARD',msa_mode:mode,
         max_job_runtime_sec:int('job_sec'),max_plan_runtime_sec:int('plan_sec')
       },crypto.randomUUID());
       if(plan.status==='REUSED') setReused(true);
@@ -83,17 +89,34 @@ export function CloudBoltzPlanCard({study,en,compact=false}:{study:string;en:boo
   }
 
   async function approve() {
-    if(!active||busy)return;
+    if(!active||busy||(requiresConsent&&confirmedPlan!==active.id))return;
     setBusy(true);setError('');
     try {
-      setActive(await post<Plan>(base+'/plans/'+active.id+'/approve',{plan_sha256:active.plan_sha256},crypto.randomUUID()));
+      setActive(await post<Plan>(base+'/plans/'+active.id+'/approve',
+        {plan_sha256:active.plan_sha256,confirm_external_msa:requiresConsent&&confirmedPlan===active.id},crypto.randomUUID()));
+      setConfirmedPlan(null);
       await refresh();
     } catch (err) {setError(explain(err,en));}
     finally {setBusy(false);}
   }
 
-  return <section className="panel">
+  async function stop() {
+    if(!active||busy||!window.confirm(active.status==='PROPOSED'?
+      t('取消这张草案？','Cancel this draft?'):
+      t('停止此方案的云端计算？已登记结果会保留。','Stop this plan’s cloud tasks? Registered results will be kept.')))return;
+    setBusy(true);setError('');
+    try {
+      setActive(await post<Plan>(base+'/plans/'+active.id+'/cancel',{},crypto.randomUUID()));
+      await refresh();
+    } catch (err) {setError(explain(err,en));}
+    finally {setBusy(false);}
+  }
+
+  return <section className={`panel ${styles.panel}`}>
     <h2>{t('云端 Boltz-2 方案与任务','Cloud Boltz-2 plans and jobs')}</h2>
+    {compact&&plans.length===0&&<p>{t('当前没有已保存的云端方案。请在','No cloud plan is saved. Open ')}
+      <a href={'/binding-predictions?study='+encodeURIComponent(study)+'&bpTab=tasks'}>{t('结合预测与构建体','Binding predictions and constructs')}</a>
+      {t('查看登记结果或创建草案。',' to review results or draft a plan.')}</p>}
     {!compact && <button type="button" onClick={()=>setShow(!show)}>{show?t('关闭草案表单','Close draft form'):t('新建云端方案','New cloud plan')}</button>}
     {show && options && <details>
       <summary>{t('登记构建体窗口或冻结本地 MSA','Register a construct window or freeze a local MSA')}</summary>
@@ -130,13 +153,15 @@ export function CloudBoltzPlanCard({study,en,compact=false}:{study:string;en:boo
         <option value="STAGE0_FREEZE_EXTERNAL">{t('先生成并冻结 MSA','Generate and freeze MSA first')}</option>
         <option value="SINGLE_SEQUENCE">{t('单序列试跑','Single-sequence trial')}</option>
       </select></label>
-      {mode==='STAGE0_FREEZE_EXTERNAL'&&<label><input name="msa_disclosed" type="checkbox" required/>{t('同意将该蛋白窗口的氨基酸序列提交到外部 MSA 服务','Send only the protein window sequence to the external MSA service')}</label>}
+      {mode==='STAGE0_FREEZE_EXTERNAL'&&<p>{disclosure}</p>}
       <label>{t('单任务秒数上限','Per-job seconds limit')}<input name="job_sec" type="number" defaultValue={2700} min={60} max={14400} required/></label>
       <label>{t('整卡秒数上限','Plan seconds limit')}<input name="plan_sec" type="number" defaultValue={10800} min={60} max={43200} required/></label>
       <button disabled={busy||profiles.length===0}>{t('生成待审批方案','Create draft')}</button>
     </form>}
     {reused&&<p role="status">{t('已找到符合条件的登记结果。请在预测总览查看。','Matching registered results are available in prediction overview.')}</p>}
-    {plans.length>0&&<label>{t('已登记方案','Saved plans')}<select value={active?.id||''} onChange={event=>setActive(plans.find(plan=>plan.id===event.target.value)||null)}>
+    {plans.length>0&&<label>{t('已登记方案','Saved plans')}<select value={active?.id||''} onChange={event=>{
+      setConfirmedPlan(null);setActive(plans.find(plan=>plan.id===event.target.value)||null);
+    }}>
       <option value="">{t('选择方案','Select plan')}</option>{plans.map(plan=><option key={plan.id} value={plan.id}>{plan.status} · {plan.id.slice(0,8)}</option>)}
     </select></label>}
     {active&&<article className="panel">
@@ -147,10 +172,22 @@ export function CloudBoltzPlanCard({study,en,compact=false}:{study:string;en:boo
         <div><dt>{t('云端 GPU','Cloud GPU')}</dt><dd>{t('任务数上限','At most')} {active.molecule_ids_json.length*active.seeds_json.length} · {t('单任务秒数','seconds per job')} {active.max_job_runtime_sec} · {t('整卡秒数','seconds per plan')} {active.max_plan_runtime_sec}</dd></div>
       </dl>
       <p>{t('任务超时会停算。租用实例仍可能计费，须在云平台手动关机。','The watchdog stops compute at timeout. The rented instance may continue billing until you shut it down.')}</p>
-      {active.external_msa_disclosed&&<p>{t('首次冻结 MSA 只外发蛋白窗口序列，不发送配体。','The first alignment sends the protein window sequence only.')}</p>}
+      {(requiresConsent||active.external_msa_disclosed)&&<p>{disclosure}</p>}
+      {requiresConsent&&active.status==='PROPOSED'&&<label className={styles.consent}>
+        <input type="checkbox" checked={confirmedPlan===active.id}
+          onChange={event=>setConfirmedPlan(event.target.checked?active.id:null)}/>
+        {t('我同意本方案将此蛋白窗口序列发送到 ColabFold。','I approve sending this protein window sequence to ColabFold for this plan.')}
+      </label>}
       {active.msa_mode==='SINGLE_SEQUENCE'&&<p>{t('单序列试跑。结果带 SINGLE_SEQUENCE_MODE 科学限制。','Single-sequence trial. Results are qualified SINGLE_SEQUENCE_MODE.')}</p>}
       {active.frozen_msa_sha256&&<p>{t('冻结 MSA','Frozen MSA')} <code>{active.frozen_msa_sha256}</code></p>}
-      {active.status==='PROPOSED'&&<button type="button" disabled={busy} className="primary" onClick={()=>void approve()}>{t('按此范围批准一次','Approve this exact scope once')}</button>}
+      <div className={styles.planActions}>
+        {active.status==='PROPOSED'&&<button type="button" disabled={busy||(requiresConsent&&confirmedPlan!==active.id)}
+          className="primary" onClick={()=>void approve()}>{t('按此范围批准一次','Approve this exact scope once')}</button>}
+        {mayStop&&<button type="button" disabled={busy} onClick={()=>void stop()}>{active.status==='PROPOSED'?
+          t('取消草案','Cancel draft'):t('停止云端任务','Stop cloud tasks')}</button>}
+      </div>
+      {active.cancel_requested_at&&['APPROVED','MSA_FREEZING','RUNNING'].includes(active.status)&&
+        <p role="status">{t('正在确认远端任务已停止。','Waiting for confirmation that the remote task stopped.')}</p>}
       {active.jobs?.map(job=><p key={job.id}><code>{job.id.slice(0,8)}</code> · {job.job_kind} · Seed {job.seed} · {job.status}{job.error_code&&' · '+job.error_code}
         {job.imported_prediction_run_id&&<> · <a href={'/binding-predictions?study='+encodeURIComponent(study)}>{t('打开登记结果','Open registered result')}</a></>}</p>)}
     </article>}

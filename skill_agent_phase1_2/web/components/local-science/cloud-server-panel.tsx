@@ -1,7 +1,8 @@
 'use client';
 
 import {FormEvent, useCallback, useEffect, useState} from 'react';
-import {explain, get, post} from './api-client';
+import {explain, get, post, remove} from './api-client';
+import styles from './m3-cloud.module.css';
 
 export const profileEndpoint = '/m3/cloud-profiles';
 export type CloudProfile = {id:string;name:string;host:string;port:number;host_key_fingerprint:string|null;
@@ -32,7 +33,7 @@ export function CloudServerPanel({en}: {en:boolean}) {
     void action(() => post(profileEndpoint, raw, crypto.randomUUID()));
   }
 
-  return <section className="panel">
+  return <section className={`panel ${styles.panel}`}>
     <h2>{t('云服务器','Cloud servers')}</h2>
     <form onSubmit={save}>
       <label>{t('名称','Name')}<input name="name" required maxLength={80}/></label>
@@ -50,6 +51,14 @@ export function CloudServerPanel({en}: {en:boolean}) {
       {profile.last_probe_json?.d2 && <small>{profile.last_probe_json.d2.status} · {profile.last_probe_json.d2.verified_files}/9</small>}
       {pins[profile.id] && <p><code>{pins[profile.id]}</code></p>}
     </div><div className="actions">
+      <button disabled={busy} onClick={() => {
+        if(window.confirm(t('清除这台服务器保存在本机的凭据？历史方案会保留。','Clear this server’s local credential? Saved plans will be kept.')))
+          void action(() => post(profileEndpoint+'/'+profile.id+'/clear-credential',{},crypto.randomUUID()));
+      }}>{t('清除凭据','Clear credential')}</button>
+      <button disabled={busy} onClick={() => {
+        if(window.confirm(t('删除这台服务器及本机加密凭据？','Delete this server and its encrypted local credential?')))
+          void action(() => remove(profileEndpoint+'/'+profile.id,crypto.randomUUID()));
+      }}>{t('删除连接','Delete connection')}</button>
       {!profile.host_key_fingerprint && <button disabled={busy} onClick={() => void action(async () => {
         const key = await get<{fingerprint:string}>(profileEndpoint+'/'+profile.id+'/host-key');
         setPins(old=>({...old,[profile.id]:key.fingerprint}));

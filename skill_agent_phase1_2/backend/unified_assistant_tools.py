@@ -52,7 +52,8 @@ def preload(c, rid):
 
 
 def cloud_observation(db, rid, aid, name, state, args):
-    from .m3_cloud_jobs import PlanInput, create_plan, evidence_targets
+    from . import m2_packages, m3_msa_vault
+    from .m3_cloud_jobs import PlanInput, create_plan, evidence_targets, existing_run
     from . import unified_assistant_decision
 
     href = study_page(rid, "research-agent")
@@ -73,21 +74,40 @@ def cloud_observation(db, rid, aid, name, state, args):
             if requested:
                 start, end = map(int, requested.groups())
                 windows = [c for c in windows if c["positions"][0] == start and c["positions"][-1] == end]
-            if len(molecules) == 1 and len(windows) == 1 and servers:
+            seed_text = re.search(r"\bseeds?\s*[:：=]?\s*(\d+(?:\s*[,，、]\s*\d+)*)", objective)
+            seeds = [int(value) for value in re.findall(r"\d+", seed_text.group(1))] if seed_text else [17]
+            if len(seeds) > 12 or len(set(seeds)) != len(seeds) or any(seed >= 2**31 for seed in seeds):
+                line = "请给出最多 12 个不同的有效 Seed。"
+            elif len(molecules) != 1 or len(windows) != 1:
+                line = "请先明确唯一分子和已登记的构建体窗口。"
+            else:
                 window = windows[0]
-                targets = [{"cloud_profile": str(row["id"]), "cloud_molecule": molecules[0]["id"],
-                            "cloud_construct": str(window["id"]),
-                            "label": f"{identities['target_accession']} {window['positions'][0]}–{window['positions'][-1]} / {molecules[0]['name']}"}
-                           for row in servers[:1]]
-            line = "已登记的构建体与分子可以生成待审批方案。" if targets else "需要先确认唯一分子、已登记构建体窗口和已检验云服务器。"
+                molecule = molecules[0]
+                found = existing_run(conn, rid, [molecule["id"]], window["id"], seeds, "STANDARD")
+                if {row["requested_seed"] for row in found} == set(seeds):
+                    line = "当前分子、构建体和 Seed 已有经过核验的 Standard Boltz-2 预测，可直接复用。"
+                    href = study_page(rid, "binding-predictions")
+                elif not servers:
+                    line = "没有已固定指纹且通过环境检查的服务器，已停止草拟。"
+                else:
+                    targets = [{"cloud_profile": str(servers[0]["id"]), "cloud_molecule": molecule["id"],
+                                "cloud_construct": str(window["id"]), "seeds": seeds,
+                                "label": f"{identities['target_accession']} {window['positions'][0]}–{window['positions'][-1]} / {molecule['name']}"}]
+                    line = "已登记的构建体与分子可以生成待审批方案。"
         elif name == "create_cloud_boltz_plan_card":
             selected = unified_assistant_decision.targets(state).get(args.get("target"), {})
             if not {"cloud_profile", "cloud_molecule", "cloud_construct"} <= set(selected):
                 line = "没有已观察且可唯一绑定的分子、窗口和服务器，已停止草拟。"
             else:
+                study, _, registered = m2_packages.available(conn, rid)
+                construct = next((item for item in registered if str(item["id"]) == selected["cloud_construct"]), None)
+                if not construct:
+                    raise HTTPException(409, "M3_REGISTERED_INPUT_REQUIRED")
+                frozen = m3_msa_vault.frozen_record(conn, rid, study["target_accession"], construct["sequence"])
                 plan = create_plan(conn, rid, PlanInput(profile_id=selected["cloud_profile"],
-                    construct_id=selected["cloud_construct"], molecule_ids=[selected["cloud_molecule"]], seeds=[17],
-                    msa_mode="STAGE0_FREEZE_EXTERNAL", external_msa_disclosed=True), assistant_run_id=aid)
+                    construct_id=selected["cloud_construct"], molecule_ids=[selected["cloud_molecule"]],
+                    seeds=selected["seeds"], msa_mode="FROZEN_REUSE" if frozen else "STAGE0_FREEZE_EXTERNAL"),
+                    assistant_run_id=aid)
                 line = ("已找到满足当前输入的登记结果。" if plan["status"] == "REUSED"
                         else "已保存待人工审批的云端方案，尚未提交计算。")
         else:

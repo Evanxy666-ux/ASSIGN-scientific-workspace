@@ -1,6 +1,7 @@
 """Stage and switch consecutive M3 releases using the active 20770 baseline."""
 import argparse
 import hashlib
+from importlib import import_module
 import json
 import msvcrt
 import os
@@ -8,6 +9,8 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
+from types import ModuleType
 
 from stage_unified_release import git, immutable, launcher_for_release, stage_d2_provider, verify_web_api_binding
 import switch_unified_release as switch
@@ -149,6 +152,33 @@ def stage(candidate_path, lease):
     print(staged, flush=True)
 
 
+def apply_m3_extension(connection, release):
+    """Apply the target's migration in the existing cutover transaction."""
+    from psycopg.rows import dict_row
+
+    target = release.resolve(strict=True)
+    require(git(target, "rev-parse", "HEAD") == target.name and not git(target, "status", "--porcelain"),
+            "unexpected migration release")
+    package = target / "skill_agent_phase1_2"
+    require(package.resolve(strict=True).parent == target, "migration package outside release")
+    namespace = "_assign_m3_release_" + target.name
+    require(namespace not in sys.modules, "migration release namespace already loaded")
+    root = ModuleType(namespace)
+    root.__path__ = [str(package)]
+    sys.modules[namespace] = root
+    original = connection.row_factory
+    try:
+        module = import_module(namespace + ".backend.extension_migrations")
+        require(Path(module.__file__).resolve().is_relative_to(package), "migration source outside release")
+        connection.row_factory = dict_row
+        return module.verify_or_apply_m3(connection)
+    finally:
+        connection.row_factory = original
+        for name in tuple(sys.modules):
+            if name == namespace or name.startswith(namespace + "."):
+                del sys.modules[name]
+
+
 def switch_release(mode, candidate_path, lease):
     candidate = candidate_lock(candidate_path, lease, mode)
     directory = candidate_path.parent / "formal"
@@ -204,28 +234,13 @@ def switch_release(mode, candidate_path, lease):
                 env=settings, check=True, timeout=80, stdout=subprocess.DEVNULL,
             )
 
-    def apply_m3_extension(connection):
-        # The active service is fenced and stopped. This operation is additive
-        # and shares the drain transaction, so a failed migration rolls back.
-        from importlib.util import module_from_spec, spec_from_file_location
-        from psycopg.rows import dict_row
-        source = CHECKOUT / "skill_agent_phase1_2/backend/extension_migrations.py"
-        spec = spec_from_file_location("skill_agent_phase1_2.backend._m3_release_extension", source)
-        module = module_from_spec(spec)
-        spec.loader.exec_module(module)
-        original = connection.row_factory
-        connection.row_factory = dict_row
-        try:
-            return module.verify_or_apply_m3(connection)
-        finally:
-            connection.row_factory = original
-
     with CUTOVER_LOCK.open("a+b") as lock:
         lock.seek(0)
         msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
         try:
             switch.operation(mode, staged, prepare=verify, restart=restart,
-                             after_drain=apply_m3_extension if candidate["stage"] == "PHASE_B" else None)
+                             after_drain=(lambda connection: apply_m3_extension(connection, HOST / "releases" / sha))
+                             if candidate["stage"] == "PHASE_B" else None)
         finally:
             lock.seek(0)
             msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)

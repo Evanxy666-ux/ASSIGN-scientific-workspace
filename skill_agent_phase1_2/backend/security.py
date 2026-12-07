@@ -106,14 +106,17 @@ class LocalBoundary(BaseHTTPMiddleware):
                         allowed = allowed or re.fullmatch(
                             r'/api/v1/researches/[0-9a-f-]{36}/cpu/assistant/runs(?:/[0-9a-f-]{36}/cancel)?',
                             request.url.path)
-                    if getattr(request.app.state, "m3_cloud", False) and request.method == "POST":
+                    if getattr(request.app.state, "m3_cloud", False):
                         path = request.url.path
-                        allowed = allowed or bool(
-                            re.fullmatch(r"/api/v1/m3/cloud-profiles(?:/[0-9a-f-]{36}/"
-                                         r"(?:trust|reset-trust|probe|bootstrap))?", path)
-                            or re.fullmatch(r"/api/v1/researches/[0-9a-f-]{36}/cpu/m3/"
-                                            r"(?:plans(?:/[0-9a-f-]{36}/approve)?|windows|msa)", path)
-                        )
+                        if request.method == "POST":
+                            allowed = allowed or bool(
+                                re.fullmatch(r"/api/v1/m3/cloud-profiles(?:/[0-9a-f-]{36}/"
+                                             r"(?:trust|reset-trust|probe|bootstrap|clear-credential))?", path)
+                                or re.fullmatch(r"/api/v1/researches/[0-9a-f-]{36}/cpu/m3/"
+                                                r"(?:plans(?:/[0-9a-f-]{36}/(?:approve|cancel))?|windows|msa)", path)
+                            )
+                        elif request.method == "DELETE":
+                            allowed = allowed or bool(re.fullmatch(r"/api/v1/m3/cloud-profiles/[0-9a-f-]{36}", path))
                     if not allowed:
                         return JSONResponse({'detail':'LOCAL_CPU_REVIEW_ACTION_UNAVAILABLE'}, status_code=403)
                 from . import m22_fresh_grant

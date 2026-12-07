@@ -1,0 +1,32 @@
+/* Preserve native controls inside ASSIGN's panel and form layout. */
+.panel.panel select:not([multiple]) {
+  appearance: auto;
+  display: block;
+  width: min(32rem, 100%);
+  min-width: 0;
+  height: 2.5rem;
+  padding: .4rem .6rem;
+}
+
+.panel label.consent {
+  display: flex;
+  gap: .5rem;
+  align-items: flex-start;
+  margin-block: .75rem;
+}
+
+.panel label.consent input[type="checkbox"] {
+  appearance: auto;
+  flex: 0 0 auto;
+  width: 1rem;
+  height: 1rem;
+  min-width: 0;
+  padding: 0;
+  margin: .15rem 0 0;
+}
+
+.panel .planActions {
+  display: flex;
+  gap: .5rem;
+  flex-wrap: wrap;
+}
