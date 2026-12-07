@@ -74,12 +74,18 @@ class HygieneAuditTest(unittest.TestCase):
         spec.loader.exec_module(self.audit)
         self.state_path.unlink(missing_ok=True)
 
-    def run_audit(self, visibility="PRIVATE", head=None):
+    def run_audit(self, visibility="PRIVATE", head=None, *, auth=None):
         output = io.StringIO()
         args = ["--repo", str(self.repo)]
         if head is not None:
             args += ["--head", head]
+        auth_file = self.state_path.with_name("test-public-authorization.json")
+        auth_file.unlink(missing_ok=True)
+        if auth is not None:
+            auth_file.write_text(json.dumps(auth), encoding="utf-8")
+            args += ["--public-auth-file", str(auth_file)]
         with (
+            patch.object(self.audit, "PUBLIC_REPO_AUTH", auth_file),
             patch.object(self.audit, "BASELINE", self.base),
             patch.object(self.audit, "HANDOFF_STATE", self.state_path),
             patch.object(self.audit, "query_visibility", return_value=visibility),
@@ -157,6 +163,30 @@ class HygieneAuditTest(unittest.TestCase):
         self.assertFalse(report["push_allowed"])
         self.assertEqual(report["history_status"], "CLEAN")
         self.assertEqual(report["push_blockers"], ["PUBLIC_REPO_REQUIRES_USER_CONFIRMATION"])
+
+    def test_clean_formally_approved_public_push_requires_a_matching_authorization(self):
+        self.approve()
+        auth = {"schema_version": "1.0", "target_repository": self.audit.TARGET.lower(), "allow_public_push": True}
+        code, report = self.run_audit("PUBLIC", self.clean, auth=auth)
+        self.assertEqual(code, 0)
+        self.assertTrue(report["public_push_authorized"])
+        self.assertTrue(report["push_allowed"])
+
+        for invalid in ({"target_repository": "example/wrong"}, {"allow_public_push": False},
+                        {"allow_public_push": 1}, {"schema_version": "2.0"}, []):
+            candidate = {**auth, **invalid} if isinstance(invalid, dict) else invalid
+            with self.subTest(invalid=invalid):
+                code, report = self.run_audit("PUBLIC", self.clean, auth=candidate)
+                self.assertEqual(code, 2)
+                self.assertIn("PUBLIC_REPO_REQUIRES_USER_CONFIRMATION", report["push_blockers"])
+
+        self.state_path.unlink()
+        code, report = self.run_audit("PUBLIC", self.clean, auth=auth)
+        self.assertEqual(code, 2)
+        self.assertEqual(report["push_blockers"], ["FORMAL_APPROVAL_REQUIRED"])
+        code, report = self.run_audit("PUBLIC", auth=auth)
+        self.assertEqual(code, 2)
+        self.assertIn("HISTORY_FINDINGS", report["push_blockers"])
 
     def test_unknown_or_internal_visibility_keeps_push_blocked(self):
         self.approve()

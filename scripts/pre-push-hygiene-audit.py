@@ -14,6 +14,7 @@ from urllib.request import Request, urlopen
 BASELINE = "2b442bc"
 TARGET = "Evanxy666-ux/ASSIGN-scientific-workspace"
 HANDOFF_STATE = Path("D:/ASSIGN/qa/m3-agent-handoff/handoff_state.json")
+PUBLIC_REPO_AUTH = Path("D:/ASSIGN/qa/m3-agent-handoff/user_public_repo_authorization.json")
 MAX_BLOB_BYTES = 10_000_000
 FORBIDDEN_DIRECTORIES = {
     b"artifacts", b"environments", b"postgres", b"qa", b"releases", b"runtime", b"secrets",
@@ -223,6 +224,22 @@ def scan_history(git, base, head):
     return len(commits), len(blobs), findings
 
 
+def public_repo_authorized(path):
+    try:
+        authorization = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(authorization, dict):
+        return False
+    target = authorization.get("target_repository")
+    return (
+        authorization.get("schema_version") == "1.0"
+        and isinstance(target, str)
+        and target.casefold() == TARGET.casefold()
+        and authorization.get("allow_public_push") is True
+    )
+
+
 def formally_approved(commit, tree):
     try:
         state = json.loads(HANDOFF_STATE.read_text(encoding="utf-8-sig"))
@@ -254,6 +271,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path.cwd(), help="Local ASSIGN Git worktree.")
     parser.add_argument("--head", default="HEAD", help="Commit to audit, resolved once before scanning.")
+    parser.add_argument("--public-auth-file", type=Path, default=PUBLIC_REPO_AUTH,
+                        help="Local public repository authorization JSON.")
     args = parser.parse_args(argv)
     git = Git(args.repo.resolve())
     report = {
@@ -287,8 +306,10 @@ def main(argv=None):
 
     visibility = query_visibility()
     report["repository_visibility"] = visibility
+    report["public_push_authorized"] = visibility == "PUBLIC" and public_repo_authorized(args.public_auth_file)
     if visibility == "PUBLIC":
-        blockers.append("PUBLIC_REPO_REQUIRES_USER_CONFIRMATION")
+        if not report["public_push_authorized"]:
+            blockers.append("PUBLIC_REPO_REQUIRES_USER_CONFIRMATION")
     elif visibility != "PRIVATE":
         blockers.append("PRIVATE_REPO_NOT_CONFIRMED")
     if not formally_approved(report.get("commit_sha"), report.get("tree_sha")):
