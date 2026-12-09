@@ -146,7 +146,7 @@ function StructureLibrary({base,study,t,referenceId,contactsOnly=false}:Props){
           <div><dt>{t('参考物 InChIKey','Reference InChIKey')}</dt><dd>{a.reference_inchikey||'—'}</dd></div></dl>
           {a.reference_role==='STRUCTURAL_AUTHORITY_CONTROL'
             ?<button type="button" onClick={()=>{intent.current++;setControl(a.reference_id);updateLocation({publicPose:null,publicEntry:null,publicLigand:null,publicChain:null});}}>{t('查看该 CCD 对应复合物','View complexes for this CCD control')}</button>
-            :<a href={'/literature?study='+encodeURIComponent(study)+'&tab=references&reference='+encodeURIComponent(a.reference_id)}>{t('查看参考药理与来源','View reference pharmacology and sources')}</a>}
+            :<Link href={'/literature?study='+encodeURIComponent(study)+'&tab=references&reference='+encodeURIComponent(a.reference_id)}>{t('查看参考药理与来源','View reference pharmacology and sources')}</Link>}
           <p>{a.reason}</p>
         </details>)}
       </section>}

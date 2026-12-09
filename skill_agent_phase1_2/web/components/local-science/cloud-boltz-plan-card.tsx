@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import {FormEvent, useCallback, useEffect, useState} from 'react';
 import {explain, get, post} from './api-client';
 import {profileEndpoint, type CloudProfile} from './cloud-server-panel';
@@ -115,7 +116,7 @@ export function CloudBoltzPlanCard({study,en,compact=false}:{study:string;en:boo
   return <section className={`panel ${styles.panel}`}>
     <h2>{t('云端 Boltz-2 方案与任务','Cloud Boltz-2 plans and jobs')}</h2>
     {compact&&plans.length===0&&<p>{t('当前没有已保存的云端方案。请在','No cloud plan is saved. Open ')}
-      <a href={'/binding-predictions?study='+encodeURIComponent(study)+'&bpTab=tasks'}>{t('结合预测与构建体','Binding predictions and constructs')}</a>
+      <Link href={'/binding-predictions?study='+encodeURIComponent(study)+'&bpTab=tasks'}>{t('结合预测与构建体','Binding predictions and constructs')}</Link>
       {t('查看登记结果或创建草案。',' to review results or draft a plan.')}</p>}
     {!compact && <button type="button" onClick={()=>setShow(!show)}>{show?t('关闭草案表单','Close draft form'):t('新建云端方案','New cloud plan')}</button>}
     {show && options && <details>
@@ -189,7 +190,7 @@ export function CloudBoltzPlanCard({study,en,compact=false}:{study:string;en:boo
       {active.cancel_requested_at&&['APPROVED','MSA_FREEZING','RUNNING'].includes(active.status)&&
         <p role="status">{t('正在确认远端任务已停止。','Waiting for confirmation that the remote task stopped.')}</p>}
       {active.jobs?.map(job=><p key={job.id}><code>{job.id.slice(0,8)}</code> · {job.job_kind} · Seed {job.seed} · {job.status}{job.error_code&&' · '+job.error_code}
-        {job.imported_prediction_run_id&&<> · <a href={'/binding-predictions?study='+encodeURIComponent(study)}>{t('打开登记结果','Open registered result')}</a></>}</p>)}
+        {job.imported_prediction_run_id&&<> · <Link href={'/binding-predictions?study='+encodeURIComponent(study)}>{t('打开登记结果','Open registered result')}</Link></>}</p>)}
     </article>}
     {error&&<p role="alert">{error}</p>}
   </section>;

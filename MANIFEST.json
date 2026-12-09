@@ -2975,8 +2975,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/binding-overview.tsx",
-      "bytes": 16923,
-      "sha256": "85f94020038dc2283d5ed514f2487e4aed65760b404577611d47f7f05cbb961c"
+      "bytes": 16965,
+      "sha256": "10f26ef921dde0119b3a27a1b4fe7b93f736232f4fe256f675091aff607979a4"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/binding-packages.tsx",
@@ -3010,8 +3010,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/case-browser.tsx",
-      "bytes": 8699,
-      "sha256": "5db5c8bcb527597e718bd275cec856d6985d61ba8d5e4568aa94d456e21713f6"
+      "bytes": 8799,
+      "sha256": "ff041addc109f0fda00cf4eccca7fb2d0ae4d878320ce7e2b05fc38ad0e8edc2"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/chemistry-view.tsx",
@@ -3020,8 +3020,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/cloud-boltz-plan-card.tsx",
-      "bytes": 13850,
-      "sha256": "395bafe3c61642df5677c0b217c6c848c2e9dd1d47e573a7ada73fe4db872a39"
+      "bytes": 13892,
+      "sha256": "98e7b3c199e8d62c72005105ae0760a4b74f7c211710ccf3b8014c757590e6fe"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/cloud-server-panel.tsx",
@@ -3085,8 +3085,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/historical-evidence.tsx",
-      "bytes": 3927,
-      "sha256": "a546aab66d2f19af9a18ffaabf86996302e377825e0037d12c5f206827578e14"
+      "bytes": 3969,
+      "sha256": "f2c2466bc9483daea25f7990a11dc8d652ca8b9b9d96829e3da9c7c0543db598"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/historical-panel.tsx",
@@ -3135,8 +3135,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/public-structures.tsx",
-      "bytes": 16870,
-      "sha256": "61fde03a3b73aa6628db50b19063d1eb8a4eee0428bfb86aa00729c48510c114"
+      "bytes": 16876,
+      "sha256": "f0cc71d4d361b2eb39adb2429f5225ef676da00548437d170fdd0e6aef0413b2"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/report-download.tsx",
@@ -3195,13 +3195,13 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/unified-assistant.tsx",
-      "bytes": 14576,
-      "sha256": "587836788394cbaf5cad189e1ebaafad26dc8dc36e2997c00204f5ed34311d1b"
+      "bytes": 14612,
+      "sha256": "c6696c5573441b48c4202c76081a33c34b1e585bd83a3b8d353a9e0104996ffb"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/workspace.tsx",
-      "bytes": 17900,
-      "sha256": "87dd206b348783ebf9b359755e413a5b6fa6f0dc519fa71706f5a51a0482640c"
+      "bytes": 18463,
+      "sha256": "5077d333f5dfa585679311da31df414fd020beb126429db30f3aba74a02e9886"
     },
     {
       "path": "skill_agent_phase1_2/web/components/molecule-3d.tsx",

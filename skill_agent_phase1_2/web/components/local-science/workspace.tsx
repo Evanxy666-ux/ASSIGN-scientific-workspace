@@ -25,7 +25,6 @@ const names:Record<string,[string,string]> = {
   remote_gpu:['远端 GPU','Remote GPU'], local_gpu:['本地 GPU','Local GPU']
 };
 const secondary:Partial<Record<View,[View,string,string][]>>={
-  candidates:[['nominations','母体优选','Parent prioritization']],
   nominations:[['candidates','候选筛选','Candidate screening']],
   'binding-predictions':[['constructs','结构与构建体','Structures & constructs'],['replay','预测与回放','Prediction replay']],
   constructs:[['binding-predictions','结合预测','Binding prediction']],
@@ -53,6 +52,9 @@ function capabilityReason(cap:Capability,en:boolean) {
     LOCAL_RDKIT_ENVIRONMENT_REQUIRED:['请配置本地 RDKit 解释器。','Configure the local RDKit interpreter.'],
     RDKIT_IMPORT_FAILED:['已配置环境无法载入 RDKit。','The configured environment could not import RDKit.'],
     RDKIT_ENVIRONMENT_VERSION_DRIFT:['请核对已配置的 RDKit 版本。','Check the configured RDKit version.'],
+    CLOUD_PROFILE_PROBE:['仅计入已确认 SSH 指纹且环境探测就绪的服务器。可在云服务器设置中重新探测。','Counts servers with a trusted SSH fingerprint and a ready environment probe. Recheck a server in cloud settings.'],
+    LOCAL_FILE_HANDOFF:['可导出分子查询文件，并将靶点反钓结果导回当前研究。','Export a molecular query file and import target-fishing results into this study.'],
+    PUBLIC_ACCESSION_QUERY_OR_SAVED_EVIDENCE:['可按公开数据库编号查询，或读取已保存的证据和来源。','Look up a public accession or read saved evidence and its sources.'],
     LOCAL_TOOL_PROBE:['根据已配置的本地工具环境检查。','Probed the configured local runtime.'],
     BYOK_SESSION_CONFIGURED:['当前会话已配置 Key。真实生成仅在 SynCraft 中主动启动。','A key is configured for this session. Start a generation in SynCraft.'],
     BYOK_KEY_REQUIRED:['在 SynCraft 的 AI 模式中输入你自己的 DeepSeek Key。','Enter your own DeepSeek key in the SynCraft AI mode.'],

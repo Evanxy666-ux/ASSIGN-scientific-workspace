@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import type {Translate} from './science-types';
 import type {View} from './navigation';
 import {destination} from './navigation';
@@ -35,9 +36,9 @@ export function HistoricalEvidence({data,view,study,t}:{data:HistoricalAssets;vi
   if(view==='syncraft')return <section className="panel"><h2>{t('历史母体与衍生物','Historical parent–derivative records')}</h2>
     {data.lineage.map(e=>{const p=lookup.get(e.parent_id),c=lookup.get(e.child_id);return <details key={e.id}><summary>{p?.label} → {c?.label}</summary>
       <p><code>{p?.full_inchikey}</code> → <code>{c?.full_inchikey}</code></p><pre>{JSON.stringify(e.operations,null,2)}</pre>
-      <small>SHA-256 <code>{e.edit_sha256}</code></small>{c&&<p><a href={binding(c)}>{t('查看结合预测','View binding predictions')}</a></p>}</details>;})}</section>;
+      <small>SHA-256 <code>{e.edit_sha256}</code></small>{c&&<p><Link href={binding(c)}>{t('查看结合预测','View binding predictions')}</Link></p>}</details>;})}</section>;
   return <section className="panel"><h2>{t('历史母体','Historical parent molecules')}</h2>
-    {data.molecules.filter(m=>m.role==='PARENT').map(m=><article key={m.id}><a href={binding(m)}>{m.label}</a><p><code>{m.full_inchikey}</code></p>
+    {data.molecules.filter(m=>m.role==='PARENT').map(m=><article key={m.id}><Link href={binding(m)}>{m.label}</Link><p><code>{m.full_inchikey}</code></p>
       {data.evidence.filter(e=>e.molecule_id===m.id&&e.kind==='PHYSICOCHEMICAL').map(e=><details key={e.id}><summary>{t('已登记理化性质','Registered properties')}</summary>
         {e.values?<dl>{Object.entries(e.values).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>:<p>{e.reason}</p>}</details>)}</article>)}</section>;
 }

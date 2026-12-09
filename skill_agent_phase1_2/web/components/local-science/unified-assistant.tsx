@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import {useEffect,useRef,useState} from 'react';
 import {ApiError,explain,get,post} from './api-client';
 import {BudgetLine,CredentialLabel,type Budget,type CredentialStatus} from './assistant-budget';
@@ -111,6 +112,6 @@ export default function UnifiedAssistant({study,en}:{study:string;en:boolean}){
     }}>{opt.label||[opt.left,opt.right].filter(Boolean).join(' / ')||t('选择对象','Select object')}</button>)}
     {showAudit&&<pre>{JSON.stringify(visible.accounting,null,2)}</pre>}
   </section>}
-  {index&&<section className="panel"><h2>{t('历史分析记录','Saved analyses')}</h2>{index.runs.map(r=><p key={r.id}><a href={'/research-agent?'+new URLSearchParams({study,assistantRun:r.id})} onClick={e=>{if(e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;e.preventDefault();pick(r.id);setNotice('');setError('');setId(r.id);}}>{r.objective}</a> · {r.provenance_badge||states[r.status]?.[Number(en)]||r.status}</p>)}</section>}
+  {index&&<section className="panel"><h2>{t('历史分析记录','Saved analyses')}</h2>{index.runs.map(r=><p key={r.id}><Link href={'/research-agent?'+new URLSearchParams({study,assistantRun:r.id})} onClick={e=>{if(e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;e.preventDefault();pick(r.id);setNotice('');setError('');setId(r.id);}}>{r.objective}</Link> · {r.provenance_badge||states[r.status]?.[Number(en)]||r.status}</p>)}</section>}
  </div>;
 }

@@ -55,7 +55,7 @@ function target(study:string,tab:string){
   return destination('binding-predictions',study,{bpTab:tab});
 }
 function Tiles({items}:{items:[string,number,string][]}){
-  return <dl className={css.tiles}>{items.map(([label,n,href])=><div key={label}><dt><a href={href}>{label}</a></dt><dd>{n}</dd></div>)}</dl>;
+  return <dl className={css.tiles}>{items.map(([label,n,href])=><div key={label}><dt><Link href={href}>{label}</Link></dt><dd>{n}</dd></div>)}</dl>;
 }
 export function StudyOverview({base,study,t,en}:ViewProps){
   const {data,fault,retry}=useStudyView<SummaryView>(base+'/overview',study,en);
@@ -80,11 +80,11 @@ export function StudyOverview({base,study,t,en}:ViewProps){
       <small>{single.seed!==null?t('仅有一个已知 Seed，无法评估跨 Seed 波动。','One known seed. Cross-seed variation cannot be estimated.'):t('Seed 信息不足，无法评估跨 Seed 波动。','Seed metadata is insufficient to assess variation.')}</small></div>}
     {data.runs.length>0&&<p className="hub-science-note">{t('亲和力为模型预测值，仍需实验验证。','Affinity values are model predictions awaiting experimental validation.')}</p>}
     <nav className="hub-links" aria-label={t('专业视图直达','Open saved results')}>
-      {!!c.runs&&<a href={bp('overview')}>{t('查看预测结果','View predictions')} →</a>}{!!c.poses&&<a href={bp('structure')}>{t('查看三维结构','View structures')} →</a>}
+      {!!c.runs&&<Link href={bp('overview')}>{t('查看预测结果','View predictions')} →</Link>}{!!c.poses&&<Link href={bp('structure')}>{t('查看三维结构','View structures')} →</Link>}
       {!!c.pairs&&<SavedContactShortcut study={study} base={base} t={t}/>}
-      {!!c.reports&&<a href={c.report_sources.M2_OUTPUT_SNAPSHOT?bp('outputs'):destination('reports',study)}>{t('查看已保存报告','Open saved reports')} →</a>}
+      {!!c.reports&&<Link href={c.report_sources.M2_OUTPUT_SNAPSHOT?bp('outputs'):destination('reports',study)}>{t('查看已保存报告','Open saved reports')} →</Link>}
     </nav></section>
-    <section className="panel hub-stages"><h2>{t('科研阶段进度','Study progress')}</h2><ol>{stages.map(([name,value,href])=><li key={name}><a href={href}><span>{name}</span><strong>{value}</strong></a></li>)}</ol>
+    <section className="panel hub-stages"><h2>{t('科研阶段进度','Study progress')}</h2><ol>{stages.map(([name,value,href])=><li key={name}><Link href={href}><span>{name}</span><strong>{value}</strong></Link></li>)}</ol>
     <details><summary>{t('登记来源与科研记录','Registration and scientific records')}</summary>
       <dl className={css.details}>{([
         [t('预测输入合格身份','Prediction-eligible identities'),c.eligible],[t('历史资产导入批次','Historical asset imports'),c.historical_imports],
@@ -169,7 +169,7 @@ export function BindingOverview({base,study,t,en}:ViewProps){
             {native&&run&&<small>iPTM {metricValue(run.iptm)} · ligand iPTM {metricValue(run.ligand_iptm)}</small>}</td></tr>;
       });
     })}</tbody></table></div>}
-    <nav className="actions"><a href={target(study,'residues')}>{t('比较残基','Compare residues')}</a><a href={target(study,'outputs')}>{t('打开报告','Open reports')}</a></nav>
+    <nav className="actions"><Link href={target(study,'residues')}>{t('比较残基','Compare residues')}</Link><Link href={target(study,'outputs')}>{t('打开报告','Open reports')}</Link></nav>
     <details><summary>{t('构建体、预测身份与来源','Constructs, prediction identities and sources')}</summary>
       <ul>{data.constructs.map(v=><li key={v.id}>{v.accession} · {v.type} · {v.length} aa</li>)}</ul>
       <ul>{data.molecules.map(m=><li key={m.id}>{identityName(m,t)} · {m.roles.map(v=>roleLabel(v,t)).join(', ')} · {m.grade} · <code>{m.full_inchikey||m.id}</code></li>)}</ul>
