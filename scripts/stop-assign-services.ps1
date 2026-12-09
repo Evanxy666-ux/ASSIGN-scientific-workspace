@@ -69,9 +69,7 @@ try{
         }
     }
     for($i=$handles.Count-1;$i -ge 0;$i--){
-        $p=$handles[$i]
-        if(!$p.HasExited){try{$p.Kill()}catch [InvalidOperationException]{if(!$p.HasExited){throw}}}
-        if(!$p.WaitForExit(5000)){throw 'Verified process did not stop.'}
+        Stop-UnifiedProcess $handles[$i]
     }
     $deadline=[DateTime]::UtcNow.AddSeconds(5)
     do{

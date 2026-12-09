@@ -33,3 +33,16 @@ function Owned([int]$Listener,$Record){
     return $false
 }
 
+
+function Stop-UnifiedProcess($Process){
+    if($Process.HasExited){return}
+    try{$Process.Kill()}
+    catch{
+        $reason=$_.Exception.GetBaseException()
+        $exitRace=$reason -is [InvalidOperationException] -or (
+            $reason -is [ComponentModel.Win32Exception] -and $reason.NativeErrorCode -eq 5)
+        if($exitRace -and $Process.WaitForExit(5000)){return}
+        throw
+    }
+    if(!$Process.WaitForExit(5000)){throw 'Verified process did not stop.'}
+}

@@ -150,3 +150,25 @@ Repair-ReusedPostmasterPid $env:M31_TEST_DATA $env:M31_TEST_ROOT
         assert [p.read_bytes() for p in tmp_path.glob("stale-postmaster-*.pid")] == [original]
     else:
         assert not list(tmp_path.glob("stale-postmaster-*.pid"))
+
+
+@pytest.mark.parametrize("exits", [True, False])
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows process termination semantics")
+def test_stop_accepts_access_denied_only_when_the_held_process_exits(tmp_path, exits):
+    import os
+    import subprocess
+    import assign_supervisor as module
+
+    script = r'''
+$ErrorActionPreference='Stop'
+. $env:M31_PROCESS_HELPER
+$p=[pscustomobject]@{HasExited=$false;id=1}
+$p|Add-Member ScriptMethod Kill {throw [ComponentModel.Win32Exception]::new(5)}
+$p|Add-Member ScriptMethod WaitForExit {param($ms); return $env:M31_SIMULATED_EXIT -eq 'yes'}
+Stop-UnifiedProcess $p
+'''
+    result = subprocess.run(module.powershell("-Command",script),
+                            env=dict(os.environ,M31_PROCESS_HELPER=str(SCRIPTS/"unified-process.ps1"),
+                                     M31_SIMULATED_EXIT="yes" if exits else "no"),
+                            capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+    assert (result.returncode == 0) is exits
