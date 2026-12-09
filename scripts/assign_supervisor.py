@@ -249,7 +249,7 @@ class Supervisor:
 
     def fence(self):
         if self.pause.exists():
-            return "PAUSED_BY_OPERATOR", None
+            return "PAUSED_BY_OPERATOR", self.parse_pointer()
         release = self.parse_pointer()
         if release is None:
             return "YIELDED_CUTOVER_HOLD", None
@@ -504,10 +504,14 @@ class Supervisor:
                         helper = release.script.with_name("stop-assign-services.ps1")
                         if not helper.is_file():
                             helper = Path(__file__).with_name("stop-assign-services.ps1")
-                        run_quiet(powershell("-File", str(helper), "-WorkspaceRoot", str(self.root),
-                                             "-ReleaseRoot", str(release.script.parents[1]), "-RuntimeHash", release.runtime,
-                                             "-WebPort", str(self.web), "-ApiPort", str(self.api), "-DatabasePort", str(self.db)),
-                                  env=launch_environment(), timeout=120)
+                        try:
+                            run_quiet(powershell("-File", str(helper), "-WorkspaceRoot", str(self.root),
+                                                 "-ReleaseRoot", str(release.script.parents[1]), "-RuntimeHash", release.runtime,
+                                                 "-WebPort", str(self.web), "-ApiPort", str(self.api), "-DatabasePort", str(self.db)),
+                                      env=launch_environment(), timeout=120, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                        except subprocess.CalledProcessError as error:
+                            atomic_write(self.journal / "supervisor-stop.err", (error.stdout or b"")[-32768:])
+                            raise RuntimeError("OWNED_SERVICE_STOP_FAILED_SEE_SUPERVISOR_STOP_ERR") from None
                         if any(tcp_listens(port) for port in (self.web, self.api, self.db)):
                             raise RuntimeError("UNEXPECTED_LISTENER_AFTER_STOP")
                         return self.status()

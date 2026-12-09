@@ -25,6 +25,7 @@ function Capture([int]$ProcessId,[DateTime]$MinTime){
     try{$null=$p.Handle}catch{$p.Dispose();throw}
     if($p.StartTime -lt $MinTime){$p.Dispose();throw 'Process identity predates its managed parent.'}
     $handles.Add($p)
+    return $p.StartTime
 }
 try{
     $processes=@(Get-CimInstance Win32_Process)
@@ -57,10 +58,12 @@ try{
         $queue.Enqueue(@{id=[int]$top.Id; started=$top.StartTime})
         while($queue.Count){
             $entry=$queue.Dequeue()
-            Capture $entry.id $entry.started
-            foreach($descendant in ($processes|Where-Object ParentProcessId -eq $entry.id)){
-                if($descendant.CreationDate -ge $entry.started){
-                    $queue.Enqueue(@{id=[int]$descendant.ProcessId; started=$descendant.CreationDate})
+            $actualStart=Capture $entry.id $entry.started
+            if($actualStart){
+                foreach($descendant in ($processes|Where-Object ParentProcessId -eq $entry.id)){
+                    if($descendant.CreationDate -ge $actualStart){
+                        $queue.Enqueue(@{id=[int]$descendant.ProcessId; started=$actualStart})
+                    }
                 }
             }
         }
@@ -70,7 +73,13 @@ try{
         if(!$p.HasExited){try{$p.Kill()}catch [InvalidOperationException]{if(!$p.HasExited){throw}}}
         if(!$p.WaitForExit(5000)){throw 'Verified process did not stop.'}
     }
-    if((PortOwner $WebPort) -or (PortOwner $ApiPort)){throw 'An unexpected listener remains.'}
+    $deadline=[DateTime]::UtcNow.AddSeconds(5)
+    do{
+        $listeners=@([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners().Port)
+        if($WebPort -notin $listeners -and $ApiPort -notin $listeners){break}
+        Start-Sleep -Milliseconds 200
+    }while([DateTime]::UtcNow -lt $deadline)
+    if($WebPort -in $listeners -or $ApiPort -in $listeners){throw 'An unexpected application listener remains.'}
     $dbScript=Join-Path $release 'scripts/unified-postgres.ps1'
     if(!(Select-String -Path $dbScript -SimpleMatch "'Stop'" -Quiet)){
         $dbScript=Join-Path $PSScriptRoot 'unified-postgres.ps1'
