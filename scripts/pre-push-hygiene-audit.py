@@ -11,9 +11,12 @@ from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 
+from assign_handoff import DEFAULT_STATE, approved, handoff_path
+
+
 BASELINE = "2b442bc"
 TARGET = "Evanxy666-ux/ASSIGN-scientific-workspace"
-HANDOFF_STATE = Path("D:/ASSIGN/qa/m3-agent-handoff/handoff_state.json")
+HANDOFF_STATE = DEFAULT_STATE
 PUBLIC_REPO_AUTH = Path("D:/ASSIGN/qa/m3-agent-handoff/user_public_repo_authorization.json")
 MAX_BLOB_BYTES = 10_000_000
 FORBIDDEN_DIRECTORIES = {
@@ -38,7 +41,6 @@ CONTENT_RULES = {
     ),
 }
 PLACEHOLDER_PASSWORD_PREFIXES = (b"your_", b"changeme", b"example", b"placeholder")
-HEX_SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 
 
 class ScanError(Exception):
@@ -240,29 +242,12 @@ def public_repo_authorized(path):
     )
 
 
-def formally_approved(commit, tree):
+def formally_approved(commit, tree, path=None):
     try:
-        state = json.loads(HANDOFF_STATE.read_text(encoding="utf-8-sig"))
-        phase = state["phase"]
-        lock = state["approved_artifact_lock"]
-        review = state["agy_review"]
-        submission = state["codex_submission"]
-        manifest = lock["release_manifest_sha256"]
-        return (
-            state["schema_version"] == "1.2"
-            and phase in {"PHASE_A", "PHASE_B"}
-            and state["status"] == "FORMAL_APPROVED"
-            and state["gate"] == "TAG_AND_PUSH"
-            and state["active_owner"] == "CODEX"
-            and review["verdict"] == "FORMAL_APPROVED"
-            and review["reviewed_gate"] == submission["gate"] == "FORMAL_CUTOVER"
-            and lock["approved_phase"] == review["reviewed_phase"] == submission["phase"] == phase
-            and lock["commit_sha"] == review["reviewed_commit_sha"] == submission["commit_sha"] == commit
-            and lock["tree_sha"] == submission["tree_sha"] == tree
-            and (review.get("approved_tree_sha") or tree) == tree
-            and HEX_SHA256.fullmatch(manifest) is not None
-            and review["release_manifest_sha256"] == submission["release_manifest_sha256"] == manifest
-        )
+        state = json.loads(handoff_path(HANDOFF_STATE, path).read_text(encoding="utf-8-sig"))
+        return approved(state, status="FORMAL_APPROVED", next_gate="TAG_AND_PUSH", reviewed_gate="FORMAL_CUTOVER",
+                        phase=state["phase"], commit=commit, tree=tree,
+                        manifest=state["approved_artifact_lock"]["release_manifest_sha256"])
     except (OSError, ValueError, KeyError, TypeError):
         return False
 
@@ -273,6 +258,7 @@ def main(argv=None):
     parser.add_argument("--head", default="HEAD", help="Commit to audit, resolved once before scanning.")
     parser.add_argument("--public-auth-file", type=Path, default=PUBLIC_REPO_AUTH,
                         help="Local public repository authorization JSON.")
+    parser.add_argument("--handoff-state", type=Path, help="Approved local handoff state JSON.")
     args = parser.parse_args(argv)
     git = Git(args.repo.resolve())
     report = {
@@ -312,7 +298,7 @@ def main(argv=None):
             blockers.append("PUBLIC_REPO_REQUIRES_USER_CONFIRMATION")
     elif visibility != "PRIVATE":
         blockers.append("PRIVATE_REPO_NOT_CONFIRMED")
-    if not formally_approved(report.get("commit_sha"), report.get("tree_sha")):
+    if not formally_approved(report.get("commit_sha"), report.get("tree_sha"), args.handoff_state):
         blockers.append("FORMAL_APPROVAL_REQUIRED")
     report["push_blockers"] = blockers
     report["push_allowed"] = not blockers

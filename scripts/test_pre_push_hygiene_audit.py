@@ -131,6 +131,20 @@ class HygieneAuditTest(unittest.TestCase):
             encoding="utf-8",
         )
 
+    def test_v2_accepts_configured_phase_and_explicit_state(self):
+        self.approve()
+        state = json.loads(self.state_path.read_bytes())
+        state.update(schema_version="2.0", phase="PHASE_M31", active_lease_id="test-lease",
+                     config={"phases":["PHASE_M31"]})
+        state["approved_artifact_lock"]["approved_phase"] = "PHASE_M31"
+        state["codex_submission"].update(phase="PHASE_M31", submitted_with_lease_id="test-lease")
+        state["agy_review"]["reviewed_phase"] = "PHASE_M31"
+        self.state_path.write_text(json.dumps(state),encoding="utf-8")
+        self.assertTrue(self.audit.formally_approved(self.clean,self.clean_tree,self.state_path))
+        state["config"]["phases"] = ["PHASE_OTHER"]
+        self.state_path.write_text(json.dumps(state),encoding="utf-8")
+        self.assertFalse(self.audit.formally_approved(self.clean,self.clean_tree,self.state_path))
+
     def test_removed_history_is_detected_including_baseline_blob_at_new_path(self):
         self.assertEqual(self.git("ls-tree", "-r", "--name-only", "HEAD"), "readme.txt")
         code, report = self.run_audit()

@@ -3,7 +3,6 @@ import argparse
 import hashlib
 from importlib import import_module
 import json
-import msvcrt
 import os
 from pathlib import Path
 import re
@@ -12,6 +11,8 @@ import subprocess
 import sys
 from types import ModuleType
 
+from assign_handoff import DEFAULT_STATE, approved, handoff_path, valid_phase
+from assign_supervisor import file_lock
 from stage_unified_release import git, immutable, launcher_for_release, stage_d2_provider, verify_web_api_binding
 import switch_unified_release as switch
 from unified_ops_protection import copy_source, dump, hash_file, load, now, put, read, require
@@ -19,7 +20,7 @@ from unified_ops_protection import copy_source, dump, hash_file, load, now, put,
 
 HOST = Path("D:/ASSIGN")
 CHECKOUT = Path(__file__).resolve().parents[1]
-STATE = HOST / "qa/m3-agent-handoff/handoff_state.json"
+STATE = DEFAULT_STATE
 CUTOVER_LOCK = HOST / "qa/m23-formal-20770-acceptance-20261205/official-cutover.lock"
 OBSERVER = HOST / "qa/m22/formal-registration-42447e39/registration-observer.py"
 
@@ -65,23 +66,21 @@ def stage_metadata(root, release, directory, active, sha):
     }
 
 
-def candidate_lock(candidate_path, lease, operation):
-    state = read(STATE)
+def candidate_lock(candidate_path, lease, operation, state_path=None):
+    state = read(handoff_path(STATE, state_path))
     candidate = read(candidate_path)
-    phase, sha = candidate["stage"], candidate["sha"]
-    require(phase in ("PHASE_A", "PHASE_B") and re.fullmatch("[0-9a-f]{40}", sha), "invalid M3 candidate")
+    phase, sha, tree = candidate["stage"], candidate["sha"], candidate["source_tree"]
+    require(valid_phase(state, phase) and re.fullmatch("[0-9a-f]{40}", sha)
+            and re.fullmatch("[0-9a-f]{40}", tree), "invalid M3 candidate")
     require(lease and state["active_owner"] == "CODEX" and state["active_lease_id"] == lease
             and state["phase"] == phase, "formal release lease expired")
     if operation != "rollback":
-        lock = state["approved_artifact_lock"] or {}
-        require(state["gate"] == "FORMAL_CUTOVER" and state["status"] == "CANDIDATE_APPROVED"
-                and lock["approved_phase"] == phase and lock["commit_sha"] == sha
-                and lock["tree_sha"] == candidate["source_tree"]
-                and lock["release_manifest_sha256"] == hash_file(candidate_path)
-                and state["agy_review"]["verdict"] == "CANDIDATE_APPROVED",
+        require(approved(state, status="CANDIDATE_APPROVED", next_gate="FORMAL_CUTOVER", reviewed_gate="CANDIDATE",
+                         phase=phase, commit=sha, tree=tree, manifest=hash_file(candidate_path)),
                 "candidate SHA, tree or release manifest is unapproved")
-    require(git(CHECKOUT, "rev-parse", "HEAD") == sha and not git(CHECKOUT, "status", "--porcelain"),
-            "candidate source worktree changed")
+    require(git(CHECKOUT, "rev-parse", "HEAD") == sha
+            and git(CHECKOUT, "rev-parse", "HEAD^{tree}") == tree
+            and not git(CHECKOUT, "status", "--porcelain"), "candidate source worktree changed")
     for name, digest in candidate["receipts_sha256"].items():
         require(Path(name).name == name and hash_file(candidate_path.parent / name) == digest,
                 "candidate acceptance receipt changed")
@@ -105,8 +104,8 @@ def protected_snapshot(directory, active):
     })
 
 
-def stage(candidate_path, lease):
-    candidate = candidate_lock(candidate_path, lease, "stage")
+def stage(candidate_path, lease, state_path=None):
+    candidate = candidate_lock(candidate_path, lease, "stage", state_path)
     sha = candidate["sha"]
     active = active_baseline(HOST)
     directory = candidate_path.parent / "formal"
@@ -121,7 +120,10 @@ def stage(candidate_path, lease):
             and not git(release, "status", "--porcelain"), "formal release source differs from candidate")
     web = release / "skill_agent_phase1_2/web"
     tested = candidate_path.parent / "web"
-    require(hash_file(web / "package-lock.json") == hash_file(tested / "package-lock.json"), "tested Next lockfile differs")
+    release_lock = (web / "package-lock.json").read_bytes()
+    tested_lock = (tested / "package-lock.json").read_bytes()
+    require(release_lock.replace(b"\r\n", b"\n") == tested_lock.replace(b"\r\n", b"\n"),
+            "tested Next lockfile differs")
     if not (web / "node_modules").exists():
         shutil.copytree(tested / "node_modules", web / "node_modules", symlinks=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("ASSIGN_", "NEXT_PUBLIC_", "DEEPSEEK_"))}
@@ -132,10 +134,10 @@ def stage(candidate_path, lease):
             subprocess.run(["node", str(web / "node_modules/next/dist/bin/next"), "build", "--webpack"],
                            cwd=web, check=True, timeout=600, env=env, stdout=output, stderr=subprocess.STDOUT)
     verify_web_api_binding(web, 20771)
-    candidate_lock(candidate_path, lease, "stage")
+    candidate_lock(candidate_path, lease, "stage", state_path)
     proof = directory / "protection"
     protected_snapshot(proof, active)
-    candidate_lock(candidate_path, lease, "stage")
+    candidate_lock(candidate_path, lease, "stage", state_path)
     result = stage_metadata(HOST, release, directory, active, sha)
     assets = {
         path.relative_to(web).as_posix(): hash_file(path)
@@ -179,15 +181,15 @@ def apply_m3_extension(connection, release):
                 del sys.modules[name]
 
 
-def switch_release(mode, candidate_path, lease):
-    candidate = candidate_lock(candidate_path, lease, mode)
+def switch_release(mode, candidate_path, lease, state_path=None):
+    candidate = candidate_lock(candidate_path, lease, mode, state_path)
     directory = candidate_path.parent / "formal"
     staged = directory / "RELEASE_STAGED.json"
     manifest = read(staged)
     sha = candidate["sha"]
 
     def verify(record, receipt):
-        candidate_lock(candidate_path, lease, mode)
+        candidate_lock(candidate_path, lease, mode, state_path)
         require(record == manifest and receipt == staged and record["new"] == sha
                 and record["candidate_manifest_sha256"] == hash_file(candidate_path), "formal evidence does not match review")
         proof = directory / "protection"
@@ -231,30 +233,28 @@ def switch_release(mode, candidate_path, lease):
                  "-File", str(repo / "scripts/unified-open.ps1"), "-Action", role,
                  "-WorkspaceRoot", str(HOST), "-ManagedDatabase", "-M2RuntimeHash", manifest[side + "_manifest"],
                  "-SettingsFile", str(HOST / "runtime/local-science.json")],
-                env=settings, check=True, timeout=80, stdout=subprocess.DEVNULL,
+                env=settings, check=True, timeout=190, stdout=subprocess.DEVNULL,
             )
 
-    with CUTOVER_LOCK.open("a+b") as lock:
-        lock.seek(0)
-        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-        try:
-            switch.operation(mode, staged, prepare=verify, restart=restart,
-                             after_drain=(lambda connection: apply_m3_extension(connection, HOST / "releases" / sha))
-                             if candidate["stage"] == "PHASE_B" else None)
-        finally:
-            lock.seek(0)
-            msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+    recovery_lock = HOST / "runtime/service/supervisor-recovery.lock"
+    with file_lock(recovery_lock) as idle, file_lock(CUTOVER_LOCK) as acquired:
+        require(idle and acquired, "another managed recovery or cutover is active")
+        switch.operation(mode, staged, prepare=verify, restart=restart,
+                         after_drain=(lambda connection: apply_m3_extension(connection, HOST / "releases" / sha))
+                         if candidate["stage"] in {"PHASE_B", "PHASE_M31"} else None)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("stage", "publish", "rollback"))
+    parser.add_argument("operation", choices=("stage", "publish", "switch", "rollback"))
     parser.add_argument("--candidate-manifest", required=True, type=Path)
     parser.add_argument("--lease-id", required=True)
+    parser.add_argument("--handoff-state", type=Path)
     args = parser.parse_args()
     candidate_path = args.candidate_manifest.resolve()
     require(candidate_path.is_relative_to((HOST / "qa").resolve()), "formal release evidence must be in ASSIGN QA")
     if args.operation == "stage":
-        stage(candidate_path, args.lease_id)
+        stage(candidate_path, args.lease_id, args.handoff_state)
     else:
-        switch_release(args.operation, candidate_path, args.lease_id)
+        switch_release("publish" if args.operation == "switch" else args.operation,
+                       candidate_path, args.lease_id, args.handoff_state)

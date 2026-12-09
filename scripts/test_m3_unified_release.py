@@ -16,35 +16,31 @@ HOST = Path("D:/ASSIGN")
 NEW = "3" * 40
 
 
-def host_shape():
-    if not (HOST / "Open-ASSIGN.cmd").is_file():
-        pytest.skip("Current Windows deployment launcher is unavailable")
-    services = HOST / "runtime/service"
-    web = json.loads((services / "Web.json").read_text(encoding="utf-8-sig"))
-    old = Path(web["repo"]).name
-    runtime = web["m2_manifest"]
-    config = HOST / "runtime/m2-releases" / f"{runtime}.json"
-    return old, runtime, (HOST / "Open-ASSIGN.cmd").read_bytes(), config
-
-
 def test_current_baseline_stages_once_and_can_switch_both_directions(tmp_path, monkeypatch):
     assert importlib.util.find_spec("m3_unified_release"), "continuous M3 release entry point is missing"
     import m3_unified_release as m3
     import switch_unified_release as switch
 
-    old, runtime, launcher, config = host_shape()
+    old = "1" * 40
+    provider = (SCRIPTS.parent / "config/d2-input-provider/profile-v2.json").read_bytes()
+    import hashlib
+    prior = {"contract":"assign.m2.runtime.v1","release_sha":old,"profile":"product",
+             "provider_relative_path":"runtime/d2-input-provider/profile-v2.json",
+             "provider_sha256":hashlib.sha256(provider).hexdigest()}
+    raw = json.dumps(prior).encode()
+    runtime = hashlib.sha256(raw).hexdigest()
+    launcher = (f'@echo off\r\nsetlocal\r\n"releases\\{old}\\scripts\\unified-open.ps1" '
+                f'-Action Open -M2RuntimeHash {runtime}\r\n').encode()
     (tmp_path / "Open-ASSIGN.cmd").write_bytes(launcher)
     services = tmp_path / "runtime/service"
     services.mkdir(parents=True)
-    for name in ("Web", "Api"):
-        original = json.loads((HOST / "runtime/service" / f"{name}.json").read_text(encoding="utf-8-sig"))
-        original["repo"] = str(tmp_path / "releases" / old)
-        (services / f"{name}.json").write_text(json.dumps(original), encoding="utf-8")
-    cfg = tmp_path / "runtime/m2-releases" / config.name
+    for name, port in (("Web",20770),("Api",20771)):
+        original = {"port":port,"m2_manifest":runtime,"repo":str(tmp_path / "releases" / old)}
+        (services / f"{name}.json").write_text(json.dumps(original),encoding="utf-8")
+    cfg = tmp_path / "runtime/m2-releases" / f"{runtime}.json"
     cfg.parent.mkdir()
-    shutil.copyfile(config, cfg)
-    previous = json.loads(cfg.read_bytes())
-    provider = (HOST / previous["provider_relative_path"]).read_bytes()
+    cfg.write_bytes(raw)
+    previous = json.loads(raw)
     old_provider = tmp_path / previous["provider_relative_path"]
     old_provider.parent.mkdir(parents=True, exist_ok=True)
     old_provider.write_bytes(provider)
@@ -198,3 +194,37 @@ def test_m3_extension_loads_only_the_reviewed_release_and_restores_connection(tm
     assert conn.row_factory is sentinel
     assert sys.modules["skill_agent_phase1_2.backend.extension_migrations"] is old
     assert not any(name.startswith("_assign_m3_release_") for name in sys.modules)
+
+@pytest.mark.parametrize("schema,phase", [("1.2","PHASE_A"),("2.0","PHASE_M31")])
+def test_candidate_release_matches_selected_handoff_and_live_git_tree(tmp_path, monkeypatch, schema, phase):
+    import m3_unified_release as m3
+
+    sha, tree = "a"*40, "b"*40
+    candidate = tmp_path / "candidate-manifest.json"
+    candidate.write_text(json.dumps({"stage":phase,"sha":sha,"source_tree":tree,"receipts_sha256":{}}),encoding="utf-8")
+    digest = hash_file(candidate)
+    path = tmp_path / "handoff_state.json"
+    key = {"commit_sha":sha,"tree_sha":tree,"release_manifest_sha256":digest}
+    review = {"reviewed_phase":phase,"reviewed_gate":"CANDIDATE","reviewed_commit_sha":sha,
+              "approved_tree_sha":tree,"release_manifest_sha256":digest,"verdict":"CANDIDATE_APPROVED"}
+    state = {"schema_version":schema,"config":{"phases":[phase]},"phase":phase,"active_lease_id":"test-lease",
+             "status":"CANDIDATE_APPROVED","gate":"FORMAL_CUTOVER","active_owner":"CODEX",
+             "approved_artifact_lock":{"approved_phase":phase,**key},
+             "codex_submission":{"phase":phase,"gate":"CANDIDATE","submitted_with_lease_id":"test-lease",**key},
+             "agy_review":review}
+    def record():
+        path.write_text(json.dumps(state),encoding="utf-8")
+    record()
+    monkeypatch.setenv("ASSIGN_HANDOFF_STATE",str(path))
+    values = {"HEAD":sha,"HEAD^{tree}":tree,"--porcelain":""}
+    monkeypatch.setattr(m3,"git",lambda root,*args: values[args[-1]])
+    assert m3.candidate_lock(candidate,"test-lease","stage")["sha"]==sha
+    values["HEAD^{tree}"]="c"*40
+    with pytest.raises(RuntimeError):
+        m3.candidate_lock(candidate,"test-lease","stage")
+    values["HEAD^{tree}"]=tree
+    if schema=="2.0":
+        state["config"]["phases"]=["PHASE_UNRELATED"]
+        record()
+        with pytest.raises(RuntimeError):
+            m3.candidate_lock(candidate,"test-lease","stage")
