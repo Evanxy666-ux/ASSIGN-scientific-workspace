@@ -61,9 +61,10 @@ export function IntakeForm({submit,busy,t}:{submit:Submit;busy:boolean;t:Transla
     <small>{t('也可将文件拖入此处。每个文件最多 1 MB、500 条记录。','Or drop a file here. Up to 1 MB and 500 records per file.')}</small>
     <button type="button" disabled={busy||reading} onClick={()=>void demo()}>{t('载入内置演示 CSV','Load demo CSV')}</button>
     {file&&<p role="status">{file.name}{csv&&threshold?' · Vina < '+threshold:''}</p>}
-    {csv&&<details><summary>{t('调整列映射和阈值','Adjust columns and threshold')}</summary><div className="fields">
+    {csv&&(<label>{t('上传时的严格 Vina 阈值','Upload Vina threshold')}<input type="number" step="any" value={threshold} onChange={e=>setThreshold(e.target.value)}/></label>)}
+    {csv&&<details><summary>{t('调整列映射','Adjust column mapping')}</summary><div className="fields">
       {columns.map(c=><label key={c}>{c}<select value={mapping[c]} onChange={e=>setMapping({...mapping,[c]:e.target.value})}><option value="">{t('未指定','Unassigned')}</option>{headers.map((h,i)=><option key={i}>{h}</option>)}</select></label>)}
-      <label>{t('上传时的严格 Vina 阈值','Upload Vina threshold')}<input type="number" step="any" value={threshold} onChange={e=>setThreshold(e.target.value)}/></label></div></details>}
+</div></details>}
     {error&&<p role="alert">{error}</p>}
     <button className="primary" disabled={busy||reading||!file||csv&&(!mapping.smiles||!mapping.mol_id||Boolean(threshold)&&!mapping.vina_docking_score)}>{t('上传并立即完成身份 QC 与筛选','Upload, check identities and screen')}</button>
   </form>;

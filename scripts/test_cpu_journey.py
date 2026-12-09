@@ -123,7 +123,6 @@ class Journey:
         panel=self.page.get_by_test_id("molecular-intake")
         panel.get_by_label("Select local file").set_input_files(str(path))
         if threshold is not None:
-            panel.get_by_text("Adjust columns and threshold", exact=True).click()
             panel.get_by_label("Upload Vina threshold").fill(str(threshold))
         record=self.action("Upload, check identities and screen", "/upload-screen")
         self.page.get_by_test_id("candidate-comparison").wait_for()

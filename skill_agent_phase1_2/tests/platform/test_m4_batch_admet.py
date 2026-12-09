@@ -61,6 +61,13 @@ class BatchTests(TestCase):
             self.assertEqual(receipt["results"],[saved])
             worker.assert_not_called()
 
+    def test_model_filter_tuple_keeps_exact_order_and_stereo_key(self):
+        items = [{"smiles":"CCO","key":"ethanol"},{"smiles":"CCN","key":"ethylamine"}]
+        m1_admet.verify_model_inputs(items, ("CCO","CCN"), iter(("ethanol","ethylamine")))
+        for smiles, keys in [(("CCN","CCO"),("ethylamine","ethanol")), (("CCO","CCN"),("ethanol","changed"))]:
+            with self.assertRaisesRegex(ValueError, "IDENTITY_CHANGED"):
+                m1_admet.verify_model_inputs(items, smiles, keys)
+
     def test_worker_batch_requires_valid_bound_and_contract(self):
         for payload in ([], [{}]*21):
             with self.assertRaises(ValueError):

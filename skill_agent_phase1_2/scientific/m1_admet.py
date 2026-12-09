@@ -117,8 +117,7 @@ def execute(request):
     model = ADMETModel(models_dir=model_root, drugbank_path=None, num_workers=0, include_physchem=False)
     smiles = [item["smiles"] for item in items]
     valid, accepted = model._filter_valid_molecules(smiles)
-    if accepted != smiles or [Chem.MolToInchiKey(mol) for mol in valid] != [item["key"] for item in items]:
-        raise ValueError("ADMET_MODEL_INPUT_IDENTITY_CHANGED")
+    verify_model_inputs(items, accepted, (Chem.MolToInchiKey(mol) for mol in valid))
     if batch:
         values = model.predict(smiles)
         if values.index.tolist() != smiles:
@@ -129,6 +128,11 @@ def execute(request):
     results = [prediction_document(model, item, output, endpoints, provenance)
                for item, output in zip(items, outputs, strict=True)]
     return {"results": results, "provenance": provenance} if batch else results[0]
+
+
+def verify_model_inputs(items, accepted_smiles, accepted_keys):
+    if list(accepted_smiles) != [item["smiles"] for item in items] or list(accepted_keys) != [item["key"] for item in items]:
+        raise ValueError("ADMET_MODEL_INPUT_IDENTITY_CHANGED")
 
 
 def prediction_document(model, request, values, endpoints, provenance):
