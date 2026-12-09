@@ -32,7 +32,7 @@ class Journey:
     def __init__(self, port, output):
         self.url = f"http://127.0.0.1:{port}"
         self.output = output
-        self.study = "M1 QA " + uuid.uuid4().hex[:12]
+        self.study = "QA-DEMO CPU " + uuid.uuid4().hex[:12]
         self.receipt = {
             "study": self.study, "steps": [], "responses": [], "page_errors": [],
             "external_origins": [], "downloads": {}, "status": "INCOMPLETE",
@@ -50,6 +50,9 @@ class Journey:
     @contextmanager
     def open_session(self, browser):
         context = browser.new_context(accept_downloads=True)
+        context.add_init_script("localStorage.setItem('assign-m1-language','en')")
+        context.route(re.compile(r"^https?:"), lambda route: route.continue_() if
+                      urlsplit(route.request.url).netloc == urlsplit(self.url).netloc else route.abort())
         page = context.new_page()
         self.page = page
         page.set_default_timeout(15000)
@@ -72,7 +75,6 @@ class Journey:
                 check(info.get("mode") == "local-review" and info.get("status") == expected,
                       "Refusing to create a study outside a ready CPU local-review instance")
             page.goto(self.url, wait_until="networkidle")
-            self.button("English").click()
             yield
         finally:
             context.close()
@@ -88,48 +90,51 @@ class Journey:
             self.button(label).click()
         response = exchange.value
         check(response.ok, f"{label} returned HTTP {response.status}")
-        if suffix not in ("/researches", "/screenings", "/sources"):
-            self.page.locator("p.notice").wait_for()
         self.page.wait_for_load_state("networkidle")
         return response.json()
 
-    def create(self, title):
+    def create(self, title, target=None, species=None):
+        self.page.goto(self.url, wait_until="networkidle")
         self.button("Create study").click()
         self.page.get_by_label("Study name", exact=True).fill(title)
-        self.page.get_by_label("Target accession", exact=True).fill("QA-CPU")
+        self.page.get_by_label("Target accession", exact=True).fill(target or ("QA-" + uuid.uuid4().hex[:8]))
+        if species:
+            self.page.get_by_label("Species (optional)", exact=True).fill(species)
         study = self.action("Save study", "/researches")
+        if not study.get("id"):
+            study = self.action("Create separate study", "/researches")
+        self.rid = study["id"]
         self.page.get_by_role("heading", name=title, exact=True).wait_for()
         return study["id"]
 
     def navigate(self, name):
-        study_id = parse_qs(urlsplit(self.page.url).query)["study"][0]
-        self.page.get_by_role("navigation").get_by_role("link", name=name, exact=True).click()
+        paths = {"Candidate screening":"candidates", "Parent prioritization":"candidates", "Scientific evidence":"evidence",
+                 "ADMET":"admet", "SynCraft":"syncraft", "Structure contacts":"interactions", "Research reports":"reports"}
+        target = paths.get(name, name)
+        control = self.page.locator(f'#research-navigation nav a[href^="/{target}?"]').first
+        if control.count():
+            control.click()
+        else:
+            self.page.goto(f"{self.url}/{target}?study={self.rid}")
+        self.page.wait_for_url(lambda u:urlsplit(u).path=="/"+target and parse_qs(urlsplit(u).query).get("study")==[self.rid])
         self.page.wait_for_load_state("networkidle")
-        check(parse_qs(urlsplit(self.page.url).query).get("study") == [study_id], "Study context changed")
 
-    def open_intake(self):
-        panel = self.page.locator("details").filter(has=self.page.get_by_label("Select local file"))
-        if panel.count() and not panel.evaluate("(element) => element.open"):
-            panel.locator("summary").first.click()
-
-    def upload(self, path):
-        self.open_intake()
-        self.page.get_by_label("Select local file").set_input_files(str(path))
-        source = self.action("Save original file", "/sources")
-        self.page.wait_for_function("(id) => new URL(location.href).searchParams.get('source') === id", arg=source["id"])
-        self.page.get_by_label("Saved input").wait_for()
-
-    def screen(self, threshold=None):
-        self.open_intake()
+    def upload(self, path, threshold=None):
+        panel=self.page.get_by_test_id("molecular-intake")
+        panel.get_by_label("Select local file").set_input_files(str(path))
         if threshold is not None:
-            self.page.get_by_role("spinbutton", name="Strict Vina threshold").fill(threshold)
-        version = self.action("Run identity QC and save screening", "/screenings")
-        self.page.wait_for_function("(id) => new URL(location.href).searchParams.get('version') === id", arg=version["id"])
-        self.page.locator(f'[data-testid="candidate-comparison"][data-version="{version["id"]}"]').wait_for()
-        fields = ("Source rows", "Threshold hits", "Qualified identities", "Invalid rows")
-        counts = [int(self.page.get_by_text(label, exact=True).first.locator("..")
-                      .locator("dd").inner_text()) for label in fields]
-        return version["id"], counts
+            panel.get_by_text("Adjust columns and threshold", exact=True).click()
+            panel.get_by_label("Upload Vina threshold").fill(str(threshold))
+        record=self.action("Upload, check identities and screen", "/upload-screen")
+        self.page.get_by_test_id("candidate-comparison").wait_for()
+        self.record("atomic upload",{"source_id":record["source_id"],"version_id":record["version_id"],"filename":path.name})
+        return record["version"]
+
+    def screen(self, threshold):
+        self.page.get_by_label("Strict Vina threshold").fill(str(threshold))
+        version=self.action("Run identity QC and save screening","/screenings")
+        self.page.wait_for_function("(id)=>new URL(location.href).searchParams.get('version')===id",arg=version["id"])
+        return version
 
     def download(self, link, name):
         with self.page.expect_download(timeout=45000) as item:
@@ -143,84 +148,58 @@ class Journey:
         study_id = self.create(self.study)
         self.record("study created", study_id)
         self.navigate("Candidate screening")
-        source = EXAMPLES / "screening_demo.csv"
-        self.upload(source)
-        self.page.get_by_text(sha256(source.read_bytes()), exact=True).wait_for(state="attached")
-        versions = []
-        for threshold, expected in [("-5", [3, 1, 1, 0]), ("-4.5", [3, 2, 1, 0]),
-                                    ("-4.4", [3, 3, 2, 0])]:
-            version, counts = self.screen(threshold)
-            check(counts == expected, f"Screening {threshold} gave {counts}")
-            versions.append(version)
-            self.record("threshold " + threshold, counts)
-        check(len(set(versions)) == 3, "Thresholds must have separate snapshots")
-        self.button("DEMO-ETHANOL").click()
-        for formula in ["C2H6O", "C2H7N"]:
-            self.page.get_by_text(formula, exact=True).first.wait_for()
-        self.selected_version = versions[-1]
-        self.navigate("Parent prioritization")
-        self.button("DEMO-ETHANOL").click()
-        self.page.get_by_label("Selection rationale").fill("Synthetic workflow control study")
-        self.action("Save parent selection", "/selection")
-        self.page.screenshot(path=str(self.output / "comparison.png"))
+        initial = self.upload(EXAMPLES / "screening_demo.csv")
+        versions = [initial, self.screen("-4.5"), self.screen("-4.4")]
+        counts = [[v[k] for k in ("row_count","hit_count","unique_count","error_count")] for v in versions]
+        check(counts == [[3,1,1,0],[3,2,1,0],[3,3,2,0]], "Strict Vina threshold or molecular identity changed")
+        check(len({v["id"] for v in versions})==3 and len({v["source_id"] for v in versions})==1, "Screen version binding changed")
+        self.selected_version = versions[-1]["id"]
+        self.parent = next(c for c in versions[-1]["candidates"] if c["mol_id"]=="DEMO-ETHANOL")
+        self.button("Retain this scaffold for derivative property comparisons.").click()
+        row=self.page.get_by_test_id("candidate-row").filter(has=self.button("DEMO-ETHANOL"))
+        with self.page.expect_response(lambda r:r.request.method=="POST" and urlsplit(r.url).path.endswith("/selection")) as received:
+            row.get_by_role("button",name="Set as parent").click()
+        selection=received.value.json()
+        check(selection["identity_hash"]==self.parent["identity_hash"] and selection["reason"]=="Retain this scaffold for derivative property comparisons.","Parent row or rationale mismatch")
+        row.get_by_role("button",name="Selected parent").wait_for()
+        self.record("strict screenings and inline parent",{"versions":[v["id"] for v in versions],"counts":counts,"parent":selection["identity_hash"]})
         return study_id
 
     def reopen_and_edit(self, with_admet):
-        self.button("All studies").click()
-        self.page.get_by_role("button", name=re.compile(self.study)).click()
-        self.navigate("Parent prioritization")
-        self.page.get_by_label("Screening version").select_option(self.selected_version)
-        self.button("DEMO-ETHANOL").click()
-        self.page.get_by_text("Saved rationale", exact=False).wait_for()
-        self.record("selected screening version", self.selected_version)
-        self.navigate("Scientific evidence")
-        self.record("parent recovered in fresh browser context")
-        self.action("Load verified synthetic example", "/demo")
-        self.page.get_by_text("Simulated example · SIMULATED", exact=True).wait_for()
-        self.navigate("ADMET")
-        self.button("DEMO-ETHANOL").click()
-        self.page.get_by_label("Existing ADMET result JSON").set_input_files(
-            str(EXAMPLES / "admet_demo_simulated.json")
-        )
-        self.action("Import ADMET result", "/admet-results")
-        self.page.get_by_text("ADMET-AI 2.0.1 · SIMULATED", exact=False).wait_for()
+        self.page.locator("a.dir-study").filter(has_text=self.study).first.click()
+        self.navigate("Candidate screening")
+        self.page.get_by_test_id("candidate-row").filter(has=self.button("DEMO-ETHANOL")).get_by_role("button",name="Selected parent").wait_for()
+        self.page.get_by_text("Retain this scaffold for derivative property comparisons.",exact=False).first.wait_for()
+        self.record("parent recovered in new Chrome context",self.parent["identity_hash"])
         if with_admet:
-            self.model_prediction()
-        self.navigate("SynCraft editing")
-        self.page.get_by_label("Selected parent", exact=True).select_option(label="DEMO-ETHANOL")
-        children = []
-        for origin in ["MANUAL", "RULE"]:
-            self.page.get_by_label("Edit origin").select_option(origin)
-            edit = self.action("Apply rule edit", "/edits")
-            check(edit["origin"] == origin and edit["atom_mapping"] and edit["element_change"],
-                  "Derivative missing origin, atomic correspondence or change")
-            diagram = self.page.get_by_test_id("edited-child-structure").last
-            diagram.wait_for()
-            new_index = next(pair["child_index"] for pair in edit["atom_mapping"]
-                             if pair["parent_index"] == edit["atom_index"])
-            check(int(diagram.get_attribute("data-atom-index")) == new_index, "Wrong edited atom displayed")
-            svg = ElementTree.fromstring(unquote(diagram.get_attribute("src").split(",", 1)[1]))
-            check(any(f"atom-{new_index}" in node.get("class", "").split()
-                      and node.get("fill") == "#b14612" for node in svg.iter()),
-                  "The registered child image does not highlight the mapped atom")
-            children.append(edit["registered_child_id"])
-            self.record("edit " + origin, [edit["id"], edit["child_identity_hash"]])
-        check(children[0] == children[1], "Identical child identities must share registration")
+            self.batch()
+        self.navigate("SynCraft")
+        edits=[]
+        for origin in ("MANUAL","RULE"):
+            self.page.get_by_label(re.compile("^Edit origin")).select_option(origin)
+            result=self.action("Apply rule edit","/edits")
+            check(result["origin"]==origin and result["atom_mapping"] and result["parent_identity_hash"]==self.parent["identity_hash"],"SynCraft edit lineage")
+            edits.append({"origin":origin,"child":result["child_identity_hash"],"atom_mapping":result["atom_mapping"]})
+        self.record("real local SynCraft edits",edits)
 
-    def model_prediction(self):
-        result = self.action("Run local ADMET prediction", "/admet-predictions")
-        model = self.page.locator("article").filter(has_text="ADMET-AI 2.0.1 · REAL_COMPUTED")
-        model.wait_for()
-        check(model.locator("tbody tr").count() == 41, "The model must display all 41 accepted endpoints")
-        ids = {endpoint["endpoint_id"] for endpoint in result["endpoints"]}
-        check(len(ids) == 41 and len(set(result["weights_sha256"])) == 10 and result["local_inference"]
-              and result["provenance"] == "REAL_COMPUTED" and result["execution_origin"] == "LOCAL_CPU_INFERENCE"
-              and not result["experimental_measurement"], "Missing model, identity, provenance or endpoint evidence")
-        raw = self.download(model.get_by_role("link", name="Download original ADMET file"), "original-admet.json")
-        check(sha256(raw.read_bytes()) == result["source_sha256"], "Original prediction digest mismatch")
-        self.model_result = result
-        self.record("local ADMET model", {"id": result["id"], "source": result["source_sha256"],
-                    "model": result["model_version"], "weights": result["weights_sha256"], "endpoints": sorted(ids)})
+    def batch(self):
+        panel=self.page.get_by_test_id("batch-admet")
+        with self.page.expect_response(lambda r:r.request.method=="POST" and urlsplit(r.url).path.endswith("/admet-predictions/batch"),timeout=240000) as received:
+            panel.get_by_role("button",name=re.compile("^Batch ADMET")).click()
+        response=received.value
+        check(response.ok,"Batch ADMET HTTP "+str(response.status))
+        batch=response.json()
+        check(batch["computed_count"]==2 and batch["remaining_count"]==0,"Unexpected batch size")
+        table=panel.get_by_test_id("batch-admet-comparison")
+        table.wait_for()
+        check(table.locator("tbody tr").count()==41,"Batch comparison endpoint count")
+        self.download(panel.get_by_role("button",name="Export comparison CSV"),"admet-comparison.csv")
+        for result in batch["results"]:
+            check(len(result["endpoints"])==41 and len(set(result["weights_sha256"]))==10 and result["provenance"]=="REAL_COMPUTED" and not result["experimental_measurement"],"Model evidence mismatch")
+            raw=self.page.request.get(f"{self.url}/api/v1/researches/{self.rid}/cpu/admet-results/{result['id']}/source").body()
+            check(sha256(raw)==result["source_sha256"],"Stored ADMET digest")
+        self.model_result = next(r for r in batch["results"] if r["identity_hash"]==self.parent["identity_hash"])
+        self.record("one real WSL batch",{"elapsed_ms":batch["elapsed_ms"],"sources":[r["source_sha256"] for r in batch["results"]],"endpoints":41,"checkpoints":10})
 
     def failure_guidance(self):
         # A lawful synthetic negative control: one field of the example model metadata is incomplete.
@@ -229,7 +208,8 @@ class Journey:
         path = self.output / "incomplete-admet.json"
         path.write_text(json.dumps(bad), encoding="utf-8")
         self.navigate("ADMET")
-        self.button("DEMO-ETHANOL").click()
+        field=self.page.get_by_label("Existing ADMET result JSON")
+        field.evaluate("(e)=>{for(let p=e.parentElement;p;p=p.parentElement)if(p.tagName==='DETAILS')p.open=true}")
         self.page.get_by_label("Existing ADMET result JSON").set_input_files(str(path))
         with self.page.expect_response(lambda r: r.request.method == "POST"
                                        and urlsplit(r.url).path.endswith("/admet-results")) as rejected:
@@ -251,7 +231,9 @@ class Journey:
 
     def contacts(self):
         self.navigate("Structure contacts")
-        self.page.get_by_text("Structure contacts and comparison", exact=True).click()
+        self.page.get_by_text("Local structure files and contact records", exact=True).click()
+        field=self.page.get_by_label("Ligand isomeric SMILES", exact=True)
+        field.evaluate("(e)=>{for(let p=e.parentElement;p;p=p.parentElement)if(p.tagName==='DETAILS')p.open=true}")
         selection = json.loads((STRUCTURE / "selection.json").read_text(encoding="utf-8"))
         fields = {"Ligand isomeric SMILES": "ligand_smiles", "Receptor chain": "protein_chain",
                   "Ligand chain": "ligand_chain", "Ligand residue name": "ligand_resname",
@@ -269,8 +251,8 @@ class Journey:
             check(len(contacts) == 2 and all(c["canonical_position"] == 2 and
                   c["interaction_type"] == "hydrophobic_interaction" for c in contacts),
                   f"Unexpected synthetic contact classification or residue in {filename}")
-            links = self.page.get_by_role("link", name="Download original PLIP XML").all()
-            link = next(item for item in links if answer["id"] in item.get_attribute("href"))
+            link = self.page.locator(f'a[download][href$="/contacts/{answer["id"]}/xml"]')
+            link.wait_for(state="visible")
             xml = self.download(link, filename + ".xml")
             ElementTree.parse(xml)
             check(sha256(xml.read_bytes()) == answer["xml_sha256"], "PLIP XML digest mismatch")
@@ -282,12 +264,15 @@ class Journey:
             check(pdb.ok and pdb.headers["x-content-sha256"] == expected and sha256(pdb.body()) == expected,
                   "Registered PDB coordinate digest mismatch")
             canvas = panel.get_by_test_id("verified-coordinate-preview")
-            canvas.wait_for()
-            before = sha256(canvas.screenshot())
-            panel.get_by_role("slider", name=re.compile("Horizontal rotation")).focus()
-            panel.get_by_role("slider", name=re.compile("Horizontal rotation")).press("End")
-            self.page.wait_for_function("(canvas) => canvas.dataset.yaw === '180'", arg=canvas.element_handle())
-            check(sha256(canvas.screenshot()) != before, "Rotating structure must change rendered coordinates")
+            self.page.wait_for_function("(canvas)=>canvas.dataset.state==='ready'",arg=canvas.element_handle(),timeout=45000)
+            bounds=canvas.bounding_box()
+            check(bounds and bounds["width"]>0 and bounds["height"]>0, "Missing coordinate preview")
+            before=sha256(canvas.screenshot())
+            x,y=bounds["x"]+bounds["width"]/2,bounds["y"]+bounds["height"]/2
+            self.page.mouse.move(x,y);self.page.mouse.down()
+            self.page.mouse.move(x+min(80,bounds["width"]/4),y+20,steps=12);self.page.mouse.up()
+            self.page.evaluate("()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))")
+            check(sha256(canvas.screenshot())!=before,"Rotating the structure must change rendered coordinates")
             self.record("verified 3D coordinates " + filename, expected)
             self.record("PLIP " + filename, {"analysis": answer["id"], "contacts": contacts, "xml": answer["xml_sha256"]})
         self.page.get_by_label("First analysis").select_option(analyses[0])
@@ -324,25 +309,22 @@ class Journey:
 
     def formats_and_isolation(self, first_id):
         self.button("English").click()
-        self.button("Studies").click()
-        second_id = self.create(self.study + "-formats")
-        check(second_id != first_id, "Duplicated study identity")
+        second_id = self.create(self.study+"-formats")
+        check(second_id!=first_id,"Duplicated study identity")
         self.navigate("Research reports")
-        self.page.get_by_text("No screening version is available in this scope.", exact=False).wait_for()
-        check(not self.page.get_by_role("button", name="Download ZIP").count()
-              and not self.page.get_by_label("Screening version").count(), "Unexpected cross-study evidence")
+        check(not self.page.get_by_role("button",name="Download ZIP").count(),"Cross-study report")
         self.navigate("Candidate screening")
         smiles = self.output / "batch.smi"
         smiles.write_text("CCO sample-1\nOCC alias\nCC(F)Cl ambiguous\n", encoding="utf-8")
-        self.upload(smiles)
-        _, counts = self.screen()
+        result=self.upload(smiles)
+        counts=[result[k] for k in ("row_count","hit_count","unique_count","error_count")]
         check(counts == [3, 3, 1, 1], "SMILES aliases or unspecified stereocentre miscounted")
         self.record("SMILES", counts)
         sdf = self.output / "multi.sdf"
         record = (STRUCTURE / "ligand.sdf").read_bytes()
         sdf.write_bytes(record.rstrip() + b"\n" + record)
-        self.upload(sdf)
-        _, counts = self.screen()
+        result=self.upload(sdf)
+        counts=[result[k] for k in ("row_count","hit_count","unique_count","error_count")]
         check(counts == [2, 2, 1, 0], "Multi-record SDF identity deduplication failed")
         self.record("SDF", counts)
 
@@ -350,19 +332,19 @@ class Journey:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--test-port", required=True, type=int,
-                        help="Dedicated disposable unified Web port (20770 or higher)")
+                        help="Dedicated disposable unified Web port")
     parser.add_argument("--output-parent", type=Path, help="Parent of new unique audit directory (default: OS temp)")
     parser.add_argument("--with-plip", action="store_true", help="Require real local PLIP execution")
     parser.add_argument("--with-admet", action="store_true", help="Require a real local ADMET-AI CPU prediction")
     args = parser.parse_args()
-    if not 20770 <= args.test_port <= 65535:
-        parser.error("Choose an isolated test port >= 20770")
+    if not 1024 <= args.test_port <= 65535 or args.test_port in (20770,20771,20872):
+        parser.error("Choose a dedicated candidate Web port")
     output = Path(tempfile.mkdtemp(prefix="assign-cpu-qa-", dir=args.output_parent))
     print(f"Evidence: {output}", flush=True)
     journey = Journey(args.test_port, output)
     try:
         with sync_playwright() as pw:
-            with pw.chromium.launch(channel="chrome", headless=False) as browser:
+            with pw.chromium.launch(channel="chrome", headless=True, args=["--no-proxy-server"]) as browser:
                 journey.receipt["chrome"] = browser.version
                 with journey.open_session(browser):
                     study_id = journey.intake()

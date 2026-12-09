@@ -115,17 +115,24 @@ def execute(request):
         if molecule is None or Chem.MolToInchiKey(molecule) != item["key"]:
             raise ValueError("ADMET_SELECTED_IDENTITY_MISSING")
     model = ADMETModel(models_dir=model_root, drugbank_path=None, num_workers=0, include_physchem=False)
-    results = [predict_identity(model, item, endpoints, provenance) for item in items]
+    smiles = [item["smiles"] for item in items]
+    valid, accepted = model._filter_valid_molecules(smiles)
+    if accepted != smiles or [Chem.MolToInchiKey(mol) for mol in valid] != [item["key"] for item in items]:
+        raise ValueError("ADMET_MODEL_INPUT_IDENTITY_CHANGED")
+    if batch:
+        values = model.predict(smiles)
+        if values.index.tolist() != smiles:
+            raise ValueError("ADMET_MODEL_INPUT_IDENTITY_CHANGED")
+        outputs = values.to_dict(orient="records")
+    else:
+        outputs = [model.predict(smiles[0])]
+    results = [prediction_document(model, item, output, endpoints, provenance)
+               for item, output in zip(items, outputs, strict=True)]
     return {"results": results, "provenance": provenance} if batch else results[0]
 
 
-def predict_identity(model, request, endpoints, provenance):
-    from rdkit import Chem
+def prediction_document(model, request, values, endpoints, provenance):
     smiles = request["smiles"]
-    valid,_=model._filter_valid_molecules([smiles])
-    if len(valid)!=1 or Chem.MolToInchiKey(valid[0])!=request["key"]:
-        raise ValueError("ADMET_MODEL_INPUT_IDENTITY_CHANGED")
-    values=model.predict(smiles)
     if len(values)!=41 or set(values)!={x for group in model.task_lists for x in group}:
         raise ValueError("ADMET_ENDPOINT_SET_MISMATCH")
     outputs={}

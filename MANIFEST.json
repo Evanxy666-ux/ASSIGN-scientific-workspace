@@ -445,8 +445,13 @@
     },
     {
       "path": "scripts/test_cpu_journey.py",
-      "bytes": 21518,
-      "sha256": "e6b64a1393b49d2de4f4f79e236965896a5d011f1792fa4a0e458e37d9d21441"
+      "bytes": 21609,
+      "sha256": "429930e06b75c9c77732c974a1e37d8b3b72e304f5d5fce1edcafdf7c9d453b9"
+    },
+    {
+      "path": "scripts/test_full_platform_journey.py",
+      "bytes": 17735,
+      "sha256": "da889f51ba16673c79d99f37edfb9f823736f4ad5a9ca2b8801b7d4920dc8d05"
     },
     {
       "path": "scripts/test_m3_unified_release.py",
@@ -1905,8 +1910,8 @@
     },
     {
       "path": "skill_agent_phase1_2/scientific/m1_admet.py",
-      "bytes": 7644,
-      "sha256": "30925ccdfb7417266f1c1dfb5cd6848e9548313cbb24e7fa38147e6c91c57b30"
+      "bytes": 8020,
+      "sha256": "d7ffa39d63f3bb262e1afb2462cb8b8a076fa79ba669573afb972209a3ae91c3"
     },
     {
       "path": "skill_agent_phase1_2/scientific/m1_chemistry.py",
@@ -2312,6 +2317,11 @@
       "path": "skill_agent_phase1_2/tests/platform/test_m1_report_scientific_review.py",
       "bytes": 3896,
       "sha256": "95ec86dc19e3a86e85f2b994fa8b0a8a90dae8195dd835256588a7c053364208"
+    },
+    {
+      "path": "skill_agent_phase1_2/tests/platform/test_m4_batch_admet.py",
+      "bytes": 4263,
+      "sha256": "010d791bd00d50dad9d8da4d1c6ceca7590e89c9e26efe75616284a2aa8ab407"
     },
     {
       "path": "skill_agent_phase1_2/tests/platform/test_portfolio_reports.py",
@@ -3180,8 +3190,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/study-pipeline.tsx",
-      "bytes": 2580,
-      "sha256": "4dc46dfb3e023f663ba1c7714fad52b311fb668ac699468b0a5c39d828d03fd3"
+      "bytes": 2491,
+      "sha256": "8b6399877ab82e239a6adeb6b919113d9b6b9492d663bf7ac14bf14028fa4c79"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/study-shortcuts.tsx",

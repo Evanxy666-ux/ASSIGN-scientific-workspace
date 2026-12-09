@@ -21,12 +21,12 @@ export function StudyPipeline({study,view,t}:{study:string;view:View;t:Translate
     void refresh();window.addEventListener('assign-study-updated',changed);
     return ()=>{active=false;window.removeEventListener('assign-study-updated',changed);};
   },[study,path]);
-  const stages:{label:string;to:View;href:string;value:number|undefined;views:View[]}[]=[
-    {label:t('导入与筛选','Import and screen'),to:'candidates',href:destination('candidates',study)+'#intake',value:progress?.screenings,views:['candidates']},
-    {label:t('选定母体','Select parent'),to:'candidates',href:destination('candidates',study)+'#parent-selection',value:progress?.parents,views:['nominations']},
-    {label:t('性质与改构','Properties and edits'),to:'admet',href:destination('admet',study),value:progress?.properties,views:['admet','target-fishing','syncraft']},
-    {label:t('结构与结合预测','Structure and binding'),to:'binding-predictions',href:destination('binding-predictions',study),value:progress?.structures,views:['binding-predictions','interactions']},
-    {label:t('报告与助手研判','Reports and assistant'),to:'reports',href:destination('reports',study),value:progress?.reports,views:['reports','research-agent']}
+  const stages:{label:string;href:string;value:number|undefined;views:View[]}[]=[
+    {label:t('导入与筛选','Import and screen'),href:destination('candidates',study)+'#intake',value:progress?.screenings,views:['candidates']},
+    {label:t('选定母体','Select parent'),href:destination('candidates',study)+'#parent-selection',value:progress?.parents,views:['nominations']},
+    {label:t('性质与改构','Properties and edits'),href:destination('admet',study),value:progress?.properties,views:['admet','target-fishing','syncraft']},
+    {label:t('结构与结合预测','Structure and binding'),href:destination('binding-predictions',study),value:progress?.structures,views:['binding-predictions','interactions']},
+    {label:t('报告与助手研判','Reports and assistant'),href:destination('reports',study),value:progress?.reports,views:['reports','research-agent']}
   ];
   return <nav aria-label={t('科研流水线','Research pipeline')} className="study-pipeline"><ol>{stages.map((s,i)=>
     <li key={s.label}><Link href={s.href} aria-current={s.views.includes(view)?'step':undefined}>
