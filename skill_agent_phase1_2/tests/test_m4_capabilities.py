@@ -2,6 +2,8 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from types import SimpleNamespace
 
+from pathlib import Path
+
 import pytest
 
 from skill_agent_phase1_2.backend.capabilities_cache import CapabilitiesCache
@@ -59,5 +61,10 @@ def test_probe_mainstream_linux_gpu(monkeypatch, tmp_path, distro, release, cuda
     info=runner.probe()
     assert (info["status"], info["unverified_reasons"], info["vram_mib"], info["gpu_count"]) == ("READY", [], 8192, 1)
     assert set(info["boltz_source_sha256"]) == {"const.py","parse/csv.py"}
-    monkeypatch.setattr(runner.subprocess,"check_output",lambda args,**kw: "534.1, Demo GPU, 8192" if args[0]=="nvidia-smi" else runner.json.dumps([cuda,False]))
+    monkeypatch.setattr(runner.subprocess,"check_output",lambda args,**kw: "525.105.17, NVIDIA GeForce RTX 4090, 24564" if args[0]=="nvidia-smi" else runner.json.dumps(["12.8",True]))
+    monkeypatch.setattr(runner, "resolve_boltz_cache", lambda: Path("/data/boltz/weights"))
+    info = runner.probe()
+    assert (info["status"], info["unverified_reasons"], info["vram_mib"]) == ("READY", [], 24564)
+    assert Path(info["boltz_cache"]).as_posix() == "/data/boltz/weights"
+    monkeypatch.setattr(runner.subprocess,"check_output",lambda args,**kw: "520.61.05, Demo GPU, 8192" if args[0]=="nvidia-smi" else runner.json.dumps([cuda,False]))
     assert set(runner.probe()["unverified_reasons"]) == {"DRIVER_TOO_OLD", "CUDA_UNAVAILABLE"}

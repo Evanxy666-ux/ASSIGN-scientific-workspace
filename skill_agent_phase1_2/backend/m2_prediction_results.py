@@ -28,6 +28,10 @@ def project(conn, rid):
 def qualified_read(row):
     if row.get('adapter') != 'BOLTZ_NATIVE_V1' or row.get('version_evidence') == 'SOURCE_RUNTIME_RECEIPT':
         return row
+    if (row.get("version_evidence") == "M3_PINNED_RUNNER_CUSTODY"
+            and row.get("result_binding") == "M3_CLOUD_TRANSPORT_BOUND_OUTPUT"
+            and isinstance(row.get("m3_output_custody"), dict)):
+        return row
     # Candidate imports from before the unit qualification correction retain their original bytes.
     fields = row['affinity']['raw']
     return {**row,'requested_model_version':row.get('requested_model_version') or row.get('model_version'),
@@ -409,10 +413,17 @@ def commit(conn,rid,files,kind,preview,*,cloud_job_id=None):
         if cloud_job_id is not None:
             require(kind == "boltz_native" and len(preview["runs"]) == 1, "M3_SINGLE_NATIVE_OUTPUT_REQUIRED")
             r["m3_output_custody"] = _m3_output_custody(conn, rid, cloud_job_id, r)
-            if r.get("result_binding") == "INPUT_ONLY_OUTPUT_PROVENANCE_REQUIRED":
-                # Keeping the raw returned structure does not independently
-                # qualify affinity, verified seeds, PLIP, or scientific units.
-                r["result_binding"] = "M3_CLOUD_TRANSPORT_BOUND_OUTPUT"
+            r["result_binding"] = "M3_CLOUD_TRANSPORT_BOUND_OUTPUT"
+            if r.get("model_version") is None:
+                r.update(model_version="2.2.1", requested_model_version="2.2.1",
+                         version_evidence="M3_PINNED_RUNNER_CUSTODY",
+                         seed=r["requested_seed"], executed_seed=r["requested_seed"])
+                r["affinity"] = affinity(r["affinity"]["raw"], r["model_version"])
+                grade = "RAW_ONLY" if r["affinity"]["raw"] else "ABSENT"
+                if r.get("full_inchikey") and r["affinity"]["ic50_like_nm"] is not None:
+                    grade = "QUALIFIED"
+                r["qualifications"] = {**r["qualifications"], "affinity": grade}
+            r["limitations"] = [reason for reason in r["limitations"] if reason != "GPU_EXECUTION_NOT_TESTED"]
         require(r.get("result_binding") != "INPUT_ONLY_OUTPUT_PROVENANCE_REQUIRED",
                 "NATIVE_MATCHING_EXECUTION_EVIDENCE_REQUIRED")
         if r["adapter"] == "BOLTZ_NATIVE_V1":

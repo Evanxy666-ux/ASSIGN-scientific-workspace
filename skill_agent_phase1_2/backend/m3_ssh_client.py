@@ -103,7 +103,10 @@ class RunnerTransport:
     async def command(self, action, job_id=None, *, attempt_id=None, timeout=None, approved=False):
         if action not in COMMANDS:
             raise ValueError("M3_REMOTE_COMMAND_NOT_ALLOWED")
-        arguments = [self.python, "-I", "-B", await self.install_runner(), action]
+        # A probe can run against a fresh host without creating a work directory or a runner file.
+        probe_source = RUNNER.read_text(encoding="utf-8") if action == "probe" else None
+        script = "-" if probe_source is not None else await self.install_runner()
+        arguments = [self.python, "-I", "-B", script, action]
         if action in {"submit", "status", "cancel", "pack"}:
             arguments.append(self.job(job_id))
         if action == "submit":
@@ -114,7 +117,7 @@ class RunnerTransport:
             if approved is not True:
                 raise ValueError("M3_BOOTSTRAP_APPROVAL_REQUIRED")
             arguments += ["--approved"]
-        result = await self.connection.run(shlex.join(arguments), check=False,
+        result = await self.connection.run(shlex.join(arguments), input=probe_source, check=False,
                                            timeout=920 if action == "bootstrap" else 25)
         data = json.loads(result.stdout) if result.stdout else {}
         if result.exit_status or not isinstance(data, dict):

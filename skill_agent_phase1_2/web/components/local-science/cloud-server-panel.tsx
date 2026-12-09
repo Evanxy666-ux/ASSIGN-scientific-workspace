@@ -14,7 +14,7 @@ const guidance:Record<string,[string,string]> = {
   CUDA_UNAVAILABLE:['确认 PyTorch 可访问 GPU。','Check that PyTorch can access the GPU.'],
   CUDA_VERSION_UNSUPPORTED:['选择 CUDA 12.x 的 PyTorch 环境。','Use a CUDA 12.x build of PyTorch.'],
   GPU_NOT_DETECTED:['检查主机 GPU 和 nvidia-smi。','Check the GPU and nvidia-smi.'],
-  DRIVER_TOO_OLD:['升级 NVIDIA 驱动至 535 或更高。','Upgrade the NVIDIA driver to 535 or newer.'],
+  DRIVER_TOO_OLD:['升级 NVIDIA 驱动至 525 或更高。','Upgrade the NVIDIA driver to 525 or newer.'],
   BOLTZ_SOURCES_MISSING:['检查 Boltz 安装是否完整。','Check the Boltz installation.'],
   BOLTZ_SOURCE_PIN_MISMATCH:['核对 Boltz 源文件与已冻结校验值。','Verify the Boltz sources against the frozen checksums.'],
   PYTHON_VERSION_UNSUPPORTED:['使用 Python 3.10 至 3.12。','Use Python 3.10 through 3.12.'],

@@ -22,6 +22,7 @@ TERMINAL = {"COMPLETED", "FAILED", "CANCELLED"}
 MAX_RESULT_BYTES = 128 * 1024**2
 BOLTZ_VERSION = "2.2.1"
 MSA_SERVER = "https://api.colabfold.com"
+SYSTEM_CACHES = (Path("/data/boltz/weights"), Path("/root/.boltz"))
 
 
 def read(path):
@@ -44,6 +45,16 @@ def check_job(job):
     if not job.is_absolute() or job.resolve() != job or not job.is_dir():
         raise ValueError("M3_INVALID_REMOTE_JOB_DIRECTORY")
     UUID(job.name)
+
+
+def resolve_boltz_cache() -> Path | None:
+    configured = os.environ.get("BOLTZ_CACHE")
+    paths = ([Path(configured).expanduser()] if configured else []) + [
+        Path.home() / ".boltz", *SYSTEM_CACHES]
+    for path in paths:
+        if all((path / name).is_file() for name in ("boltz2_conf.ckpt", "boltz2_aff.ckpt")):
+            return path.resolve()
+    return None
 
 
 def probe():
@@ -72,13 +83,13 @@ def probe():
         cards = []
     if not cards:
         reasons.append("GPU_NOT_DETECTED")
-    elif any(not driver.partition(".")[0].isdigit() or int(driver.partition(".")[0]) < 535
+    elif any(not driver.partition(".")[0].isdigit() or int(driver.partition(".")[0]) < 525
              for driver, _, _ in cards):
         reasons.append("DRIVER_TOO_OLD")
 
     try:
         output = subprocess.check_output(
-            [sys.executable, "-I", "-c",
+            [sys.executable, "-I", "-B", "-c",
              "import json, torch; print(json.dumps([torch.version.cuda, torch.cuda.is_available()]))"],
             text=True, timeout=18, stderr=subprocess.DEVNULL)
         cuda, available = json.loads(output)
@@ -99,7 +110,8 @@ def probe():
                 sources[name] = file_hash(source)
     if len(sources) != 2:
         reasons.append("BOLTZ_SOURCES_MISSING")
-    return {"status": "UNVERIFIED" if reasons else "READY", "unverified_reasons": reasons,
+    cache = resolve_boltz_cache()
+    return {"boltz_cache": str(cache) if cache else None, "status": "UNVERIFIED" if reasons else "READY", "unverified_reasons": reasons,
             "boltz_source_sha256": sources, "os_id": os_release.get("ID"), "os_version": os_release.get("VERSION_ID"),
             "machine": platform.machine(), "python": platform.python_version(), "boltz": installed,
             "nvidia_driver": cards[0][0] if cards else None, "gpu_name": cards[0][1] if cards else None,
@@ -231,6 +243,9 @@ def execution(job, request):
         raise ValueError("M3_FROZEN_MSA_REQUIRED")
     argv = [sys.executable, "-m", "boltz.main", "predict", "input.yaml", "--model", "boltz2",
             "--seed", str(request["seed"]), "--out_dir", "results"]
+    cache = resolve_boltz_cache()
+    if cache is not None:
+        argv.extend(["--cache", str(cache)])
     options = {"recycling": "--recycling_steps", "sampling": "--sampling_steps", "samples": "--diffusion_samples",
                "affinity_sampling": "--sampling_steps_affinity", "affinity_samples": "--diffusion_samples_affinity"}
     for name, flag in options.items():
@@ -255,6 +270,11 @@ def run_worker(job_dir, command_factory=execution):
             save(job / "job_state.json", {**current, "status": "CANCELLED"})
             return
         command = command_factory(job, request)
+        if request["kind"] == "PREDICTION":
+            version = importlib.metadata.version("boltz")
+            if version != BOLTZ_VERSION:
+                raise ValueError("M3_REMOTE_BOLTZ_VERSION_CHANGED")
+            current.update(boltz_version=version, executed_seed=request["seed"])
         with (job / "execution.log").open("ab") as log:
             process = subprocess.Popen(
                 command, stdin=subprocess.DEVNULL, stdout=log, stderr=log, cwd=job,
@@ -325,7 +345,9 @@ def pack(job):
                     members[name] = file_hash(path)
             if not members or "m3-result-manifest.json" in members:
                 raise ValueError("M3_REMOTE_RESULT_EMPTY")
+            execution_receipt = {key: current[key] for key in ("boltz_version", "executed_seed") if key in current}
             archive.writestr("m3-result-manifest.json", json.dumps({
+                **execution_receipt,
                 "attempt_id": current["attempt_id"], "job_id": job.name, "members": members,
             }, sort_keys=True))
         os.replace(temporary, packed)

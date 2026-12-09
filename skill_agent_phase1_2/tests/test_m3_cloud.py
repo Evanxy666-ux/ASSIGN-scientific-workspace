@@ -86,7 +86,7 @@ def test_remote_half_submit_replay_starts_one_worker(tmp_path, monkeypatch):
     assert len(started) == 1
 
 
-def test_watchdog_stops_without_any_client(tmp_path):
+def test_watchdog_stops_without_any_client(tmp_path, monkeypatch):
     import sys
     import time
 
@@ -96,6 +96,8 @@ def test_watchdog_stops_without_any_client(tmp_path):
     remote.save(job / "request.json", {"attempt_id": attempt, "kind": "PREDICTION"})
     remote.save(job / "job_state.json", {"attempt_id": attempt, "status": "SUBMITTED",
                                         "deadline_epoch": time.time() + 1.5})
+    monkeypatch.setattr(remote.importlib.metadata, "version", lambda _: "2.2.1")
+    remote.save(job / "request.json", {"attempt_id": attempt, "kind": "PREDICTION", "seed": 4})
     remote.run_worker(str(job), command_factory=lambda *_: [sys.executable, "-c", "import time;time.sleep(30)"])
     result = remote.status(job)
     assert result["status"] == "CANCELLED"
@@ -120,16 +122,21 @@ def test_result_archive_requires_matching_job_and_exact_bytes():
     member = b"synthetic result"
     digest = hashlib.sha256(member).hexdigest()
 
-    def bundle(value):
+    def bundle(value, **runtime):
         file = io.BytesIO()
         with ZipFile(file, "w") as z:
             z.writestr("output.cif", value)
             z.writestr("m3-result-manifest.json", json.dumps({
                        "job_id": str(record["id"]), "attempt_id": str(record["attempt_id"]),
-                       "members": {"output.cif": digest}}))
+                       "members": {"output.cif": digest}, **runtime}))
         return file.getvalue()
 
     assert jobs.unpack(bundle(member), record) == {"output.cif": member}
+    prediction = {**record, "job_kind": "PREDICTION", "seed": 1}
+    assert jobs.unpack(bundle(member, boltz_version="2.2.1", executed_seed=1), prediction) == {"output.cif": member}
+    for version, seed in (("2.2.0", 1), ("2.2.1", 2), ("2.2.1", True)):
+        with pytest.raises(ValueError, match="M3_RESULT_EXECUTION_MISMATCH"):
+            jobs.unpack(bundle(member, boltz_version=version, executed_seed=seed), prediction)
     with pytest.raises(ValueError, match="M3_RESULT_MEMBER_DIGEST_MISMATCH"):
         jobs.unpack(bundle(b"decoded incorrectly"), record)
     with pytest.raises(ValueError, match="M3_RESULT_ATTEMPT_MISMATCH"):
@@ -255,3 +262,185 @@ def test_plan_cancel_records_intent_and_only_cancels_undispatched_jobs(monkeypat
     else:
         assert evaluations == [plan["id"]]
         assert any("AND status='QUEUED'" in statement for statement in statements)
+
+def test_read_only_probe_streams_current_runner_without_sftp():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    import shlex
+
+    session = SimpleNamespace(run=AsyncMock(return_value=SimpleNamespace(stdout='{"status":"READY"}', exit_status=0)))
+    transport = ssh.RunnerTransport(session, {"remote_work_dir": "/fixture/work", "remote_python_hint": "/fixture/python"})
+    assert asyncio.run(transport.command("probe")) == {"status": "READY"}
+    args, kwargs = session.run.await_args
+    assert shlex.split(args[0]) == ["/fixture/python", "-I", "-B", "-", "probe"]
+    assert kwargs["input"] == ssh.RUNNER.read_text(encoding="utf-8")
+
+
+def test_offline_cache_resolution_and_prediction_arguments(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    local, override, node = (tmp_path / name for name in ("home", "override", "weights"))
+    for directory in (local / ".boltz", override, node):
+        directory.mkdir(parents=True)
+    monkeypatch.setenv("BOLTZ_CACHE", str(override))
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: local))
+    monkeypatch.setattr(remote, "SYSTEM_CACHES", (node, tmp_path / "root"))
+    assert remote.resolve_boltz_cache() is None
+    names = ("boltz2_conf.ckpt", "boltz2_aff.ckpt")
+    for directory in (node, local / ".boltz", override):
+        for name in names:
+            (directory / name).write_bytes(b"fixture")
+        assert remote.resolve_boltz_cache() == directory.resolve()
+    (override / names[1]).unlink()
+    (local / ".boltz" / names[0]).unlink()
+    assert remote.resolve_boltz_cache() == node.resolve()
+    monkeypatch.setattr(remote.importlib.metadata, "version", lambda _: "2.2.1")
+    remote.save(tmp_path / "input.yaml", {"sequences":[{"protein":{"msa":"empty"}}]})
+    remote.save(tmp_path / "prediction_config.json", dict(recycling=1, sampling=1, samples=1, affinity_sampling=1, affinity_samples=1))
+    remote.save(tmp_path / "manifest.json", {"seed":7, "protocol":"STANDARD", "member_hashes":{}})
+    request = {"kind":"PREDICTION", "seed":7, "protocol":"STANDARD", "msa_mode":"SINGLE_SEQUENCE"}
+    command = remote.execution(tmp_path, request)
+    assert command[command.index("--cache") + 1] == str(node.resolve())
+    (node / names[0]).unlink()
+    assert "--cache" not in remote.execution(tmp_path, request)
+
+
+def test_completed_runner_packages_actual_version_and_seed(tmp_path, monkeypatch):
+    import time
+    job = tmp_path / str(uuid4())
+    (job / "results").mkdir(parents=True)
+    (job / "results" / "fixture.txt").write_bytes(b"test")
+    attempt = str(uuid4())
+    remote.save(job / "request.json", {"kind":"PREDICTION", "seed":71})
+    remote.save(job / "job_state.json", {"status":"SUBMITTED", "attempt_id":attempt, "deadline_epoch":time.time()+30})
+    monkeypatch.setattr(remote.importlib.metadata, "version", lambda _: "2.2.1")
+    remote.run_worker(str(job), command_factory=lambda *_: [sys.executable, "-I", "-B", "-c", "pass"])
+    assert remote.status(job)["status"] == "COMPLETED"
+    remote.pack(job)
+    with ZipFile(job / "result.zip") as archive:
+        manifest = json.loads(archive.read("m3-result-manifest.json"))
+    assert (manifest["job_id"], manifest["attempt_id"], manifest["boltz_version"], manifest["executed_seed"]) == (job.name, attempt, "2.2.1", 71)
+
+def test_cloud_result_to_local_analysis_and_reuse(monkeypatch):
+    """Exercise actual intake, geometry and reuse in a disposable PostgreSQL database."""
+    from contextlib import asynccontextmanager
+    from uuid import UUID
+
+    import psycopg
+    from skill_agent_phase1_2.backend import cpu_research, m2_analysis_jobs, m2_historical_assets, research_management
+    from skill_agent_phase1_2.backend.config import Settings
+    from skill_agent_phase1_2.backend.db import Database
+    from skill_agent_phase1_2.backend.models import ResearchCreate
+
+    test_dsn = os.environ.get("ASSIGN_V041_TEST_PG_DSN")
+    if not test_dsn:
+        pytest.skip("Requires a disposable M3 cloud integration database")
+    settings = Settings.environment()
+    assert settings.dsn == test_dsn
+    with psycopg.connect(test_dsn) as connection:
+        database, host, port = connection.execute("SELECT current_database(), inet_server_addr()::text, inet_server_port()").fetchone()
+    assert database != "assign_unified" and host.split("/")[0] == "127.0.0.1" and port == 46872
+    db = Database(settings)
+    profile_id = uuid4()
+    smiles = "CCO"
+    with db.transaction() as conn:
+        study = research_management.create(conn, ResearchCreate(
+            study_purpose="QA_DEMO", name="Managed transport " + uuid4().hex, target_accession="TESTAL", species="synthetic"))
+        rid = UUID(str(study["id"]))
+        identity = jobs.m2_prediction_results.cpu_molecule_library.worker(
+            {"op":"inspect", "smiles":[smiles]}, 30)["profiles"][smiles]["identity"]
+        source = jobs.put_blob(smiles.encode())
+        mol = jobs.m2_prediction_results._register_native_identity(conn, rid,
+            dict(smiles=smiles, ligand_name="Ethanol", full_inchikey=identity["full_inchikey"], identity_hash=identity["identity_hash"]), source)
+        construct = dict(sequence="AL", accession="TESTAL", species="synthetic", type="custom sequence",
+                         canonical_positions=[10,11], sequence_sha256=hashlib.sha256(b"AL").hexdigest(),
+                         fasta_sha256=jobs.put_blob(b">TESTAL\nAL\n"))
+        cid = cpu_research.ticket(conn,rid,m2_historical_assets.CONSTRUCT,jobs.digest(construct),construct)[0]["id"]
+        conn.execute("""INSERT INTO m3_cloud_server_profile
+            (id,name,host,port,username,auth_kind,secret_ref,remote_work_dir,remote_python_hint,host_key_fingerprint,last_probe_json)
+            VALUES (%s,%s,'fixture.invalid',22,'fixture','PASSWORD',%s,'/fixture/work','/fixture/python','fixture-pin',%s)""",
+            (profile_id, "Fixture " + str(profile_id), str(profile_id), jobs.json_value({"status":"READY"})))
+        scope = jobs.PlanInput(profile_id=profile_id, construct_id=cid, molecule_ids=[str(mol)], seeds=[71], msa_mode="SINGLE_SEQUENCE")
+        plan = jobs.create_plan(conn, rid, scope)
+        jobs.approve_plan(conn,rid,plan["id"],plan["plan_sha256"])
+
+    headers = ("group_PDB id type_symbol label_atom_id label_alt_id label_comp_id label_asym_id "
+               "label_entity_id label_seq_id pdbx_PDB_ins_code Cartn_x Cartn_y Cartn_z occupancy B_iso_or_equiv "
+               "auth_seq_id auth_asym_id pdbx_PDB_model_num").split()
+    coordinates = ("data_fixture\nloop_\n" + "".join("_atom_site." + column + "\n" for column in headers) +
+        "ATOM 1 C CA . ALA A 1 1 ? 0 0 0 1 0 10 A 1\n"
+        "ATOM 2 C CA . LEU A 1 2 ? 6 0 0 1 0 11 A 1\n"
+        "HETATM 3 C C1 . LIG B 2 . ? 2 0 0 1 0 1 B 1\n"
+        "HETATM 4 C C2 . LIG B 2 . ? 3 0 0 1 0 1 B 1\n"
+        "HETATM 5 O O1 . LIG B 2 . ? 4 0 0 1 0 1 B 1\n#\n").encode()
+    folder = "boltz_results_input/predictions/input/"
+    outputs = {folder + "input_model_0.cif": coordinates,
+               folder + "confidence_input_model_0.json": b'{"confidence_score":0.8}',
+               folder + "affinity_input.json": b'{"affinity_pred_value":-1.0,"affinity_probability_binary":0.7}'}
+    submitted = []
+    package = {}
+    @asynccontextmanager
+    async def connection_stub(profile, unused):
+        assert profile["id"] == profile_id and profile["host"] == "fixture.invalid"
+        yield None
+
+    class LocalTransport:
+        def __init__(self, connection, profile):
+            assert connection is None
+        async def upload(self, job_id, members):
+            package.update(members)
+        async def command(self, action, job_id, **kwargs):
+            if action == "status":
+                return {"status":"NOT_SUBMITTED"}
+            if action == "submit":
+                submitted.append(kwargs["attempt_id"])
+                return {"status":"COMPLETED", "attempt_id":str(submitted[-1])}
+            assert action == "pack"
+            return {"status":"PACKED"}
+        async def result(self, job_id, evidence):
+            with db.transaction() as conn:
+                job = conn.execute("SELECT * FROM m3_cloud_boltz_job WHERE id=%s", (job_id,)).fetchone()
+                # The public native parser sees the same returned bytes without internal SSH custody.
+                inputs = {name:package[name] for name in ("manifest.json","input.yaml","prediction_config.json","residue-mapping.json")}
+                files = {**inputs, **outputs, "prediction-import.json":json.dumps({
+                    "kind":"boltz_native", "registered_package_sha256":job["package_sha256"]}).encode()}
+                preview = jobs.m2_prediction_results.validate(conn,rid,files,"boltz_native")
+                ordinary = preview["runs"][0]
+                assert ordinary["result_binding"] == "INPUT_ONLY_OUTPUT_PROVENANCE_REQUIRED"
+                assert jobs.m2_prediction_results.qualified_read(ordinary)["affinity"]["ic50_like_nm"] is None
+                with pytest.raises(ValueError, match="NATIVE_MATCHING_EXECUTION_EVIDENCE_REQUIRED"):
+                    jobs.m2_prediction_results.commit(conn,rid,files,"boltz_native",preview)
+            archive = io.BytesIO()
+            with ZipFile(archive, "w") as z:
+                for name, value in outputs.items():
+                    z.writestr(name, value)
+                z.writestr("m3-result-manifest.json", json.dumps({
+                    "job_id":str(job_id), "attempt_id":str(submitted[-1]), "boltz_version":"2.2.1", "executed_seed":71,
+                    "members":{name:hashlib.sha256(value).hexdigest() for name,value in outputs.items()}}))
+            return archive.getvalue()
+
+    monkeypatch.setattr(jobs,"connect",connection_stub)
+    monkeypatch.setattr(jobs,"secret_for",lambda profile: None)
+    monkeypatch.setattr(jobs,"RunnerTransport",LocalTransport)
+    asyncio.run(jobs.CloudWorker(db).step())
+    with db.transaction() as conn:
+        job = conn.execute("SELECT * FROM m3_cloud_boltz_job WHERE plan_id=%s", (plan["id"],)).fetchone()
+        assert job["status"] == "COMPLETED", job["error_code"]
+        rows = jobs.m2_prediction_results.results(conn,rid)["runs"]
+        assert len(rows) == 1
+        result = rows[0]
+        assert result["result_binding"] == "M3_CLOUD_TRANSPORT_BOUND_OUTPUT"
+        assert result["version_evidence"] == "M3_PINNED_RUNNER_CUSTODY"
+        assert result["model_version"] == "2.2.1" and result["executed_seed"] == 71
+        assert result["affinity"]["units"] == "PREDICTED_IC50_LIKE" and result["affinity"]["ic50_like_nm"] == pytest.approx(100.0)
+        assert result["qualifications"]["affinity"] == "QUALIFIED" and "GPU_EXECUTION_NOT_TESTED" not in result["limitations"]
+        pose = jobs.m2_prediction_results.pose(conn,rid,result["pose_id"])
+        assert pose["geometry_qualification"] == "QUALIFIED" and pose["mapping"]
+        local = m2_analysis_jobs.owned_job(conn,rid,job["analysis_job_id"])
+        assert local["methods"] == ["HEAVY_ATOM_DISTANCE"]
+        end = m2_analysis_jobs.latest_event(conn,rid,local,(m2_analysis_jobs.END,))["metadata"]
+        assert end["status"] == "COMPLETED" and all(stage.get("result") for stage in end["stages"])
+        analysis = cpu_research.owned(conn,rid,UUID(end["stages"][0]["result"]),m2_analysis_jobs.RESULT)
+        geometry = json.loads(jobs.get_blob(analysis["artifact_hash"]))
+        assert geometry["thresholds"] == [3.5, 4.0, 4.5, 5.0] and geometry["primary_threshold"] == 4.0
+        assert jobs.create_plan(conn,rid,scope)["status"] == "REUSED" and len(submitted) == 1

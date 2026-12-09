@@ -68,7 +68,9 @@ def fields(run, item):
     points = run.get("canonical_positions") or []
     mapping = []
     if not reason:
-        if run.get("provenance") != "ORIGINAL_INPUT_VERIFIED" and run.get("execution_evidence", {}).get("status") != "INDEPENDENTLY_REVIEWED":
+        if (run.get("provenance") != "ORIGINAL_INPUT_VERIFIED"
+                and run.get("execution_evidence", {}).get("status") != "INDEPENDENTLY_REVIEWED"
+                and run.get("result_binding") != "M3_CLOUD_TRANSPORT_BOUND_OUTPUT"):
             reason = "NATIVE_INPUT_OUTPUT_PROVENANCE_REQUIRED"
         elif not run.get("construct_id") or not points or len(points) != len(run.get("sequence") or ""):
             reason = "NATIVE_CANONICAL_MAPPING_UNVERIFIED"

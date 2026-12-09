@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import hashlib
 from io import BytesIO
 import json
+import logging
 from pathlib import PurePosixPath
 from typing import Literal
 from uuid import UUID, uuid4
@@ -14,7 +15,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import Field, StrictBool, StrictInt
 
 from ..scientific.contracts import digest
-from . import m2_packages, m2_prediction_results, m3_msa_vault
+from . import m2_analysis_jobs, m2_packages, m2_prediction_results, m3_msa_vault
 from .cpu_storage import get_blob, put_blob
 from .db import json_value, serializable
 from .m3_cloud_profiles import CloudRoute, lock_profile, profile_by_id, secret_for
@@ -82,7 +83,7 @@ def existing_run(conn, rid, molecule_ids, construct_id, seeds, protocol):
         for row in m2_prediction_results.results(conn, rid)["runs"]
         if str(row.get("construct_id")) == str(construct_id)
         and str(row.get("molecule_id")) in molecule_ids and row.get("requested_seed") in seeds
-        and row.get("pose_id") and row.get("result_binding") == "VERIFIED_EXECUTION"
+        and row.get("pose_id") and row.get("result_binding") in {"VERIFIED_EXECUTION", "M3_CLOUD_TRANSPORT_BOUND_OUTPUT"}
         and (protocol == "STANDARD" and row.get("adapter") == "BOLTZ_NATIVE_V1")
     ]
 
@@ -107,7 +108,8 @@ def create_plan(conn, rid, body, assistant_run_id=None):
     if construct is None or any(molecule not in registered for molecule in body.molecule_ids):
         reject("M3_REGISTERED_INPUT_REQUIRED")
     found = existing_run(conn, rid, body.molecule_ids, body.construct_id, body.seeds, body.protocol)
-    if len(found) == len(body.molecule_ids) * len(body.seeds):
+    if {(item["molecule_id"], item["requested_seed"]) for item in found} == {
+            (molecule, seed) for molecule in body.molecule_ids for seed in body.seeds}:
         return {"status": "REUSED", "results": found}
     lock_profile(conn, body.profile_id)
     profile = profile_by_id(conn, body.profile_id)
@@ -275,6 +277,10 @@ def unpack(raw, job):
         manifest = json.loads(archive.read("m3-result-manifest.json"))
         if manifest["attempt_id"] != str(job["attempt_id"]) or manifest["job_id"] != str(job["id"]):
             raise ValueError("M3_RESULT_ATTEMPT_MISMATCH")
+        if "boltz_version" in manifest or "executed_seed" in manifest:
+            if (job.get("job_kind") != "PREDICTION" or manifest.get("boltz_version") != "2.2.1"
+                    or type(manifest.get("executed_seed")) is not int or manifest["executed_seed"] != job["seed"]):
+                raise ValueError("M3_RESULT_EXECUTION_MISMATCH")
         checksums = manifest["members"]
         if set(names) != set(checksums) | {"m3-result-manifest.json"}:
             raise ValueError("M3_RESULT_MEMBER_LIST_MISMATCH")
@@ -347,12 +353,15 @@ def persist_result(conn, job, plan, construct, profile, raw):
     from . import m22_native_analysis
     try:
         with conn.transaction():
+            pose_id = outcome["runs"][0].get("pose_id")
             selection = m22_native_analysis.select(conn, job["study_id"], outcome["run_ids"],
-                                                   requested=["HEAVY_ATOM_DISTANCE", "PLIP_CHEMICAL"])
+                                                   pose_ids=[pose_id] if pose_id else None,
+                                                   requested=["HEAVY_ATOM_DISTANCE"])
     except HTTPException:
         selection = {}
     conn.execute("UPDATE m3_cloud_boltz_job SET imported_prediction_run_id=%s,analysis_job_id=%s WHERE id=%s",
                  (outcome["run_ids"][0], selection.get("id"), job["id"]))
+    return selection.get("id")
 
 
 class CloudWorker:
@@ -405,6 +414,7 @@ class CloudWorker:
                 set_job(conn, job["id"], "UPLOADING")
             conn.execute("UPDATE m3_cloud_boltz_job SET updated_at=now() WHERE id=%s", (job["id"],))
 
+        analysis_job_id = None
         try:
             async with connect(profile, secret_for(profile)) as session:
                 transport = RunnerTransport(session, profile)
@@ -443,7 +453,7 @@ class CloudWorker:
                             artifact = put_blob(raw)
                             conn.execute("""UPDATE m3_cloud_boltz_job SET status='COMMITTING',result_bundle_sha256=%s
                                            WHERE id=%s""", (artifact, job["id"]))
-                            persist_result(conn, state_row, plan, construct, profile, raw)
+                            analysis_job_id = persist_result(conn, state_row, plan, construct, profile, raw)
                             conn.execute("""UPDATE m3_cloud_boltz_job SET status='COMPLETED',
                                            error_code=NULL,updated_at=now() WHERE id=%s""", (job["id"],))
                             finish_plan(conn, plan["id"])
@@ -465,6 +475,14 @@ class CloudWorker:
             with self.db.transaction() as conn:
                 conn.execute("""UPDATE m3_cloud_boltz_job SET error_code=%s,updated_at=now() WHERE id=%s
                               AND status <> 'COMPLETED'""", (code, job["id"]))
+
+
+        if analysis_job_id:
+            try:
+                await asyncio.to_thread(m2_analysis_jobs.run, self.db, job["study_id"], UUID(str(analysis_job_id)))
+            except Exception:
+                # A local analysis can be retried independently of an already registered cloud prediction.
+                logging.getLogger(__name__).warning("M3 post-import local analysis failed for %s", analysis_job_id)
 
 
 def router(db):
