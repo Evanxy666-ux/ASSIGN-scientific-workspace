@@ -3290,8 +3290,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/next.config.mjs",
-      "bytes": 1085,
-      "sha256": "b18f75246c000dac0d600e7ac73f847e188e80b0c441a37167a3a0f837ec26f8"
+      "bytes": 1108,
+      "sha256": "bca73892c43cf85ee1e2fc3f3d6689cb26d663ad4381a7bd40f66301eaebe3fa"
     },
     {
       "path": "skill_agent_phase1_2/web/package-lock.json",
@@ -3320,8 +3320,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/tests/proxy-timeout.test.mjs",
-      "bytes": 1726,
-      "sha256": "1e76effa765ddc3b795371baefd399984a989c02a14f3a5a2e27f475b1eae837"
+      "bytes": 1559,
+      "sha256": "3eb7a37333631ee052a16dbf30508db8776d7fa23d3f4634ae18538b65dab8e0"
     },
     {
       "path": "skill_agent_phase1_2/web/tests/report-png.test.cjs",

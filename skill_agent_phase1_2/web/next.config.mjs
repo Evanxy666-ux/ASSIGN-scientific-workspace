@@ -12,7 +12,7 @@ export default {
   outputFileTracingRoot: root,
   turbopack: {root},
   images: {unoptimized: true},
-  experimental: {proxyClientMaxBodySize: '8mb'},
+  experimental: {proxyClientMaxBodySize: '8mb', proxyTimeout: 120_000},
   async rewrites() {
     return [{source: '/api/v1/:path*', destination: `http://127.0.0.1:${apiPort}/api/v1/:path*`}];
   },
