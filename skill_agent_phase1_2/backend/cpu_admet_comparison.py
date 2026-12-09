@@ -91,6 +91,13 @@ def model_result(conn, rid, molecule, version, lineage):
     doc = invoke(identity["canonical_isomeric_smiles"], identity["full_inchikey"])
     if not same_contract(doc["provenance"], contract):
         raise HTTPException(409, "ADMET_RUNTIME_CONTRACT_CHANGED")
+    return persist_result(conn, rid, molecule, version, lineage, doc, contract)
+
+
+def persist_result(conn, rid, molecule, version, lineage, doc, contract):
+    identity = molecule["identity"]
+    key = digest([str(version), molecule["identity_hash"], identity["full_inchikey"],
+                  identity["canonical_isomeric_smiles"], contract])
     raw = json.dumps(doc, sort_keys=True, allow_nan=False).encode()
     data = cpu_admet.extract(raw, [molecule], molecule)
     if len(data["endpoints"]) != len(cpu_admet.EXPECTED) or data["uninterpreted_endpoint_count"]:

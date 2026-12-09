@@ -1,6 +1,8 @@
 'use client';
 import Link from 'next/link';
 import {useState} from 'react';
+import {BatchAdmet} from './batch-admet';
+import {useRouter} from 'next/navigation';
 import {Admet,ParentAdmetSummary} from './admet-view';
 import type {AdmetResult} from './admet-view';
 
@@ -27,6 +29,7 @@ function formula(c:Candidate){return metric(c.descriptors.Formula??c.identity.mo
 const rules:Record<string,string>={TERMINAL_F_TO_CL:'F → Cl',TERMINAL_CL_TO_F:'Cl → F',ALCOHOL_OH_TO_F:'OH → F'};
 export function Chemistry({view,fixedParent,base,admetAvailable,admetResults,version,selections,derivatives,submit,busy,t}:{view:string;fixedParent?:Candidate;base:string;admetAvailable:boolean;admetResults:AdmetResult[];version:Version;selections:Selection[];derivatives:Derivative[];submit:Submit;busy:boolean;t:Translate}){
 
+  const router=useRouter();
   const search=useSearch(),focus=new URLSearchParams(search).get('candidate');
   const [sort,setSort]=useState('input'),[reason,setReason]=useState(''),[site,setSite]=useState(''),[origin,setOrigin]=useState('MANUAL');
   const source=new Map(version.rows.filter(r=>r.identity_hash&&r.status==='QUALIFIED').map(r=>[r.identity_hash,r]));
@@ -48,7 +51,18 @@ export function Chemistry({view,fixedParent,base,admetAvailable,admetResults,ver
   const study=currentContext().study;
   const newScope=(m:Candidate)=>({source:version.source_id,version:version.id,candidate:m.identity_hash,derivative:null,pose:null,construct:null,generation:null,proposal:null});
   function choose(m:Candidate){setReason('');setSite('');updateLocation(newScope(m));}
-  return <div data-testid="candidate-comparison" data-version={version.id}>
+  const reasons=[t('规范身份已核验，作为本轮比较母体。','Verified identity for the parent comparison.'),
+    t('优先比较当前筛选版本的对接分数。','Prioritize the docking score in this screening version.'),
+    t('保留该骨架用于衍生物性质比较。','Retain this scaffold for derivative property comparisons.')];
+  async function nominate(m:Candidate){
+    const text=m.identity_hash===c!.identity_hash&&reason.trim()?reason.trim():reasons[0];
+    const result=await submit('/selection',{version_id:version.id,identity_hash:m.identity_hash,reason:text},t('已保存母体选择。','Parent selection saved.'));
+    if(result && m.identity_hash!==c!.identity_hash)choose(m);
+  }
+  async function next(path:string, nextView:'target-fishing'|'reports', body:Record<string,unknown>){
+    if(await submit(path,body,t('已保存。','Saved.')))router.push(destination(nextView,study,newScope(c!)));
+  }
+  return <div id="parent-selection" data-testid="candidate-comparison" data-version={version.id}>
     {view==='nominations'&&<nav className="actions" aria-label={t('母体优选操作','Parent prioritization actions')}>
       <strong>{c.mol_id}</strong>
       <Link href={destination('literature',study,{...newScope(c),tab:'comparison'})}>{t('与参考物比较','Compare with references')}</Link>
@@ -59,7 +73,8 @@ export function Chemistry({view,fixedParent,base,admetAvailable,admetResults,ver
     {view!=='candidates'&&<p data-testid="candidate-threshold">{version.threshold===null?t('全部记录','All records'):'Vina < '+version.threshold+' kcal/mol'} · {t('阈值命中','Threshold hits')} {version.hit_count}/{version.row_count} · {t('合格身份','Qualified identities')} {version.unique_count}</p>}
     <div className="table-wrap"><table><thead><tr><th>Mol ID</th><th>{t('二维结构','2D structure')}</th><th>{t('来源行','Source row')}</th><th>Vina (kcal/mol)</th><th>DrugCLIP score</th><th>{t('分子式','Formula')}</th><th>MW (Da)</th><th>cLogP</th><th>TPSA (Å²)</th><th>{t('来源别名','Source aliases')}</th>{view==='candidates'&&<th>{t('分析','Analyze')}</th>}</tr></thead>
     <tbody>{ordered.map(m=>{const row=source.get(m.identity_hash);return <tr key={m.identity_hash} data-testid="candidate-row" data-identity={m.identity_hash}><td><button className="textbtn" aria-pressed={m.identity_hash===c.identity_hash} onClick={()=>choose(m)}>{m.mol_id}</button></td>
-    <td>{m.svg?<img loading="lazy" width={72} height={48} style={{objectFit:'contain'}} src={'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(m.svg)} alt={m.mol_id+' · 2D'}/>: '—'}</td><td>{metric(row?.ordinal)}</td><td>{metric(row?.vina)}</td><td>{metric(row?.drugclip)}</td><td>{formula(m)}</td><td>{metric(m.descriptors.MW)}</td><td>{metric(m.descriptors.cLogP)}</td><td>{metric(m.descriptors.TPSA)}</td><td>{Array.from(new Set(m.aliases)).filter(a=>a!==m.mol_id).join(', ')||'—'}</td>{view==='candidates'&&<td><Link href={destination('admet',study,newScope(m))} aria-label={'ADMET · '+m.mol_id}>ADMET</Link><br/><Link href={destination('literature',study,{...newScope(m),tab:'comparison'})} aria-label={t('与参考物比较','Compare with references')+' · '+m.mol_id}>{t('与参考物比较','Compare with references')}</Link></td>}</tr>;})}</tbody></table></div>
+    <td>{m.svg?<img loading="lazy" width={72} height={48} style={{objectFit:'contain'}} src={'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(m.svg)} alt={m.mol_id+' · 2D'}/>: '—'}</td><td>{metric(row?.ordinal)}</td><td>{metric(row?.vina)}</td><td>{metric(row?.drugclip)}</td><td>{formula(m)}</td><td>{metric(m.descriptors.MW)}</td><td>{metric(m.descriptors.cLogP)}</td><td>{metric(m.descriptors.TPSA)}</td><td>{Array.from(new Set(m.aliases)).filter(a=>a!==m.mol_id).join(', ')||'—'}</td>{view==='candidates'&&<td><button disabled={busy||selections.some(s=>s.identity_hash===m.identity_hash&&s.version_id===version.id)} onClick={()=>void nominate(m)}>
+      {selections.some(s=>s.identity_hash===m.identity_hash&&s.version_id===version.id)?t('已选母体','Selected parent'):t('设为母体','Set as parent')}</button><br/><Link href={destination('admet',study,newScope(m))} aria-label={'ADMET · '+m.mol_id}>ADMET</Link><br/><Link href={destination('literature',study,{...newScope(m),tab:'comparison'})} aria-label={t('与参考物比较','Compare with references')+' · '+m.mol_id}>{t('与参考物比较','Compare with references')}</Link></td>}</tr>;})}</tbody></table></div>
     <p><small>{t('分数取自合格身份的首条来源记录。DrugCLIP 为无量纲模型分数。','Scores are from each identity’s first qualifying source row. The DrugCLIP model score is unitless.')}</small></p>
     {view==='candidates'&&<nav className="actions" aria-label={t('当前分子操作','Selected molecule actions')}><strong>{c.mol_id}</strong>
       <Link href={destination('admet',study,newScope(c))}>ADMET</Link>
@@ -72,7 +87,14 @@ export function Chemistry({view,fixedParent,base,admetAvailable,admetResults,ver
     </>}
     {(view==='candidates'||view==='nominations'||editing)&&(!fixedParent||!selection)&&<form onSubmit={e=>{e.preventDefault();void submit('/selection',{version_id:version.id,identity_hash:c.identity_hash,reason:reason.trim()},t('已保存母体选择。','Parent selection saved.'));}}>
     <h3>{t('人工母体选择','Manual parent selection')}</h3>{selection&&<p>{t('已登记的理由','Saved rationale')} · {selection.reason}</p>}
+    {view==='candidates'&&<div className="actions">{reasons.map(r=><button key={r} type="button" aria-pressed={r===reason} onClick={()=>setReason(r)}>{r}</button>)}</div>}
     <label>{t('选择理由','Selection rationale')}<input required maxLength={500} value={reason} onChange={e=>setReason(e.target.value)}/></label><button disabled={!reason.trim()||busy}>{t('保存母体选择','Save parent selection')}</button></form>}
+    {view==='candidates'&&<>{selection&&<nav className="actions" aria-label={t('母体下一步','Parent next steps')}>
+      <Link href={destination('syncraft',study,{...newScope(c),parent:c.identity_hash})}>{t('进入 SynCraft 改构','Open SynCraft')}</Link>
+      <button disabled={busy} onClick={()=>void next('/fishing/handoffs','target-fishing',{version_id:version.id,identity_hash:c.identity_hash})}>{t('生成靶点反钓查询包','Generate target-fishing query package')}</button>
+      <Link href={destination('research-agent',study,newScope(c))}>{t('发起云端 Boltz-2 预测','Plan a cloud Boltz-2 prediction')}</Link>
+      <button disabled={busy} onClick={()=>void next('/reports','reports',{version_id:version.id})}>{t('一键生成双语科研报告','Generate bilingual reports')}</button>
+    </nav>}<BatchAdmet version={version} results={admetResults} available={admetAvailable} submit={submit} busy={busy} t={t}/></>}
     {admet&&<Admet key={version.id+c.identity_hash} localAvailable={admetAvailable} base={base} version={version.id} candidate={c} results={admetResults} submit={submit} busy={busy} t={t}/>}
     {editing&&<section><h3>{t('确定性化学编辑','Deterministic chemical editing')}</h3>
       {!chosen?<p>{t('该分子缺少适用于当前规则的位点。','No eligible site for the available rules.')}</p>:<form onSubmit={e=>{e.preventDefault();void submit('/edits',{version_id:version.id,identity_hash:c.identity_hash,origin,rule:chosen.rule,atom_index:chosen.atom_index},t('衍生物及母子关系已登记。','Derivative and lineage saved.'));}}>

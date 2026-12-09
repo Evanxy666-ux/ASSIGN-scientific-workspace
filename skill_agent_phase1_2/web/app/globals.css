@@ -24,3 +24,10 @@
 #new-prediction .bottom-grid table{table-layout:fixed}
 #new-prediction .bottom-grid td{white-space:normal;overflow-wrap:anywhere}
 @media(max-width:1000px){#new-prediction .bottom-grid{grid-template-columns:minmax(0,1fr)}}
+
+.study-pipeline ol{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:.5rem;list-style:none;margin:0 0 1.25rem;padding:0}
+.study-pipeline a{display:flex;align-items:center;justify-content:space-between;gap:.5rem;padding:.55rem .65rem;border-bottom:2px solid #bac8c8;color:inherit;text-decoration:none}
+.study-pipeline a[aria-current=step],.study-pipeline a:hover{border-color:#23756c}
+.study-pipeline small{white-space:nowrap;font-variant-numeric:tabular-nums}
+.intake-form{display:grid;gap:.65rem;justify-items:start}
+@media(max-width:760px){.study-pipeline ol{display:flex;overflow:auto}.study-pipeline li{flex:0 0 auto}}

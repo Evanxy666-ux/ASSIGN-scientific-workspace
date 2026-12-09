@@ -7,6 +7,7 @@ import type {FormEvent,ReactNode} from 'react';
 import {ApiError, cached, explain, get, post} from './api-client';
 import {Navigation,contextEvent,currentContext,destination,label,scopedDate} from './navigation';
 import type {View} from './navigation';
+import {StudyPipeline} from './study-pipeline';
 import {StudyDirectory,recordVisit} from './study-directory';
 import {Activity} from './activity';
 import ScienceWorkspace from './science-workspace';
@@ -150,6 +151,7 @@ export default function Workspace({view}:{view:View}){
       
       {index&&!toolsView&&!selected&&!showForm&&!historical&&!failure&&!busy&&<button className="primary" onClick={()=>setShowForm(true)}>{t('新建研究','Create study')}</button>}
     </div>
+    {study&&!toolsView&&!historical&&<StudyPipeline key={study.id} study={study.id} view={view} t={t}/>}
     {backToRun&&!historical&&<Link href={backToRun}>← {t('返回引用此证据的研究助手记录','Return to the assistant run citing this evidence')}</Link>}
     {historical?<section className="panel" role="alert"><h2>{t('研究上下文无法确认','Study context could not be verified')}</h2><p>{t('该地址含有旧版、重复或不一致的记录编号。请重新选择本机研究。','This address contains historical, repeated or inconsistent identifiers. Choose a saved local study.')}</p><Link href="/research">{t('查看本地研究','Open saved studies')}</Link></section>:
     failure!=null?<p role="alert" className="error">{explain(failure,en)} <button onClick={()=>void refresh()}>{t('重新载入','Reload')}</button></p>:

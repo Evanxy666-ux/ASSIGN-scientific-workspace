@@ -3,7 +3,7 @@ import {useState} from 'react';
 import {filePayload,metric} from './science-types';
 import type {Candidate,Submit,Translate} from './science-types';
 
-export type AdmetResult={id:string;version_id:string;identity_hash:string;full_inchikey?:string;provenance:string;model:string;model_version:string;source_sha256:string;endpoints:{endpoint_id:string;value:number|null;units:string;status:string;task_type?:string}[]};
+export type AdmetResult={id:string;version_id:string;identity_hash:string;full_inchikey?:string;provenance:string;execution_origin?:string;model:string;model_version:string;source_sha256:string;endpoints:{endpoint_id:string;value:number|null;units:string;status:string;task_type?:string}[]};
 const statusLabels:Record<string,[string,string]>={
   SOURCE_RANGE_VALID:['通过来源范围检查','Passed source range check'],
   INVALID_OUTPUT_RANGE:['超出来源范围','Outside source range'],

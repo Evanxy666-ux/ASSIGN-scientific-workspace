@@ -27,7 +27,7 @@ const reads = new Map<string,Entry>();
 
 function lifetime(path:string) {
   if (path==='/capabilities' || path==='/health/local-review') return 30_000;
-  if (path==='/researches' || /^\/researches\/[^/]+\/cpu\/(workspace$|context(?:\?|$))/.test(path)) return 60_000;
+  if (path==='/researches' || /^\/researches\/[^/]+\/cpu\/(workspace$|pipeline$|context(?:\?|$))/.test(path)) return 60_000;
   return 0;
 }
 export function cached<T>(path:string):T|undefined {
@@ -40,6 +40,10 @@ function invalidate(path:string) {
     const base = '/researches/'+study+'/cpu/';
     for (const key of reads.keys()) {
       if ((key===base+'workspace' && path!==base+'context') || key.startsWith(base+'context')) reads.delete(key);
+    }
+    if(path!==base+'context'){
+      reads.delete(base+'pipeline');
+      if(typeof window!=='undefined')window.dispatchEvent(new CustomEvent('assign-study-updated',{detail:study}));
     }
   } else if (path==='/researches') reads.delete('/researches');
   else if (/^\/(capabilities|providers|m3\/cloud-profiles)/.test(path)) reads.delete('/capabilities');

@@ -1,4 +1,4 @@
-"""Offline ADMET-AI inference for a single already-qualified identity."""
+"""Offline ADMET-AI inference for already-qualified identities, with one model load per batch."""
 import base64
 import csv
 import hashlib
@@ -32,8 +32,21 @@ def argv():
 
 
 def invoke(smiles=None, key=None, *, contract=False):
+    request = {"smiles": smiles, "key": key}
+    if contract:
+        request["contract"] = True
+    return run_worker(request)
+
+
+def invoke_batch(items):
+    if not isinstance(items, list) or not 1 <= len(items) <= 20:
+        raise ValueError("ADMET_BATCH_SIZE")
+    return run_worker({"items": items})
+
+
+def run_worker(request):
     try:
-        result = subprocess.run(argv(),input=json.dumps({"smiles":smiles,"key":key} if not contract else {"smiles":None,"key":None,"contract":True}).encode(),
+        result = subprocess.run(argv(), input=json.dumps(request).encode(),
                                 capture_output=True, timeout=110, check=False,
                                 creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
     except (OSError, subprocess.TimeoutExpired):
@@ -74,7 +87,7 @@ def execute(request):
     model_root=Path(dist.locate_file("admet_ai/resources/models")).resolve()
     if {f.resolve() for f in model_root.rglob("*.pt")}!={Path(dist.locate_file(f)).resolve() for f in model_files}:
         raise ValueError("ADMET_CHECKPOINT_SET_MISMATCH")
-    if request["smiles"] is None and not request.get("contract"):
+    if "items" not in request and request.get("smiles") is None and not request.get("contract"):
         return {"version":dist.version,"checkpoint_count":len(model_files),"device":"cpu"}
     weights=[checked_file(dist,files[name])[1] for name in model_files]
     table, table_hash=checked_file(dist,files["admet_ai/resources/data/admet.csv"])
@@ -91,11 +104,24 @@ def execute(request):
                   "parameters":{"num_workers":0,"torch_threads":2,"include_physchem":False,"drugbank_reference":False}}
     if request.get("contract"):
         return provenance
-    smiles=request["smiles"]
-    mol=Chem.MolFromSmiles(smiles)
-    if mol is None or Chem.MolToInchiKey(mol)!=request["key"]:
-        raise ValueError("ADMET_SELECTED_IDENTITY_MISSING")
-    model=ADMETModel(models_dir=model_root,drugbank_path=None,num_workers=0,include_physchem=False)
+    batch = "items" in request
+    items = request["items"] if batch else [request]
+    if not isinstance(items, list) or not 1 <= len(items) <= 20:
+        raise ValueError("ADMET_BATCH_SIZE")
+    for item in items:
+        if not isinstance(item, dict) or set(item) != {"smiles", "key"} or not isinstance(item["smiles"], str):
+            raise ValueError("ADMET_SELECTED_IDENTITY_MISSING")
+        molecule = Chem.MolFromSmiles(item["smiles"])
+        if molecule is None or Chem.MolToInchiKey(molecule) != item["key"]:
+            raise ValueError("ADMET_SELECTED_IDENTITY_MISSING")
+    model = ADMETModel(models_dir=model_root, drugbank_path=None, num_workers=0, include_physchem=False)
+    results = [predict_identity(model, item, endpoints, provenance) for item in items]
+    return {"results": results, "provenance": provenance} if batch else results[0]
+
+
+def predict_identity(model, request, endpoints, provenance):
+    from rdkit import Chem
+    smiles = request["smiles"]
     valid,_=model._filter_valid_molecules([smiles])
     if len(valid)!=1 or Chem.MolToInchiKey(valid[0])!=request["key"]:
         raise ValueError("ADMET_MODEL_INPUT_IDENTITY_CHANGED")
@@ -118,7 +144,10 @@ def execute(request):
 
 if __name__=="__main__":
     try:
-        output=execute(json.loads(sys.stdin.buffer.read(32000)))
+        payload = sys.stdin.buffer.read(250001)
+        if len(payload) > 250000:
+            raise ValueError("ADMET_INPUT_TOO_LARGE")
+        output = execute(json.loads(payload))
     except Exception as failure:
         reason=str(failure)
         print("ADMET_JSON"+json.dumps({"error":reason if re.fullmatch(r"ADMET_[A-Z_]+",reason) else "ADMET_LOCAL_INFERENCE_FAILED"}))

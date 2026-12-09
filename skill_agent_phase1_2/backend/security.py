@@ -78,7 +78,7 @@ class LocalBoundary(BaseHTTPMiddleware):
                                              '/api/v1/providers/deepseek/clear', '/api/v1/capabilities/refresh'} or re.fullmatch(
                             r'/api/v1/researches/[0-9a-f-]{36}/cpu/'
                             r'(?:binding-predictions/(?:uploads(?:/[0-9a-f-]{36}/(?:parts|cancel))?|imports/[0-9a-f-]{36}/(?:validate|commit)|analysis-jobs(?:/[0-9a-f-]{36}/(?:resume|cancel))?|packages|reviewed-source|alignments(?:/[0-9a-f-]{36}/figures)?|outputs(?:/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/render-recovery)?)|'
-                            r'sources|screenings|selection|demo|reports|edits|admet-results|admet-predictions|'
+                            r'sources|upload-screen|screenings|selection|demo|reports|edits|admet-results|admet-predictions(?:/batch)?|'
                             r'syncraft/generations(?:/[0-9a-f-]{36}/(?:resume-local|proposals/[0-9a-f-]{36}/(?:candidate|admet|reports)))?|'
                             r'evidence/discoveries(?:/[0-9a-f-]{36}/(?:cancel|updates|resume|recover-references))?|'
                             r'references/[A-Za-z0-9_.:-]{1,128}/roles|molecule-imports|'

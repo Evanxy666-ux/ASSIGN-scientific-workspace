@@ -18,8 +18,10 @@ import {AdmetWorkspace} from './admet-workspace';
 import {PoseWorkspace} from './pose-workspace';
 import {scopeKeys,useScopedSelection,useSearch,updateLocation} from './research-context';
 import {Chemistry,Rows} from './chemistry-view';
-import {columns,fileKind,filePayload,matchedColumns,metric} from './science-types';
-import type {Columns,SourceKind,Workspace,Translate} from './science-types';
+import {BatchAdmet} from './batch-admet';
+import {IntakeForm} from './intake-form';
+import {columns,matchedColumns,metric} from './science-types';
+import type {Columns,Workspace,Translate} from './science-types';
 import {Contacts} from './structure-view';
 import {Fishing} from './fishing-view';
 import type {View} from './navigation';
@@ -56,7 +58,6 @@ export default function ScienceWorkspace({study,en,admetAvailable,view,children}
   const base='/researches/'+htmlId(study)+'/cpu';
   const t:Translate=(z,a)=>en?a:z;
   const [data,setData]=useState<StudyData|null>(()=>cached<StudyData>(base+'/workspace')??null),[error,setError]=useState<unknown>(null),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
-  const [file,setFile]=useState<File|null>(null),[kind,setKind]=useState<SourceKind>('CSV');
   const [threshold,setThreshold]=useState('-5'),[mapping,setMapping]=useState<Columns>(matchedColumns([]));
   const running=useRef(false),seq=useRef(0),live=useRef(false),pending=useRef({signature:'',key:''});
   const search=useSearch(),query=new URLSearchParams(search),checked=useScopedSelection(study,base,search);
@@ -100,6 +101,11 @@ export default function ScienceWorkspace({study,en,admetAvailable,view,children}
     try{
       const result=await post<Record<string,unknown>>(base+path,body,pending.current.key);
       if(!valid())return;
+      if(path==='/upload-screen'){
+        if(typeof result.source_id!=='string'||typeof result.version_id!=='string')throw Error('MISSING_SAVED_RECORD_ID');
+        if(!await reload()||!valid())return;
+        pending.current={signature:'',key:''};scopeChoice(result.source_id,result.version_id);return result;
+      }
       if(path==='/sources'||path==='/screenings'){
         if(typeof result.id!=='string')throw Error('MISSING_SAVED_RECORD_ID');
         scopeChoice(path==='/sources'?result.id:String(body.source_id),path==='/screenings'?result.id:'');
@@ -109,13 +115,6 @@ export default function ScienceWorkspace({study,en,admetAvailable,view,children}
       setNotice(message);pending.current={signature:'',key:''};return result;
     }catch(e){if(valid()){await reload();if(valid())setError(e);}}
     finally{running.current=false;if(valid())setBusy(false);}
-  }
-  async function upload(){
-    if(!file)return;
-    setError(null);
-    if(!file.size||file.size>1000000){setError(new ApiError(422,'INVALID_FILE_SIZE',null));return;}
-    try{const content=await filePayload(file);if(valid())await submit('/sources',{filename:file.name,kind,content_base64:content},t('原始文件已保存。','Original file saved.'));}
-    catch(e){if(valid())setError(e);}
   }
   function screen(){if(!source)return;
     const fields:Record<string,string|null>={};
@@ -172,20 +171,18 @@ export default function ScienceWorkspace({study,en,admetAvailable,view,children}
       {!!availableVersions.length&&<label>{t('筛选版本','Screening version')}<select aria-label={t('筛选版本','Screening version')} disabled={busy} value={version?.id||''} onChange={e=>scopeChoice(source!.id,e.target.value)}><option value="" disabled>{t('选择筛选版本','Choose a screening version')}</option>{availableVersions.map(v=><option key={v.id} value={v.id}>{v.threshold!=null?'Vina < '+v.threshold:t('全部记录','All records')} · {v.hit_count}/{v.row_count} · {v.id.slice(0,8)}</option>)}</select></label>}
     </div></details>}
     {scoped&&!intake&&!reports&&view!=='literature'&&view!=='interactions'&&!historicalPage(data.historical_assets,view)&&!version&&<p className="empty">{source&&availableVersions.length?t('请选择要审阅的筛选版本。','Choose a screening version to review.'):data.sources.length&&!source?t('请选择原始文件。','Choose a saved input.'):t('当前范围尚无筛选版本。','No screening version is available in this scope.')} <Link href={destination('candidates',study)}>{t('打开候选筛选','Open candidate screening')}</Link></p>}
-{intake&&<details className="panel" open={!version}><summary>{t('分子输入与筛选设置','Molecular inputs and screening settings')}</summary>
-        <form onSubmit={e=>{e.preventDefault();void upload();}}><label>{t('选择本地文件','Select local file')}<input type="file" accept=".csv,.smi,.smiles,.txt,.sdf" onChange={e=>{const f=e.target.files?.[0]??null;setFile(f);if(f)setKind(fileKind(f.name));}}/></label>
-        <div className="inline"><label>{t('文件格式','File format')}<select value={kind} onChange={e=>setKind(e.target.value as SourceKind)}><option>CSV</option><option>SMILES</option><option>SDF</option></select></label>
-        <button type="submit" disabled={!file||busy}>{t('保存原始文件','Save original file')}</button></div>
-        <small>{kind==='SMILES'?t('每行 SMILES 和可选 Mol ID，以空白分隔。','One SMILES and optional whitespace-separated Mol ID per line.'):t('每个文件上限 1 MB、500 条记录。','Up to 1 MB and 500 records per file.')}</small></form>
-        {source&&<>        <details><summary>{t('原件校验值','Original file checksum')}</summary><code>{source.sha256}</code></details>
-        <form onSubmit={e=>{e.preventDefault();screen();}}><h3>{t('化学身份与筛选','Chemical identity and screening')}</h3>
+{intake&&<section className="panel" id="intake" data-testid="molecular-intake"><h2>{t('导入与筛选','Import and screen')}</h2>
+        <IntakeForm submit={submit} busy={busy} t={t}/>
+                {source&&<>        <details><summary>{t('原件校验值','Original file checksum')}</summary><code>{source.sha256}</code></details>
+        <form onSubmit={e=>{e.preventDefault();screen();}}><h3>{t('使用新阈值重新筛选已保存文件','Rescreen the saved file with a new threshold')}</h3>
         {source.kind==='CSV'&&<><div className="fields">{columns.map(c=><label key={c}>{({mol_id:'Mol ID',smiles:'SMILES',vina_docking_score:'Vina docking score',drugclip_score:'DrugCLIP score'})[c]}<select required={c==='mol_id'||c==='smiles'} value={mapping[c]} onChange={e=>setMapping({...mapping,[c]:e.target.value})}><option value="">{t('未指定','Unassigned')}</option>{source.headers.map(h=><option key={h} value={h}>{h}</option>)}</select></label>)}</div>
         <label>{t('严格 Vina 阈值','Strict Vina threshold')} <span className="sub">Vina docking score &lt;</span><input type="number" step="any" value={threshold} onChange={e=>setThreshold(e.target.value)} placeholder={t('留空保留全部','Leave blank for all records')}/></label></>}
         <button className="primary" disabled={busy||(source.kind==='CSV'&&(!mapping.smiles||!mapping.mol_id||!!threshold.trim()&&!mapping.vina_docking_score))}>{t('运行身份 QC 并保存筛选','Run identity QC and save screening')}</button></form></>}
-      </details>}
+      </section>}
 
     {view==='syncraft'&&version&&<SynCraft key={version.id} base={base} edits={aiEdits} version={version} selections={selections} derivatives={derivatives} admetResults={models} admetAvailable={admetAvailable} submit={submit} busy={busy} t={t} en={en}/>}
     {view==='literature'&&version&&<details className="panel"><summary>{t('历史筛选版本证据','Historical screening evidence')}</summary><LiteratureWorkspace key={version.id} base={base} study={study} version={version} edits={aiEdits} search={query} t={t}/></details>}
+    {view==='admet'&&version&&<BatchAdmet key={version.id} version={version} results={models} available={admetAvailable} submit={submit} busy={busy} t={t}/>}
     {view==='admet'&&version&&<AdmetWorkspace key={version.id} base={base} study={study} version={version} edits={aiEdits} search={query} results={models} available={admetAvailable} submit={submit} busy={busy} t={t}/>}
     {chemistry&&view!=='syncraft'&&view!=='admet'&&version&&<section className="panel"><h2>{intake?t('筛选结果','Screening results'):label(view,t)}</h2>
       {intake&&<dl className="metrics">{[[t('原始行','Source rows'),version.row_count],[t('阈值命中','Threshold hits'),version.hit_count],[t('合格身份','Qualified identities'),version.unique_count],[t('异常行','Invalid rows'),version.error_count]].map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>}

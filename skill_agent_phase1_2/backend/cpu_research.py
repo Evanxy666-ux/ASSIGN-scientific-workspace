@@ -43,6 +43,12 @@ class Screen(StrictModel):
     columns: Columns = Field(default_factory=Columns)
 
 
+class UploadScreen(StrictModel):
+    source: Source
+    threshold: Decimal | None = Field(default=None, allow_inf_nan=False)
+    columns: Columns = Field(default_factory=Columns)
+
+
 class Selection(StrictModel):
     version_id: UUID
     identity_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
@@ -300,6 +306,20 @@ def workspace(conn,rid):
 def router(db,mutate):
     api=APIRouter(prefix="/api/v1/researches/{rid}/cpu")
 
+    @api.get("/pipeline")
+    def pipeline(rid: UUID):
+        with db.transaction() as conn:
+            research_management.lookup(conn, rid)
+            kinds = {r["kind"]: r["n"] for r in conn.execute(
+                "SELECT kind, count(*) AS n FROM input_batches WHERE research_id=%s GROUP BY kind", (rid,))}
+            def total(*names):
+                return sum(kinds.get(name, 0) for name in names)
+            assistants = conn.execute("SELECT count(*) AS n FROM assistant_run WHERE study_id=%s AND status='COMPLETE'", (rid,)).fetchone()["n"]
+            return {"research_id": str(rid), "screenings": total("CPU_SCREEN"), "parents": total("CPU_SELECTION"),
+                    "properties": total("CPU_ADMET_RESULT", "CPU_EDIT", "CPU_AI_EDIT", "CPU_FISHING_RETURN"),
+                    "structures": total("CPU_CONTACTS", "M2_PREDICTION_RUN", "M2_CONTACT_RESULT", "CPU_POSE_METHOD_RESULT"),
+                    "reports": assistants + total("CPU_REPORT", "CPU_DISCOVERY_REPORT", "M2_OUTPUT_SNAPSHOT")}
+
     @api.get("/overview")
     def study_overview(rid: UUID):
         from .m21_study_views import overview
@@ -320,6 +340,14 @@ def router(db,mutate):
     @api.post("/sources")
     async def upload(rid:UUID,body:Source,request:Request):
         return await mutate(request,lambda c:add_source(c,rid,body))
+
+    @api.post("/upload-screen")
+    async def upload_screen(rid: UUID, body: UploadScreen, request: Request):
+        def run(conn):
+            source = add_source(conn, rid, body.source)
+            screen = make_screen(conn, rid, Screen(source_id=source["id"], threshold=body.threshold, columns=body.columns))
+            return {"source_id": source["id"], "version_id": screen["id"], "version": screen}
+        return await mutate(request, run)
 
     @api.post("/screenings")
     async def screen(rid:UUID,body:Screen,request:Request):
