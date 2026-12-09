@@ -11,7 +11,10 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from playwright.sync_api import sync_playwright
-from test_cpu_journey import EXAMPLES, Journey, check, sha256
+if __package__:
+    from .test_cpu_journey import EXAMPLES, Journey, check, sha256
+else:
+    from test_cpu_journey import EXAMPLES, Journey, check, sha256
 
 BASE = "http://127.0.0.1:46770"
 

@@ -450,8 +450,8 @@
     },
     {
       "path": "scripts/test_full_platform_journey.py",
-      "bytes": 17735,
-      "sha256": "da889f51ba16673c79d99f37edfb9f823736f4ad5a9ca2b8801b7d4920dc8d05"
+      "bytes": 17828,
+      "sha256": "8082f6348d093dbf7dc8987d9146bb863218f4d754f7cfc9700d2d5e325074b9"
     },
     {
       "path": "scripts/test_m3_unified_release.py",
