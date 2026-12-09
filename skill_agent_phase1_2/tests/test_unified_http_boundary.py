@@ -38,4 +38,10 @@ def test_science_and_assistant_commands_coexist_in_formal_mode(monkeypatch,origi
         assert client.post(paths[0],headers={**hdr,"origin":"http://localhost:20772"}).status_code==403
         assert client.post(paths[0],headers={**hdr,"host":"outside.invalid:20771"}).status_code==403
         assert client.post(paths[0],headers={**hdr,"x-csrf-token":""}).status_code==403
+        for retired in ('research-agent','contact-agent','project-agent'):
+            assert client.post(f"/api/v1/researches/{study}/cpu/{retired}/runs",headers=hdr).status_code==403
+        for role in ('contact_agent','reviewed_agent','project_agent'):
+            setattr(app.state,role,True)
+            assert all(client.post(path, headers=hdr).status_code==403 for path in paths)
+            setattr(app.state,role,False)
         assert len(seen)==len(paths)

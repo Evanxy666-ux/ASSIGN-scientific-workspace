@@ -1,11 +1,20 @@
 'use client';
 import {useEffect,useState,useSyncExternalStore} from 'react';
+import {usePathname,useSearchParams} from 'next/navigation';
 import {get,post} from './api-client';
 
 export const scopeKeys=['source','version','candidate','parent','derivative','reference','construct','pose'] as const;
 export type ScopeKey=typeof scopeKeys[number];
 export type Scope=Partial<Record<ScopeKey,string>>;
 export const contextEvent='assign-study-context';
+// Notify the existing study views when the Next router commits a search-only navigation.
+export function RouteContextObserver() {
+  const pathname=usePathname();
+  const search=useSearchParams().toString();
+  useEffect(()=>{window.dispatchEvent(new Event(contextEvent));},[pathname,search]);
+  return null;
+}
+
 function subscribe(change:()=>void){
   window.addEventListener('popstate',change);window.addEventListener(contextEvent,change);
   return ()=>{window.removeEventListener('popstate',change);window.removeEventListener(contextEvent,change);};

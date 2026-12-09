@@ -86,6 +86,14 @@ def profiles(values):
     return result
 
 
+def plain_molecule(mol):
+    """Remove input atom maps on a copy, preserving stereo and submitted coordinates."""
+    plain = Chem.Mol(mol)
+    for atom in plain.GetAtoms():
+        atom.SetAtomMapNum(0)
+    return plain
+
+
 def sdf_record(block, ordinal):
     fallback = f"SDF-{ordinal:04d}"
     row = {"mol_id": fallback, "smiles": None}
@@ -99,9 +107,7 @@ def sdf_record(block, ordinal):
             fail("INVALID_MOLECULE_ID")
         row["mol_id"] = name or fallback
         check_representation(mol)
-        plain = Chem.Mol(mol)
-        for atom in plain.GetAtoms():
-            atom.SetAtomMapNum(0)
+        plain = plain_molecule(mol)
         smiles = Chem.MolToSmiles(Chem.RemoveHs(plain), isomericSmiles=True)
         recovered = parse_smiles(smiles)
         original_key = Chem.MolToInchiKey(plain)

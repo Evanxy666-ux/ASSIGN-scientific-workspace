@@ -72,7 +72,7 @@ export function CloudServerPanel({en,onChange}: {en:boolean;onChange?:()=>void})
       {profile.last_probe_json?.gpu_name && <small>{profile.last_probe_json.gpu_name} · {profile.last_probe_json.vram_mib} MiB · CUDA {profile.last_probe_json.torch_cuda} · Boltz {profile.last_probe_json.boltz}</small>}
       {profile.last_probe_json?.unverified_reasons?.map(code=><p key={code}>{guidance[code]?.[en?1:0] ?? code}</p>)}
       {profile.last_probe_json?.d2 && <small>{profile.last_probe_json.d2.status} · {profile.last_probe_json.d2.verified_files}/9</small>}
-      {pins[profile.id] && <p><code>{pins[profile.id]}</code></p>}
+      {!profile.host_key_fingerprint && pins[profile.id] && <p>{t('请先与服务器控制台核对 SSH 指纹。','Compare this SSH fingerprint with the server console before confirming.')} <code>{pins[profile.id]}</code></p>}
     </div><div className="actions">
       <button disabled={busy} onClick={() => {
         if(window.confirm(t('清除这台服务器保存在本机的凭据？历史方案会保留。','Clear this server’s local credential? Saved plans will be kept.')))
@@ -84,11 +84,10 @@ export function CloudServerPanel({en,onChange}: {en:boolean;onChange?:()=>void})
       }}>{t('删除连接','Delete connection')}</button>
       {!profile.host_key_fingerprint && !pins[profile.id] && <button disabled={busy} onClick={() => void action(() => fingerprint(profile.id))}>{t('查看主机指纹','View host fingerprint')}</button>}
       {!profile.host_key_fingerprint && pins[profile.id] && <button disabled={busy} onClick={() => {
-        if(window.confirm(t('已与服务器控制台核对该指纹？','Does this fingerprint match the server console?')))
-          void action(async () => {
-            await post(profileEndpoint+'/'+profile.id+'/trust',{fingerprint:pins[profile.id]},crypto.randomUUID());
-            await post(profileEndpoint+'/'+profile.id+'/probe',{},crypto.randomUUID());
-          });
+        void action(async () => {
+          await post(profileEndpoint+'/'+profile.id+'/trust',{fingerprint:pins[profile.id]},crypto.randomUUID());
+          await post(profileEndpoint+'/'+profile.id+'/probe',{},crypto.randomUUID());
+        });
       }}>{t('确认指纹并立即探测环境','Confirm fingerprint and probe environment')}</button>}
       {profile.host_key_fingerprint && <>
         <button disabled={busy} onClick={() => void action(() => post(profileEndpoint+'/'+profile.id+'/probe',{},crypto.randomUUID()))}>{t('探测计算环境','Probe compute environment')}</button>

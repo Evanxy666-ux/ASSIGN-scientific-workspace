@@ -66,6 +66,11 @@ class LocalBoundary(BaseHTTPMiddleware):
                     unified = getattr(request.app.state, 'unified_assistant', False)
                     contact = getattr(request.app.state, 'contact_agent', False)
                     reviewed = getattr(request.app.state, 'reviewed_agent', False)
+                    # No write from a retired standalone role can reach a platform handler.
+                    if contact or reviewed or getattr(request.app.state, 'project_agent', False):
+                        return JSONResponse({'detail':'RETIRED_STANDALONE_AGENT_PROFILE'}, status_code=403)
+                    if re.search(r'/cpu/(?:research-agent|contact-agent|project-agent)(?:/|$)', request.url.path):
+                        return JSONResponse({'detail':'RETIRED_STANDALONE_AGENT_ROUTE'}, status_code=403)
                     # Frozen standalone Agent editions expose only their own command set.
                     platform_writes = unified or not (reviewed or contact)
                     allowed = platform_writes and request.method == 'POST' and (
@@ -73,7 +78,6 @@ class LocalBoundary(BaseHTTPMiddleware):
                                              '/api/v1/providers/deepseek/clear', '/api/v1/capabilities/refresh'} or re.fullmatch(
                             r'/api/v1/researches/[0-9a-f-]{36}/cpu/'
                             r'(?:binding-predictions/(?:uploads(?:/[0-9a-f-]{36}/(?:parts|cancel))?|imports/[0-9a-f-]{36}/(?:validate|commit)|analysis-jobs(?:/[0-9a-f-]{36}/(?:resume|cancel))?|packages|reviewed-source|alignments(?:/[0-9a-f-]{36}/figures)?|outputs(?:/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/render-recovery)?)|'
-                            r'research-agent/runs(?:/[0-9a-f-]{36}/(?:step|pause|resume|revoke))?|'
                             r'sources|screenings|selection|demo|reports|edits|admet-results|admet-predictions|'
                             r'syncraft/generations(?:/[0-9a-f-]{36}/(?:resume-local|proposals/[0-9a-f-]{36}/(?:candidate|admet|reports)))?|'
                             r'evidence/discoveries(?:/[0-9a-f-]{36}/(?:cancel|updates|resume|recover-references))?|'
@@ -84,24 +88,6 @@ class LocalBoundary(BaseHTTPMiddleware):
                             request.url.path
                         )
                     )
-                    if reviewed and (unified or not contact):
-                        allowed = allowed or request.method == 'POST' and (
-                            request.url.path in {'/api/v1/providers/deepseek/configure', '/api/v1/providers/deepseek/clear'}
-                            or re.fullmatch(r'/api/v1/researches/[0-9a-f-]{36}/cpu/research-agent/reviewed/'
-                                            r'runs(?:/[0-9a-f-]{36}/(?:pause|resume|revoke))?', request.url.path)
-                        )
-                    if contact:
-                        allowed = allowed or request.method == 'POST' and (
-                            request.url.path in {'/api/v1/providers/deepseek/configure','/api/v1/providers/deepseek/clear'}
-                            or re.fullmatch(r'/api/v1/researches/[0-9a-f-]{36}/cpu/contact-agent/runs'
-                                            r'(?:/[0-9a-f-]{36}/resume)?',request.url.path)
-                        )
-                    if getattr(request.app.state, 'project_agent', False) and request.method == 'POST':
-                        # Only the study-scoped Agent command surface. The project router checks the grant and intent.
-                        project_command = re.fullmatch(
-                            r'/api/v1/researches/[0-9a-f-]{36}/cpu/project-agent/runs(?:/[0-9a-f-]{36}/resume)?',
-                            request.url.path)
-                        allowed = allowed or bool(project_command)
                     if getattr(request.app.state, 'unified_assistant', False) and request.method == 'POST':
                         allowed = allowed or re.fullmatch(
                             r'/api/v1/researches/[0-9a-f-]{36}/cpu/assistant/runs(?:/[0-9a-f-]{36}/cancel)?',
