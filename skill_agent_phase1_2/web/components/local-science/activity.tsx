@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import {useEffect,useState} from 'react';
 import {get,explain} from './api-client';
 import {destination,scopedDate} from './navigation';
@@ -47,7 +48,7 @@ export function Activity({study,en,t,mode}:{study:string;en:boolean;t:Translate;
       {typeof item.papers==='number'&&<small>{t('文献','Papers')} {item.papers} · {t('参考物','References')} {item.references}</small>}
       {item.job_status==='COMPLETED'&&<small>{t('该任务已完成登记','Parent job completed')}</small>}
       {item.status==='FAILED'&&<small>{item.label}</small>}
-      {pages[item.kind]&&<small><a href={destination(pages[item.kind],study)}>{t('打开相关页面','Open related page')}</a></small>}</div>
+      {pages[item.kind]&&<small><Link href={destination(pages[item.kind],study)}>{t('打开相关页面','Open related page')}</Link></small>}</div>
       <div className="end"><span className="record-state" data-state={item.status}>{statuses[item.status]?t(...statuses[item.status]):item.status}</span><small>{scopedDate(item.created_at,en)}</small></div></article>)}
   </section>;
 }

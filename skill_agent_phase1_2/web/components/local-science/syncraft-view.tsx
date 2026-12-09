@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import {useState,useSyncExternalStore} from 'react';
 import {AiEditing,reasonText} from './ai-editing';
 import type {Generation,Proposal} from './ai-editing';
@@ -57,10 +58,10 @@ export function SynCraft(props:Props){
   return <div className="sc-workbench" data-testid="syncraft-results">
     <div className="sc-controls"><label>{t('选择母体','Selected parent')}<select aria-label={t('选择母体','Selected parent')} value={c?.identity_hash||''} onChange={e=>navigate({candidate:e.target.value,parent:null,derivative:null,pose:null,construct:null,generation:null,proposal:null,tab:null,mode:null})}><option disabled value="">{t('选择合格母体','Choose a qualified parent')}</option>{version.candidates.map(m=><option key={m.identity_hash} value={m.identity_hash}>{m.mol_id}</option>)}</select></label>
       {choices.length>0&&<label>{t('已接纳衍生物','Accepted derivative')}<select aria-label={t('已接纳衍生物','Accepted derivative')} value={item?.p.receipt?.child?.identity?.full_inchikey||''} onChange={e=>{const a=choices.find(x=>x.p.receipt?.child?.identity?.full_inchikey===e.target.value);if(a)select(a.g,a.p);}}><option disabled value="">{t('选择衍生物','Choose derivative')}</option>{choices.map(({p})=>{const key=p.receipt!.child!.identity!.full_inchikey;return <option key={p.proposal_id} value={key}>{key}</option>;})}</select></label>}
-      {c&&!invalid&&<a href={destination('literature',currentContext().study,{version:version.id,source:version.source_id,candidate:c.identity_hash,parent:null,derivative:null,generation:null,proposal:null,pose:null,construct:null,tab:'comparison'})}>{t('母体与参考物比较','Compare parent with references')}</a>}
+      {c&&!invalid&&<Link href={destination('literature',currentContext().study,{version:version.id,source:version.source_id,candidate:c.identity_hash,parent:null,derivative:null,generation:null,proposal:null,pose:null,construct:null,tab:'comparison'})}>{t('母体与参考物比较','Compare parent with references')}</Link>}
       {c&&<small>{selections.some(s=>s.identity_hash===c.identity_hash)?t('已保存的母体选择','Saved parent selection'):t('筛选候选','Screened candidate')} · {choices.length} {t('个已登记衍生物','registered derivatives')}</small>}
     </div>
-    {item&&childHash&&<nav className="actions" aria-label={t('衍生物分析','Derivative analyses')}>{([['admet','ADMET','ADMET'],['literature','参考物比较','Reference comparison'],['constructs','可用结构','Available structures']] as const).map(([view,z,en])=><a key={view} href={destination(view,currentContext().study,{version:version.id,source:version.source_id,parent:item.g.identity_hash,candidate:null,derivative:childHash,pose:null,construct:null,generation:item.g.id,proposal:item.p.proposal_id,tab:view==='literature'?'comparison':null})}>{t(z,en)}</a>)}</nav>}
+    {item&&childHash&&<nav className="actions" aria-label={t('衍生物分析','Derivative analyses')}>{([['admet','ADMET','ADMET'],['literature','参考物比较','Reference comparison'],['constructs','可用结构','Available structures']] as const).map(([view,z,en])=><Link key={view} href={destination(view,currentContext().study,{version:version.id,source:version.source_id,parent:item.g.identity_hash,candidate:null,derivative:childHash,pose:null,construct:null,generation:item.g.id,proposal:item.p.proposal_id,tab:view==='literature'?'comparison':null})}>{t(z,en)}</Link>)}</nav>}
     {invalid?<div role="alert">{t('此选择与当前研究或筛选版本不一致。','This selection is unavailable in the current study or screening version.')} <button onClick={reset}>{t('恢复已登记结果','Restore saved selection')}</button></div>:
     !c?<p>{t('选择合格分子后可查看改构记录或开始本地编辑。','Select a qualified parent to review results or start editing.')}</p>:
     history.error?<p role="alert">{history.error} <button onClick={()=>refresh(n=>n+1)}>{t('重新读取','Reload')}</button></p>:

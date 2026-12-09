@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import pytest
 
-from skill_agent_phase1_2.tests.test_m23_research_agent import cluster
+from skill_agent_phase1_2.tests.unified_fixtures import cluster
 from skill_agent_phase1_2.tests.test_unified_cny_ledger import isolated
 
 _script=Path(__file__).resolve().parents[2]/"scripts/migrate-m23-provenance-and-runs.py"

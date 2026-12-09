@@ -241,7 +241,7 @@ def switch_release(mode, candidate_path, lease, state_path=None):
         require(idle and acquired, "another managed recovery or cutover is active")
         switch.operation(mode, staged, prepare=verify, restart=restart,
                          after_drain=(lambda connection: apply_m3_extension(connection, HOST / "releases" / sha))
-                         if candidate["stage"] in {"PHASE_B", "PHASE_M31"} else None)
+                         if (HOST / "releases" / sha / "skill_agent_phase1_2/backend/extension_migrations.py").is_file() else None)
 
 
 if __name__ == "__main__":

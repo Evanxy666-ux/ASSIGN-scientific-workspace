@@ -7,10 +7,106 @@ import httpx
 from fastapi import HTTPException
 
 from . import unified_assistant_tools as data
-from .m23_reviewed_decision import SECRET, normalize, variants
+import unicodedata
+from decimal import Decimal
 from ..providers.deepseek_official import ENDPOINT, MODEL_ID
 from ..providers.base import scrub_text
 from ..scientific.contracts import digest
+
+SECRET = re.compile(r"(?i)(?:\b(?:sk-|bearer\s+|eyJ[a-zA-Z0-9_-]{12})|(?:api[_ -]?key|password|secret|token)\s*[:=]|https?://|[a-f0-9]{32,}|[A-Z]:\\|-----BEGIN)")
+
+
+PUNCT = re.compile(r"[ \t\r\n()（）·•:：，,。！？!?；;]")
+
+
+ALIASES = (
+    ("标准运行级","run级"),("运行级","run级"),("运行层级","run级"),("run层级","run级"),
+    ("模型给出的预测","模型预测"),("模型给出","模型预测"),("预测模型所得","模型预测"),
+    ("模型估计的","模型预测"),("模型预测的","模型预测"),("预测ic50样值","模型预测ic50-like"),
+    ("受体结构拟合","受体拟合"),("受体结构叠合","受体拟合"),("拟合受体","受体拟合"),
+    ("个cα原子","个cα"),("个c-alpha","个cα"),("个c-alpha原子","个cα"),
+    ("均方根偏差","rmsd"),("埃","å"),("纳摩尔/升","nm"),("纳摩尔每升","nm"),
+    ("采用了","使用"),("使用了","使用"),("利用","使用"),("采用","使用"),
+    ("共包含","包含"),("共收录","收录"),("共有","有"),("一项","1项"),("一个","1个"),
+    ("难以评估","无法评估"),("不足以评估","无法评估"),("不能评估","无法评估"),
+    ("不能单独证实","无法单独证实"),("不能独立证实","无法单独证实"),
+    ("不能直接证明","无法单独证实"),("尚无可报告数值","无可报告数值"),
+    ("尚未记录","尚未登记"),("还未登记","尚未登记"),("仅有","只有"),
+    ("共同可判定残基位点","共同可判定位点"),("相互作用条目","项相互作用"),
+    ("的结果为","为"),("等于","为"),("分别是","分别为"),("是","为"),("为",""),
+    ("·",""),("的",""),("：",""),("约","~"),
+)
+
+
+def normalize(text):
+    s = unicodedata.normalize("NFKC", text).strip()
+    scale = {"nM":1,"纳摩尔每升":1,"纳摩尔/升":1,"µM":1000,"μM":1000,"uM":1000,"微摩尔每升":1000,
+             "微摩尔/升":1000,"pM":Decimal("0.001"),"mM":1000000}
+    def concentration(match):
+        return format(Decimal(match[1])*scale[match[2]],"f")+"[molar-nano]"
+    s = re.sub(r"(\d+(?:\.\d+)?)\s*(nM|[µμu]M|pM|mM|纳摩尔每升|纳摩尔/升|微摩尔每升|微摩尔/升)",concentration,s)
+    s = s.casefold()
+    s = PUNCT.sub("", s)
+    for a,b in ALIASES:
+        s = s.replace(a,b)
+    return re.sub(r"\d+\.\d+", lambda match: format(Decimal(match[0]).normalize(), "f"), s)
+
+
+def variants(atom):
+    """Alternate scientific syntax preserves every variable and its semantic role."""
+    yield atom
+    m = re.fullmatch(r"(.+?)（Seed (\d+|未知)） 的(Run 级)?模型预测 IC50-like 为 ([\d.eE+-]+) nM。", atom)
+    if m:
+        name, seed, level, value = m.groups()
+        level = level or ""
+        for subj in (f"{name} 在 Seed {seed} 下", f"Seed {seed} 下{name}", f"{name} 的 Seed {seed}",
+                     f"对于{name}，Seed {seed}", f"{name}（Seed {seed}）"):
+            yield f"{subj} 的{level}模型预测 IC50-like 为 {value} nM。"
+            yield f"{subj} 的 IC50-like {level}模型预测值为 {value} nM。"
+            yield f"{subj} 的 IC50-like 为 {value} nM（{level}模型预测）。"
+    m = re.fullmatch(r"(.*?)((?:GLOBAL|POCKET)) 受体拟合使用 (\d+) 个 Cα，RMSD 为 ([\d.]+) Å。", atom)
+    if m:
+        prefix, mode, count, rmsd = m.groups()
+        for pfx in (prefix + mode + " 受体拟合", prefix+"受体 "+mode+" 拟合"):
+            yield f"{pfx}：{count} 个 Cα，RMSD {rmsd} Å。"
+            yield f"{pfx} 的 RMSD 为 {rmsd} Å（{count} 个 Cα）。"
+            yield f"{pfx} 的 {count} 个 Cα 对应 RMSD {rmsd} Å。"
+            yield f"{pfx}（{count} 个 Cα）的 RMSD 为 {rmsd} Å。"
+    m = re.fullmatch(r"(.+)的已登记预测只有 1 个已知 Seed，无法评估跨 Seed 波动。", atom)
+    if m:
+        name = m.group(1)
+        yield f"{name}为单 Seed 预测，跨 Seed 波动无法评估。"
+        for noun in ("跨 Seed 波动","不同 Seed 间的波动"):
+            yield f"由于{name}只有一个已知 Seed，无法评估{noun}。"
+            yield f"{name}无法评估{noun}，因为已登记预测只有一个已知 Seed。"
+    m = re.fullmatch(r"(.+)的 PLIP 实际计算记录 (\d+) 项相互作用。", atom)
+    if m:
+        name,n = m.groups()
+        yield f"{name}的 Native PLIP 检出 {n} 项相互作用。"
+        yield f"PLIP 在{name}中记录了 {n} 项相互作用。"
+        yield f"{name}有 {n} 项已计算的 PLIP 相互作用。"
+    m = re.fullmatch(r"(本配对|本研究)的科研摘要与证据档案均有中英文 HTML 和 PDF。", atom)
+    if m:
+        for prefix in ("",m[1]+"的"):
+            for verb in ("均有","均提供"):
+                yield f"{prefix}科研摘要与证据档案{verb}中英文 HTML 和 PDF 格式。"
+    m = re.fullmatch(r"(.+)实验侧 PLIP 资格受限，双边 PLIP Jaccard 无可报告数值。", atom)
+    if m:
+        name = m.group(1)
+        yield f"因{name}实验侧 PLIP 资格受限，无法报告双边 PLIP Jaccard。"
+        yield f"双边 PLIP Jaccard 无可报告数值，因为{name}实验侧 PLIP 资格受限。"
+    m = re.fullmatch(r"(.+) 与 (.+)的([\d.]+) Å 重原子距离(.*)", atom)
+    if m:
+        left,right,t,measurement=m.groups()
+        for pair in (f"{left}与{right}",f"{right}与{left}"):
+            yield f"在 {t} Å 重原子距离阈值下，{pair}的{measurement}"
+            yield f"{pair}在 {t} Å 重原子距离阈值下的{measurement}"
+    m = re.fullmatch(r"(.+)的跨 Seed 模型预测 IC50-like (中位数|范围)为 (.+)。", atom)
+    if m:
+        name, measure, value=m.groups()
+        yield f"对{name}，跨 Seed 的模型预测 IC50-like {measure}为 {value}。"
+        yield f"{name}的模型预测 IC50-like 跨 Seed {measure}为 {value}。"
+
 
 MAX_CALLS=8
 MAX_OUTPUT=2000

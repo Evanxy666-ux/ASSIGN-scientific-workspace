@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import {useEffect,useState} from 'react';
 import {get,explain} from './api-client';
 import {destination} from './navigation';
@@ -105,11 +106,11 @@ export function seedEstimateLabel(s:Pick<SeedSummary,'valid_seed_count'|'seeds'>
 }
 function PoseLinks({study,run,t}:{study:string;run:PredictionRun;t:Translate}){
   const poses=run.poses??[];
-  return <>{poses.map(p=><small key={p.pose_id}><a href={destination('binding-predictions',study,{
+  return <>{poses.map(p=><small key={p.pose_id}><Link href={destination('binding-predictions',study,{
     bpTab:'structure',bpMode:'separate',bpPose:p.pose_id,bpLeftPose:p.pose_id,bpSeed:String(run.seed??'unknown'),
     bpMolecule:run.molecule_id,bpSource:run.adapter,pose:null,construct:null,candidate:null,parent:null,reference:null,
     derivative:null,proposal:null,generation:null
-  })}>{t('查看三维','View in 3D')}{poses.length>1?' · '+t('样本 ','Sample ')+p.sample_index:''}</a></small>)}</>;
+  })}>{t('查看三维','View in 3D')}{poses.length>1?' · '+t('样本 ','Sample ')+p.sample_index:''}</Link></small>)}</>;
 }
 export function BindingOverview({base,study,t,en}:ViewProps){
   const {data,fault,retry}=useStudyView<SummaryView>(base+'/overview',study,en);

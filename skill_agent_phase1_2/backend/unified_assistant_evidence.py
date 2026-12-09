@@ -1,18 +1,54 @@
-"""Research-scoped, read-only scientific observations for the reviewed planner."""
+"""Bounded scientific observations shared by the unified research assistant."""
 import hashlib
 import json
+from urllib.parse import urlencode
+from uuid import UUID
 
 from fastapi import HTTPException
 
-from . import m21_study_views as views, m23_agent_evidence as old, m2_prediction_results, research_management
-
+from . import m21_study_views as views, m2_prediction_results, research_management
+from ..scientific.contracts import digest
 from ..scientific.geometry_contacts import THRESHOLDS
+
+KINDS = {"runs":"M2_PREDICTION_RUN", "pairs":"M2_CONTACT_PAIR", "frames":"M2_ALIGNMENT_FRAME",
+         "results":"M2_CONTACT_RESULT", "reports":"M2_OUTPUT_SNAPSHOT"}
+
+
+LIMIT = 24
+
+
+def href(rid, tab, **args):
+    return "/binding-predictions?" + urlencode({"study":str(UUID(str(rid))), "bpTab":tab,
+                                                **{k:v for k,v in args.items() if v is not None}})
+
+
+def study_rows(c, rid, key):
+    result = c.execute("SELECT id,metadata FROM input_batches WHERE research_id=%s AND kind=%s "
+                       "ORDER BY created_at DESC,id DESC LIMIT %s", (rid, KINDS[key], LIMIT+1)).fetchall()
+    return [{**r["metadata"],"id":str(r["id"])} for r in result[:LIMIT]], len(result)>LIMIT
+
+
+def fact(label, text, link, source):
+    return {"id":"e"+digest([source, link, text])[:12], "label":label, "text":text,
+            "href":link, "source_sha256":digest(source)}
+
+
+def inventory(c, rid):
+    study = research_management.lookup(c,rid)
+    counts = {r["kind"]:r["n"] for r in c.execute(
+        "SELECT kind,count(*) AS n FROM input_batches WHERE research_id=%s AND kind=ANY(%s) GROUP BY kind",
+        (rid,list(KINDS.values())))}
+    seeds=c.execute("SELECT count(DISTINCT metadata->>'seed') AS n FROM input_batches WHERE research_id=%s AND kind=%s",
+                    (rid,KINDS["runs"])).fetchone()["n"]
+    obs = {k:int(counts.get(v,0)) for k,v in KINDS.items()}
+    obs["known_seeds"]=int(seeds)
+    return str(study["target_accession"]),obs
 
 
 def observation(label, link, source, domain, statements):
     """Each atom is one independently supportable proposition, not a paragraph."""
     statements = list(dict.fromkeys(s for s in statements if s))
-    entry = old.fact(label, " ".join(statements), link, source)
+    entry = fact(label, " ".join(statements), link, source)
     return {**entry, "domain": domain, "statements": statements}
 
 
@@ -27,7 +63,7 @@ def artifact(loader, key, rid):
 
 
 def run_observations(c, rid, tool, focus):
-    rows, cut = old.rows(c, rid, "runs")
+    rows, cut = study_rows(c, rid, "runs")
     if focus:
         rows = [r for r in rows if r["id"] == focus["run_id"] and
                 any(p.get("pose_id") == focus["pose_id"] for p in r.get("poses", []))]
@@ -52,7 +88,7 @@ def run_observations(c, rid, tool, focus):
                 else:
                     stats += [f"{names[s['run_ids'][0]]} 有 {s['valid_seed_count']} 个不同且可比的已知 Seed。"
                               for s in summaries]
-                entries.append(observation("跨分子预测概况",old.href(rid,"overview"),
+                entries.append(observation("跨分子预测概况",href(rid,"overview"),
                                            {"summaries":summaries,"run_ids":[r["id"] for r in runs]},
                                            "cohort",stats))
         for s in summaries:
@@ -67,7 +103,7 @@ def run_observations(c, rid, tool, focus):
                              f"{name} 的跨 Seed 模型预测 IC50-like 范围为 {s['minimum_ic50_like_nm']:.4g}–{s['maximum_ic50_like_nm']:.4g} nM。"])
             else:
                 note.append(f"{name} 的登记结果无法评估跨 Seed 波动。")
-            entries.append(observation(name, old.href(rid, "overview", bpMolecule=row["molecule_id"]),
+            entries.append(observation(name, href(rid, "overview", bpMolecule=row["molecule_id"]),
                                        s, "seeds", note))
     else:
         for row in runs:
@@ -86,13 +122,13 @@ def run_observations(c, rid, tool, focus):
                 pid = focus["pose_id"]
             if pid and pid not in {p["pose_id"] for p in card["poses"]}:
                 raise HTTPException(409, "AGENT_POSE_ASSOCIATION_MISMATCH")
-            link = old.href(rid, "structure", bpLeftPose=pid, bpPose=pid, bpMode="separate",
-                            bpSeed=seed, bpMolecule=card["molecule_id"]) if pid else old.href(
+            link = href(rid, "structure", bpLeftPose=pid, bpPose=pid, bpMode="separate",
+                            bpSeed=seed, bpMolecule=card["molecule_id"]) if pid else href(
                                 rid, "overview", bpMolecule=card["molecule_id"], bpSeed=seed)
             entries.append(observation(name, link, card, "affinity", notes))
         if runs and not cut and len({r.get("seed") for r in runs}) == 1 and runs[0].get("seed") is not None:
             name = runs[0]["ligand_name"] if focus else "本研究"
-            entries.append(observation(name, old.href(rid, "overview", bpMolecule=runs[0]["molecule_id"] if focus else None),
+            entries.append(observation(name, href(rid, "overview", bpMolecule=runs[0]["molecule_id"] if focus else None),
                                        [r["id"] for r in runs], "seeds",
                                        [f"{name} 的已登记预测只有 1 个已知 Seed，无法评估跨 Seed 波动。"]))
     return entries, cut
@@ -116,7 +152,7 @@ def published_documents(files, loader):
 
 
 def report_observations(c, rid, focus, load):
-    rows, cut = old.rows(c, rid, "reports")
+    rows, cut = study_rows(c, rid, "reports")
     out = []
     for row in rows:
         snap = artifact(load, row["snapshot_sha256"], rid)
@@ -127,7 +163,7 @@ def report_observations(c, rid, focus, load):
                 [r["pose_id"] for r in snap.get("experimental_references", [])] != [focus["reference_pose_id"]] or
                 not any(set(f.get("coordinates", {})) == poses for f in frames)):
                 continue
-        link = old.href(rid, "outputs", bpSnapshot=row["id"])
+        link = href(rid, "outputs", bpSnapshot=row["id"])
         src = {"id": row["id"], "snapshot_sha256": row["snapshot_sha256"]}
         name = "本配对" if focus else "本研究"
         notes = [f"{name}已保存的科研报告包含 {len(runs)} 个 Run 和 {row['figure_count']} 项图件。"]
@@ -144,7 +180,7 @@ def report_observations(c, rid, focus, load):
                 notes.append(f"{name}的科研摘要与证据档案均有中英文 HTML 和 PDF。")
         out.append(observation("已保存的科研报告", link, src, "report", notes))
     if not out and not cut:
-        out.append(observation("报告缺口", old.href(rid, "outputs"), [str(rid), focus, "reports"],
+        out.append(observation("报告缺口", href(rid, "outputs"), [str(rid), focus, "reports"],
                                "report", [("该配对" if focus else "本研究")+"尚未登记结合预测科研报告快照。"]))
     return out, cut
 
@@ -152,7 +188,7 @@ def report_observations(c, rid, focus, load):
 def pair_observations(c, rid, focus, load):
     poses = {focus["pose_id"], focus["reference_pose_id"]} if focus else None
     registered_seeds = {}
-    run_rows, run_cut = old.rows(c, rid, "runs")
+    run_rows, run_cut = study_rows(c, rid, "runs")
     for run in run_rows:
         for pid in [run.get("pose_id"), *(p.get("pose_id") for p in run.get("poses", []))]:
             if pid:
@@ -160,7 +196,7 @@ def pair_observations(c, rid, focus, load):
     out, done, found = [], set(), set()
     truncated = False
     for kind in ("pairs", "results", "frames"):
-        rows, cut = old.rows(c, rid, kind)
+        rows, cut = study_rows(c, rid, kind)
         truncated |= cut
         for row in rows:
             if kind == "pairs":
@@ -197,7 +233,7 @@ def pair_observations(c, rid, focus, load):
                     # The real historical residue view cannot select this evidence without a unique Seed.
                     truncated = True
                     continue
-                link = old.href(rid, "residues", bpContactJob=row.get("job_id"), bpMethod=method,
+                link = href(rid, "residues", bpContactJob=row.get("job_id"), bpMethod=method,
                                 bpThreshold=f"{threshold:g}" if threshold is not None else None,
                                 bpPair=left+"|"+right, bpSeed=next(iter(seeds)) if len(seeds)==1 else None)
                 entry = observation(descriptor, link, row, "contacts", statements)
@@ -228,7 +264,7 @@ def pair_observations(c, rid, focus, load):
                 if not notes:
                     continue
                 notes.append(f"{mode} 受体拟合的 RMSD 无法单独证实配体结合模式。")
-                entry = observation(mode, old.href(rid, "structure", bpFrame=row["id"], bpFrameMode=mode,
+                entry = observation(mode, href(rid, "structure", bpFrame=row["id"], bpFrameMode=mode,
                                                    bpMode="overlay"), row, "fit", notes)
                 done.add(mode)
             out.append(entry)
@@ -268,11 +304,11 @@ def pair_observations(c, rid, focus, load):
         if not truncated:
             missing = sorted(set(THRESHOLDS) - found)
             if missing:
-                out.append(observation("距离比较缺口", old.href(rid,"residues"), [str(rid),focus,missing], "contacts",
+                out.append(observation("距离比较缺口", href(rid,"residues"), [str(rid),focus,missing], "contacts",
                                        [f"该配对尚缺 {','.join(f'{t:g}' for t in missing)} Å 重原子距离阈值结果。"]))
             for method,domain in (("PLIP","plip"), ("GLOBAL","fit"), ("POCKET","fit")):
                 if method not in done:
-                    out.append(observation(method+"缺口", old.href(rid,"residues" if domain=="plip" else "structure"),
+                    out.append(observation(method+"缺口", href(rid,"residues" if domain=="plip" else "structure"),
                                            [str(rid),focus,method],domain,[f"该配对的 {method} 正式结果尚未登记。"]))
     # Retain scarce structure/method records and a breadth of observed distances before the source cap.
     priority=[e for e in out if e["domain"] in {"plip_limit","fit","plip"}]
@@ -283,23 +319,3 @@ def pair_observations(c, rid, focus, load):
     out=priority+[bucket[i] for i in range(max(map(len,comparisons.values()),default=0))
                   for bucket in comparisons.values() if i<len(bucket)]
     return out, truncated
-
-
-def read_tool(db, rid, tool, focus=None, *, blob_loader, evidence_id=None):
-    with db.transaction() as c:
-        c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        research_management.lookup(c,rid)
-        if tool == "inventory":
-            return old.inventory(c,rid)
-        if tool in ("run_sources","seed_comparison"):
-            entries, cut = run_observations(c,rid,tool,focus)
-        elif tool == "pair_evidence":
-            entries, cut = pair_observations(c,rid,focus,blob_loader)
-        elif tool == "report_sources":
-            entries, cut = report_observations(c,rid,focus,blob_loader)
-        else:
-            raise HTTPException(403,"AGENT_TOOL_NOT_AUTHORIZED")
-    if evidence_id is not None:
-        # Reopen a previously delivered item independently of today's menu order.
-        return [entry for entry in entries if entry["id"] == evidence_id], cut
-    return entries[:24], cut or len(entries)>24

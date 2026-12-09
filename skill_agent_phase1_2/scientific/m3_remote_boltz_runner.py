@@ -47,32 +47,48 @@ def check_job(job):
 
 
 def probe():
+    reasons = []
     try:
         installed = importlib.metadata.version("boltz")
     except importlib.metadata.PackageNotFoundError:
         installed = None
-    try:
-        driver = subprocess.check_output(["nvidia-smi", "--query-gpu=driver_version",
-                                          "--format=csv,noheader"], text=True, timeout=8).splitlines()[0]
-    except (OSError, subprocess.SubprocessError, IndexError):
-        driver = None
+    if installed != BOLTZ_VERSION:
+        reasons.append("BOLTZ_NOT_INSTALLED" if installed is None else "BOLTZ_VERSION_MISMATCH")
     try:
         os_release = platform.freedesktop_os_release()
     except OSError:
         os_release = {}
+    if not sys.platform.startswith("linux") or platform.machine() != "x86_64":
+        reasons.append("LINUX_X86_64_REQUIRED")
+    if sys.version_info[:2] not in {(3, 10), (3, 11), (3, 12)}:
+        reasons.append("PYTHON_VERSION_UNSUPPORTED")
+
     try:
-        cuda = subprocess.check_output(
-            [sys.executable, "-I", "-c", "import torch;print(torch.version.cuda or '')"],
-            text=True, timeout=18, stderr=subprocess.DEVNULL,
-        ).strip()
-    except (OSError, subprocess.SubprocessError):
-        cuda = ""
-    compatible = (
-        re.fullmatch(r"12\.[1-4](?:\.[0-9]+)?", cuda) is not None and os_release.get("ID") == "ubuntu" and os_release.get("VERSION_ID") == "22.04"
-        and platform.machine() == "x86_64" and sys.version_info[:2] in {(3, 10), (3, 11)}
-        and driver is not None and driver.partition(".")[0].isdigit()
-        and int(driver.partition(".")[0]) >= 535
-    )
+        output = subprocess.check_output(
+            ["nvidia-smi", "--query-gpu=driver_version,name,memory.total", "--format=csv,noheader,nounits"],
+            text=True, timeout=8, stderr=subprocess.DEVNULL)
+        cards = [(driver.strip(), name.strip(), int(memory)) for driver, name, memory in csv.reader(output.splitlines())]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        cards = []
+    if not cards:
+        reasons.append("GPU_NOT_DETECTED")
+    elif any(not driver.partition(".")[0].isdigit() or int(driver.partition(".")[0]) < 535
+             for driver, _, _ in cards):
+        reasons.append("DRIVER_TOO_OLD")
+
+    try:
+        output = subprocess.check_output(
+            [sys.executable, "-I", "-c",
+             "import json, torch; print(json.dumps([torch.version.cuda, torch.cuda.is_available()]))"],
+            text=True, timeout=18, stderr=subprocess.DEVNULL)
+        cuda, available = json.loads(output)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        cuda, available = None, False
+    if available is not True:
+        reasons.append("CUDA_UNAVAILABLE")
+    if not isinstance(cuda, str) or not re.fullmatch(r"12\.[1-9](?:\.[0-9]+)?", cuda):
+        reasons.append("CUDA_VERSION_UNSUPPORTED")
+
     sources = {}
     specification = importlib.util.find_spec("boltz")
     if specification and specification.submodule_search_locations and installed == BOLTZ_VERSION:
@@ -81,11 +97,14 @@ def probe():
             source = source_root / name
             if source.is_file():
                 sources[name] = file_hash(source)
-    return {"status": "READY" if compatible and installed == BOLTZ_VERSION else "UNVERIFIED",
-            "boltz_source_sha256": sources,
-            "os_id": os_release.get("ID"), "os_version": os_release.get("VERSION_ID"),
-            "machine": platform.machine(), "python": platform.python_version(),
-            "nvidia_driver": driver, "torch_cuda": cuda or None, "boltz": installed}
+    if len(sources) != 2:
+        reasons.append("BOLTZ_SOURCES_MISSING")
+    return {"status": "UNVERIFIED" if reasons else "READY", "unverified_reasons": reasons,
+            "boltz_source_sha256": sources, "os_id": os_release.get("ID"), "os_version": os_release.get("VERSION_ID"),
+            "machine": platform.machine(), "python": platform.python_version(), "boltz": installed,
+            "nvidia_driver": cards[0][0] if cards else None, "gpu_name": cards[0][1] if cards else None,
+            "gpu_count": len(cards), "vram_mib": cards[0][2] if cards else None,
+            "torch_cuda": cuda, "torch_cuda_available": available is True}
 
 
 def status(job):

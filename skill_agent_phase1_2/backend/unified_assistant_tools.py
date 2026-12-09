@@ -7,8 +7,8 @@ from urllib.parse import urlencode, urlsplit, parse_qs
 
 from fastapi import HTTPException
 
-from . import m21_study_views as overview, m23_agent_evidence as evidence
-from . import m23_reviewed_evidence as reviewed, research_management
+from . import m21_study_views as overview, unified_assistant_evidence as evidence
+from . import research_management
 from .cpu_references import records
 from .cpu_storage import get_blob
 from . import m2_analysis_jobs as jobs, m22_native_analysis as native
@@ -203,7 +203,7 @@ def observed(db,rid,tool):
                 ev=[fact("任务登记清单","本研究没有已登记的分析或证据发现任务。",study_page(rid,"tasks"),[str(rid),"no_registered_jobs"])]
         elif tool=="read_binding_predictions":
             for name in ("run_sources","seed_comparison"):
-                entries,more=reviewed.run_observations(c,rid,name,None)
+                entries,more=evidence.run_observations(c,rid,name,None)
                 ev.extend(entries);cut|=more
             if not ev:
                 ev=[fact("预测结果清单","该研究尚无可读取的已登记模型预测。",evidence.href(rid,"overview"),[str(rid),"runs"])]
@@ -218,7 +218,7 @@ def observed(db,rid,tool):
                 nid,ref=(p["left_pose_id"],p["right_pose_id"]) if n["role"]=="native" else (p["right_pose_id"],p["left_pose_id"])
                 focused.append({"run_id":cat[nid]["run"],"pose_id":nid,"reference_pose_id":ref})
             for focus in focused or [None]:
-                entries,more=reviewed.pair_observations(c,rid,focus,get_blob)
+                entries,more=evidence.pair_observations(c,rid,focus,get_blob)
                 ev.extend(entries);cut|=more
             raw=records(c,rid,jobs.RESULT)
             native_distance={r["pose_id"]:r for r in raw if r.get("method")=="HEAVY_ATOM_DISTANCE"}
@@ -227,7 +227,7 @@ def observed(db,rid,tool):
             if not ev:
                 ev=[fact("接触结果清单","当前研究未见可报告的配对接触结果。",evidence.href(rid,"residues"),[str(rid),"contacts"])]
         elif tool=="read_saved_reports":
-            ev,cut=reviewed.report_observations(c,rid,None,get_blob)
+            ev,cut=evidence.report_observations(c,rid,None,get_blob)
         elif tool=="read_admet_and_syncraft":
             for kind,label,page in (("CPU_ADMET_RESULT","ADMET 结果","admet"),("CPU_EDIT","化学编辑记录","syncraft"),("CPU_AI_FINAL","AI 辅助编辑回执","syncraft")):
                 rows=records(c,rid,kind)

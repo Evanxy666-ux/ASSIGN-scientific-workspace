@@ -22,6 +22,28 @@ async function parse<T>(response: Response): Promise<T> {
   return body as T;
 }
 
+type Entry = {pending:Promise<unknown>; value?:unknown; expires:number};
+const reads = new Map<string,Entry>();
+
+function lifetime(path:string) {
+  if (path==='/capabilities' || path==='/health/local-review') return 30_000;
+  if (path==='/researches' || /^\/researches\/[^/]+\/cpu\/(workspace$|context(?:\?|$))/.test(path)) return 60_000;
+  return 0;
+}
+export function cached<T>(path:string):T|undefined {
+  const entry = reads.get(path);
+  return entry && entry.expires > Date.now() ? entry.value as T : undefined;
+}
+function invalidate(path:string) {
+  const study = path.match(/^\/researches\/([^/]+)/)?.[1];
+  if (study) {
+    const base = '/researches/'+study+'/cpu/';
+    for (const key of reads.keys()) {
+      if ((key===base+'workspace' && path!==base+'context') || key.startsWith(base+'context')) reads.delete(key);
+    }
+  } else if (path==='/researches') reads.delete('/researches');
+  else if (/^\/(capabilities|providers|m3\/cloud-profiles)/.test(path)) reads.delete('/capabilities');
+}
 let current: Promise<string> | undefined;
 function session() {
   if (!current) current = fetch('/api/v1/session',{credentials:'same-origin',cache:'no-store'})
@@ -35,11 +57,24 @@ async function read(path:string,signal?:AbortSignal) {
   await session();
   const request = () => fetch('/api/v1'+path,{credentials:'same-origin',cache:'no-store',signal});
   let response=await request();
-  if (response.status===401) {current=undefined; await session(); response=await request();}
+  if (response.status===401) {reads.clear();current=undefined; await session(); response=await request();}
   return response;
 }
 export async function get<T>(path:string,signal?:AbortSignal) {
-  return parse<T>(await read(path,signal));
+  const ttl=lifetime(path);
+  if (!ttl || signal) return parse<T>(await read(path,signal));
+  const existing=reads.get(path);
+  if (existing && existing.expires>Date.now()) return existing.pending as Promise<T>;
+  const entry:Entry={pending:read(path).then(parse<T>), expires:Number.POSITIVE_INFINITY};
+  reads.set(path,entry);
+  try {
+    const result=await entry.pending as T;
+    entry.value=result; entry.expires=Date.now()+ttl;
+    return result;
+  } catch (error) {
+    if (reads.get(path)===entry) reads.delete(path);
+    throw error;
+  }
 }
 export async function getFile(path:string) {
   const response=await read(path);
@@ -57,12 +92,16 @@ async function change<T>(method:'POST'|'DELETE',path:string,body:unknown,key:str
   const send=(token:string)=>fetch('/api/v1'+path,{method,credentials:'same-origin',cache:'no-store',signal,
     headers:{'Content-Type':'application/json','X-CSRF-Token':token,'Idempotency-Key':key},body:payload});
   const original=session();
-  try {return await parse<T>(await send(await original));}
+  let result:T;
+  try {result=await parse<T>(await send(await original));}
   catch(error){
     if(!(error instanceof ApiError && error.status===401 && error.code==='LOCAL_SESSION_REQUIRED'))throw error;
     if(current===original)current=undefined;
-    return parse<T>(await send(await session()));
+    reads.clear();
+    result=await parse<T>(await send(await session()));
   }
+  invalidate(path);
+  return result;
 }
 export function explain(error:unknown, en:boolean) {
   if (error instanceof ApiError) {

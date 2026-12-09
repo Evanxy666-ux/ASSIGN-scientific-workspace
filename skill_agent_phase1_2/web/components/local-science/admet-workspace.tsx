@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import {useState} from 'react';
 import {Admet} from './admet-view';
 import type {AdmetResult} from './admet-view';
@@ -41,7 +42,7 @@ export function AdmetWorkspace({base,study,version,results,edits,search,availabl
     <label>{t('参考化合物','Reference compound')}<select value={ref?.key||''} onChange={e=>updateLocation({reference:e.target.value||null,pose:null,construct:null})}><option value="">{t('未选择','None selected')}</option>{refProfiles.map(p=><option key={p.key} value={p.key}>{p.name}</option>)}</select></label>
     <button aria-pressed={compare} onClick={()=>setCompare(!compare)}>{t('比较全部已计算分子','Compare all computed molecules')}</button></div>
     <h2>{compare?t('多分子 ADMET','Multi-molecule ADMET'):profiles.find(p=>p.key===identity)?.name||'ADMET'}</h2>
-    {edit&&<div className="actions"><a href={destination('syncraft',study,{tab:'comparison',candidate:null,parent:edit.parent_identity_hash,generation:edit.generation_id,proposal:edit.proposal_id,derivative:edit.child_identity_hash})}>SynCraft</a><a href={destination('syncraft',study,{tab:'exports',candidate:null,parent:edit.parent_identity_hash,generation:edit.generation_id,proposal:edit.proposal_id,derivative:edit.child_identity_hash})}>{t('分子导出','Molecule exports')}</a></div>}
+    {edit&&<div className="actions"><Link href={destination('syncraft',study,{tab:'comparison',candidate:null,parent:edit.parent_identity_hash,generation:edit.generation_id,proposal:edit.proposal_id,derivative:edit.child_identity_hash})}>SynCraft</Link><Link href={destination('syncraft',study,{tab:'exports',candidate:null,parent:edit.parent_identity_hash,generation:edit.generation_id,proposal:edit.proposal_id,derivative:edit.child_identity_hash})}>{t('分子导出','Molecule exports')}</Link></div>}
     <div className="fields"><label>{t('筛选端点','Filter endpoints')}<input type="search" value={filter} onChange={e=>setFilter(e.target.value)} placeholder={t('端点、类别或单位','Endpoint, class or unit')}/></label>
       <label>{t('科学分类','Endpoint class')}<select value={groups.includes(group)?group:''} onChange={e=>setGroup(e.target.value)}><option value="">{t('全部','All classes')}</option>{groups.map(g=><option key={g}>{g}</option>)}</select></label><label>{t('排序','Sort')}<select value={sort} onChange={e=>setSort(e.target.value)}><option value="endpoint">{t('端点','Endpoint')}</option><option value="molecule">{t('分子','Molecule')}</option></select></label><button disabled={!rows.length} onClick={download}>{t('下载所示结果','Download displayed results')}</button></div>
     {refs.error&&<p role="alert">{t('参考物证据','Reference evidence')} · {refs.error}</p>}

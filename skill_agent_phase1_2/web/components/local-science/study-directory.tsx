@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import {useEffect,useState} from 'react';
 import {get} from './api-client';
 import {destination,label,scopedDate,type View} from './navigation';
@@ -39,11 +40,11 @@ export function StudyDirectory({studies,t,en,view}:{studies:Study[];t:Translate;
   const terms=search.toLowerCase().trim();
   const shown=studies.filter(s=>(filter==='all'||(filter==='qa')===(s.study_purpose==='QA_DEMO'))&&[s.name,s.display_name,s.target_accession,s.species].some(v=>v?.toLowerCase().includes(terms)));
   return <div className="study-directory">
-    {!!recent.length&&<section className="dir-recent"><h2>{t('继续上次研究','Continue a recent study')}</h2><div>{recent.map(v=><a key={v.study} href={destination(v.view,v.study)}><span>{v.row.target_accession}</span><strong>{v.row.display_name||v.row.name}</strong><small>{t('上次查看','Last viewed')} · {label(v.view,t)}　→</small></a>)}</div></section>}
+    {!!recent.length&&<section className="dir-recent"><h2>{t('继续上次研究','Continue a recent study')}</h2><div>{recent.map(v=><Link key={v.study} href={destination(v.view,v.study)}><span>{v.row.target_accession}</span><strong>{v.row.display_name||v.row.name}</strong><small>{t('上次查看','Last viewed')} · {label(v.view,t)}　→</small></Link>)}</div></section>}
     <section className="dir-list"><div className="dir-heading"><h2>{t('已保存的研究','Saved studies')}</h2><input aria-label={t('搜索研究或靶点','Search studies or targets')} type="search" placeholder={t('搜索研究名称或靶点','Search study or target')} value={search} onChange={e=>setSearch(e.target.value)}/></div>
     <div className="sc-tabs">{[['research',t('科研研究','Research')],['qa',t('质控与演示','QA & demos')],['all',t('全部研究','All studies')]].map(([key,title])=><button key={key} aria-pressed={key===filter} onClick={()=>setFilter(key)}>{title}</button>)}</div>
     {!!shown.length&&<div className="dir-colnames" aria-hidden="true"><span>{t('研究 / 靶点','Study / target')}</span><span>{t('已登记科研资产','Registered assets')}</span><span>{t('创建日期','Created')}</span></div>}
-    {shown.map(s=><a key={s.id} className="row study dir-study" href={destination(view==='research'?'overview':view,s.id)}><div><strong>{s.display_name||s.name}</strong><small>{s.target_accession}{s.species?' · '+s.species:''}{s.archived?' · '+t('归档','Archived'):''}</small></div><AssetSummary study={s.id} t={t}/><time dateTime={s.created_at}>{s.created_at?scopedDate(s.created_at,en).split(/[ ,]/)[0]:'—'}</time><span aria-hidden="true">→</span></a>)}
+    {shown.map(s=><Link key={s.id} className="row study dir-study" href={destination(view==='research'?'overview':view,s.id)}><div><strong>{s.display_name||s.name}</strong><small>{s.target_accession}{s.species?' · '+s.species:''}{s.archived?' · '+t('归档','Archived'):''}</small></div><AssetSummary study={s.id} t={t}/><time dateTime={s.created_at}>{s.created_at?scopedDate(s.created_at,en).split(/[ ,]/)[0]:'—'}</time><span aria-hidden="true">→</span></Link>)}
     {!shown.length&&<p>{t('没有符合当前条件的研究。','No studies match the selected filters.')}</p>}</section>
   </div>;
 }

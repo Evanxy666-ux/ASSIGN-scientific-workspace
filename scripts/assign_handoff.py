@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 
 
-DEFAULT_STATE = Path("D:/ASSIGN/qa/m31-autostart-handoff/handoff_state.json")
+DEFAULT_STATE = Path("D:/ASSIGN/qa/m4-10x-handoff/handoff_state.json")
 
 
 def handoff_path(default=DEFAULT_STATE, explicit=None):

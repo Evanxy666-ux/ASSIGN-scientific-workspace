@@ -6,9 +6,22 @@ import styles from './m3-cloud.module.css';
 
 export const profileEndpoint = '/m3/cloud-profiles';
 export type CloudProfile = {id:string;name:string;host:string;port:number;host_key_fingerprint:string|null;
-  last_probe_json?:{status:string;os_id?:string;os_version?:string;python?:string;nvidia_driver?:string;boltz?:string;d2?:{status:string;verified_files:number}}};
+  last_probe_json?:{status:string;os_id?:string;os_version?:string;python?:string;nvidia_driver?:string;boltz?:string;gpu_name?:string;vram_mib?:number;gpu_count?:number;torch_cuda?:string;unverified_reasons?:string[];d2?:{status:string;verified_files:number}}};
 
-export function CloudServerPanel({en}: {en:boolean}) {
+const guidance:Record<string,[string,string]> = {
+  BOLTZ_NOT_INSTALLED:['安装 Boltz 2.2.1 后重新探测。','Install Boltz 2.2.1 and probe again.'],
+  BOLTZ_VERSION_MISMATCH:['切换到 Boltz 2.2.1。','Use Boltz 2.2.1.'],
+  CUDA_UNAVAILABLE:['确认 PyTorch 可访问 GPU。','Check that PyTorch can access the GPU.'],
+  CUDA_VERSION_UNSUPPORTED:['选择 CUDA 12.x 的 PyTorch 环境。','Use a CUDA 12.x build of PyTorch.'],
+  GPU_NOT_DETECTED:['检查主机 GPU 和 nvidia-smi。','Check the GPU and nvidia-smi.'],
+  DRIVER_TOO_OLD:['升级 NVIDIA 驱动至 535 或更高。','Upgrade the NVIDIA driver to 535 or newer.'],
+  BOLTZ_SOURCES_MISSING:['检查 Boltz 安装是否完整。','Check the Boltz installation.'],
+  BOLTZ_SOURCE_PIN_MISMATCH:['核对 Boltz 源文件与已冻结校验值。','Verify the Boltz sources against the frozen checksums.'],
+  PYTHON_VERSION_UNSUPPORTED:['使用 Python 3.10 至 3.12。','Use Python 3.10 through 3.12.'],
+  LINUX_X86_64_REQUIRED:['选择 x86_64 Linux 主机。','Use an x86_64 Linux host.'],
+};
+
+export function CloudServerPanel({en,onChange}: {en:boolean;onChange?:()=>void}) {
   const t = (zh:string, eng:string) => en ? eng : zh;
   const [profiles, setProfiles] = useState<CloudProfile[]>([]);
   const [pins, setPins] = useState<Record<string,string>>({});
@@ -20,9 +33,14 @@ export function CloudServerPanel({en}: {en:boolean}) {
 
   async function action(run:()=>Promise<unknown>) {
     setBusy(true); setError('');
-    try {await run(); await refresh();}
+    try {await run();}
     catch (err) {setError(explain(err,en));}
-    finally {setBusy(false);}
+    finally {await refresh().catch(err=>setError(explain(err,en))); onChange?.(); setBusy(false);}
+  }
+
+  async function fingerprint(id:string) {
+    const key = await get<{fingerprint:string}>(profileEndpoint+'/'+id+'/host-key');
+    setPins(old=>({...old,[id]:key.fingerprint}));
   }
 
   function save(event:FormEvent<HTMLFormElement>) {
@@ -30,7 +48,10 @@ export function CloudServerPanel({en}: {en:boolean}) {
     const form = event.currentTarget;
     const raw = Object.fromEntries(new FormData(form));
     form.reset();
-    void action(() => post(profileEndpoint, raw, crypto.randomUUID()));
+    void action(async () => {
+      const profile = await post<CloudProfile>(profileEndpoint, raw, crypto.randomUUID());
+      await fingerprint(profile.id);
+    });
   }
 
   return <section className={`panel ${styles.panel}`}>
@@ -48,6 +69,8 @@ export function CloudServerPanel({en}: {en:boolean}) {
     {profiles.map(profile => <article key={profile.id} className="row"><div>
       <strong>{profile.name}</strong><small>{profile.host}:{profile.port}</small>
       <small>{profile.last_probe_json?.status || t('待验签或探测','Awaiting fingerprint or probe')}</small>
+      {profile.last_probe_json?.gpu_name && <small>{profile.last_probe_json.gpu_name} · {profile.last_probe_json.vram_mib} MiB · CUDA {profile.last_probe_json.torch_cuda} · Boltz {profile.last_probe_json.boltz}</small>}
+      {profile.last_probe_json?.unverified_reasons?.map(code=><p key={code}>{guidance[code]?.[en?1:0] ?? code}</p>)}
       {profile.last_probe_json?.d2 && <small>{profile.last_probe_json.d2.status} · {profile.last_probe_json.d2.verified_files}/9</small>}
       {pins[profile.id] && <p><code>{pins[profile.id]}</code></p>}
     </div><div className="actions">
@@ -59,14 +82,14 @@ export function CloudServerPanel({en}: {en:boolean}) {
         if(window.confirm(t('删除这台服务器及本机加密凭据？','Delete this server and its encrypted local credential?')))
           void action(() => remove(profileEndpoint+'/'+profile.id,crypto.randomUUID()));
       }}>{t('删除连接','Delete connection')}</button>
-      {!profile.host_key_fingerprint && <button disabled={busy} onClick={() => void action(async () => {
-        const key = await get<{fingerprint:string}>(profileEndpoint+'/'+profile.id+'/host-key');
-        setPins(old=>({...old,[profile.id]:key.fingerprint}));
-      })}>{t('查看主机指纹','View host fingerprint')}</button>}
+      {!profile.host_key_fingerprint && !pins[profile.id] && <button disabled={busy} onClick={() => void action(() => fingerprint(profile.id))}>{t('查看主机指纹','View host fingerprint')}</button>}
       {!profile.host_key_fingerprint && pins[profile.id] && <button disabled={busy} onClick={() => {
         if(window.confirm(t('已与服务器控制台核对该指纹？','Does this fingerprint match the server console?')))
-          void action(() => post(profileEndpoint+'/'+profile.id+'/trust',{fingerprint:pins[profile.id]},crypto.randomUUID()));
-      }}>{t('确认并固定指纹','Confirm and pin fingerprint')}</button>}
+          void action(async () => {
+            await post(profileEndpoint+'/'+profile.id+'/trust',{fingerprint:pins[profile.id]},crypto.randomUUID());
+            await post(profileEndpoint+'/'+profile.id+'/probe',{},crypto.randomUUID());
+          });
+      }}>{t('确认指纹并立即探测环境','Confirm fingerprint and probe environment')}</button>}
       {profile.host_key_fingerprint && <>
         <button disabled={busy} onClick={() => void action(() => post(profileEndpoint+'/'+profile.id+'/probe',{},crypto.randomUUID()))}>{t('探测计算环境','Probe compute environment')}</button>
         <button disabled={busy} onClick={() => {

@@ -98,7 +98,7 @@ def view(profile):
     return serializable({key: value for key, value in profile.items() if key != "secret_ref"})
 
 
-def router(db):
+def router(db, *, on_change=lambda: None):
     api = APIRouter(prefix="/api/v1/m3/cloud-profiles", route_class=CloudRoute)
 
     @api.get("")
@@ -135,12 +135,16 @@ def router(db):
     @api.delete("/{profile_id}")
     def delete_profile(profile_id: UUID):
         with db.transaction() as conn:
-            return retire_profile(conn, profile_id, delete=True)
+            result = retire_profile(conn, profile_id, delete=True)
+        on_change()
+        return result
 
     @api.post("/{profile_id}/clear-credential")
     def clear_credential(profile_id: UUID):
         with db.transaction() as conn:
-            return retire_profile(conn, profile_id, delete=False)
+            result = retire_profile(conn, profile_id, delete=False)
+        on_change()
+        return result
 
     @api.get("/{profile_id}/host-key")
     async def get_fingerprint(profile_id: UUID):
@@ -179,6 +183,7 @@ def router(db):
                      last_probed_at=NULL, profile_revision=profile_revision+1, updated_at=now()
                    WHERE id=%s RETURNING *""", (profile_id,),
             ).fetchone()
+        on_change()
         return view(row)
 
     async def remote(profile_id, action, approved=False):
@@ -187,6 +192,11 @@ def router(db):
         async with connect(profile, secret_for(profile)) as session:
             transport = RunnerTransport(session, profile)
             result = await transport.command(action, approved=approved)
+            from ..scientific.m2_d2_package import input_provider
+            provider = input_provider()
+            if not provider or result.get("boltz_source_sha256") != provider["parser_source_hashes"]:
+                result["status"] = "UNVERIFIED"
+                result.setdefault("unverified_reasons", []).append("BOLTZ_SOURCE_PIN_MISMATCH")
             result["d2"] = await transport.inspect_d2_overlay(profile, result)
         with db.transaction() as conn:
             changed = conn.execute(
@@ -196,6 +206,7 @@ def router(db):
             ).rowcount
             if not changed:
                 raise HTTPException(409, "M3_CLOUD_PROFILE_CHANGED")
+        on_change()
         return result
 
     @api.post("/{profile_id}/probe")

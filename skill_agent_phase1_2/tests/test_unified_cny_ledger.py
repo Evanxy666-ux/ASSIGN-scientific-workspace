@@ -12,7 +12,7 @@ from psycopg.types.json import Jsonb
 
 from skill_agent_phase1_2.backend import cny_ledger as costs, extension_migrations as extensions
 from skill_agent_phase1_2.scientific.contracts import digest
-from skill_agent_phase1_2.tests.test_m23_research_agent import cluster
+from skill_agent_phase1_2.tests.unified_fixtures import cluster
 
 
 def body(n=100, text="合成夹具"):

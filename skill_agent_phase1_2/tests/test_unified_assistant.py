@@ -168,7 +168,7 @@ def test_single_action_envelope_and_replay_compatibility():
 
 def test_registered_transport_forwards_exact_choice_envelope(monkeypatch):
     import httpx
-    from skill_agent_phase1_2.backend.m23_agent_policy import call_provider
+    from skill_agent_phase1_2.backend.unified_assistant import call_provider
     wire=decision.request_body(state())
     client=httpx.Client
     def intercept(req):

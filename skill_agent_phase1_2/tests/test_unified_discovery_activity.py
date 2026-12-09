@@ -75,5 +75,5 @@ def test_database_query_joins_only_current_study_and_leaves_events_immutable(sco
         assert conn.execute("SELECT id,content_sha256,metadata FROM input_batches ORDER BY id").fetchall()==before
 
 
-from skill_agent_phase1_2.tests.test_m23_research_agent import cluster
+from skill_agent_phase1_2.tests.unified_fixtures import cluster
 from skill_agent_phase1_2.tests.test_unified_cny_ledger import isolated

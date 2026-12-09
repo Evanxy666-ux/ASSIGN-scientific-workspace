@@ -77,11 +77,49 @@ def chemistry_status():
             "reason": None if matches else "RDKIT_ENVIRONMENT_VERSION_DRIFT"}
 
 
+def local_capabilities():
+    chemistry=chemistry_status()
+    items = [chemistry, {**chemistry, "id":"syncraft","reason":"LOCAL_DETERMINISTIC_RULES" if chemistry["status"]=="AVAILABLE" else chemistry["reason"]}]
+    plip_configured = bool(os.getenv("ASSIGN_PLIP_PYTHON") or (os.getenv("ASSIGN_PLIP_WSL_DISTRO") and os.getenv("ASSIGN_PLIP_WSL_PYTHON")))
+    if plip_configured:
+        try:
+            from ..scientific.m1_plip import _arguments
+            args = _arguments(Path(__file__).resolve().parent)
+            probe = args[:-2] + ["-c", "import rdkit,gemmi,openbabel; from importlib.metadata import version;print(version('plip'))"]
+            rc = subprocess.run(probe,timeout=12,capture_output=True,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+            plip_state = "AVAILABLE" if not rc.returncode else "MISSING_DEPENDENCY"
+            plip_version = rc.stdout.decode().strip() if not rc.returncode else None
+        except (OSError, ValueError, subprocess.SubprocessError):
+            plip_state, plip_version = "FAILED", None
+    else:
+        plip_state, plip_version = "NOT_CONFIGURED", None
+    items.append({"id":"plip","status":plip_state,"version":plip_version,"verified":False,"reason":"LOCAL_TOOL_PROBE"})
+    items.append({"id":"admet_read","status":"AVAILABLE","version":"1","verified":False,"reason":"SAVED_MODEL_RESULTS"})
+    from ..scientific.m1_admet import invoke
+    try:
+        info=invoke()
+        items.append({"id":"admet","status":"AVAILABLE","version":info["version"],"verified":False,"reason":"LOCAL_TOOL_PROBE"})
+    except ValueError as failure:
+        state="NOT_CONFIGURED" if str(failure)=="ADMET_RUNTIME_NOT_CONFIGURED" else "FAILED"
+        items.append({"id":"admet","status":state,"version":None,"verified":False,"reason":str(failure)})
+    items.append({**chemistry, "id": "target_fishing_local", "reason": "LOCAL_FILE_HANDOFF" if chemistry["status"] == "AVAILABLE" else chemistry["reason"]})
+    return items
+
+
 def create_app(settings=None):
     settings = settings or Settings.environment()
     if settings.instance_mode != "local-review":
         raise ValueError("CPU_LOCAL_REVIEW_MODE_REQUIRED")
     db = Database(settings)
+    from .capabilities_cache import CapabilitiesCache
+    tool_cache = CapabilitiesCache(local_capabilities)
+
+    def count_ready():
+        with db.transaction() as conn:
+            return conn.execute("""SELECT COUNT(*) AS count FROM m3_cloud_server_profile
+                                   WHERE host_key_fingerprint IS NOT NULL
+                                     AND last_probe_json->>'status' = 'READY'""").fetchone()["count"]
+    ready_servers = CapabilitiesCache(count_ready)
     @asynccontextmanager
     async def lifespan(application):
         from . import m22_fresh_grant
@@ -94,8 +132,7 @@ def create_app(settings=None):
                     verify_or_apply_m3(conn, verify_only=True)
             await asyncio.to_thread(assistant_runner.recover_interrupted)
             await asyncio.to_thread(cpu_syncraft_generation.reconcile_orphaned_dispatches, db)
-        if application.state.unified_assistant or not application.state.reviewed_agent:
-            await asyncio.to_thread(m22_fresh_grant.activate, db)
+        await asyncio.to_thread(m22_fresh_grant.activate, db)
         async def expire_keys():
             while True:
                 await asyncio.sleep(30)
@@ -111,10 +148,13 @@ def create_app(settings=None):
                     continue
             import logging
             logging.getLogger(__name__).warning("Discovery recovery waiting for local database")
+        tool_cache.prewarm()
+        if application.state.m3_cloud:
+            ready_servers.prewarm()
         timer = asyncio.create_task(expire_keys())
         cloud_schedule = asyncio.create_task(cloud_worker.run()) if cloud_worker else None
         recovery = (asyncio.create_task(recover_discoveries())
-                    if (application.state.unified_assistant or not application.state.reviewed_agent) and m22_release_controls.may_resume_discovery() else None)
+                    if m22_release_controls.may_resume_discovery() else None)
         try:
             yield
         finally:
@@ -129,12 +169,6 @@ def create_app(settings=None):
             timer.cancel()
             with suppress(asyncio.CancelledError):
                 await timer
-            if reviewed_runner is not None:
-                await asyncio.to_thread(reviewed_runner.shutdown)
-            if progress_runner is not None:
-                await asyncio.to_thread(progress_runner.shutdown)
-            if contact_runner is not None:
-                await asyncio.to_thread(contact_runner.shutdown)
             if assistant_runner is not None:
                 await asyncio.to_thread(assistant_runner.shutdown)
             vault.shutdown()
@@ -148,36 +182,15 @@ def create_app(settings=None):
     secrets_root = os.environ.get("ASSIGN_SECRETS_ROOT") if app.state.unified_assistant else None
     storage = cpu_byok.DPAPIVault(secrets_root) if secrets_root else None
     vault = cpu_byok.SessionVault(app.state.sessions, persistent=storage)
-    reviewed_runner = None
-    progress_runner = None
-    contact_runner = None
     assistant_runner = None
-    app.state.contact_agent = not app.state.unified_assistant and os.environ.get("ASSIGN_M23B_ENABLED") == "1"
-    app.state.project_agent = app.state.contact_agent and os.environ.get("ASSIGN_M23_PROJECT_ENABLED") == "1"
-    app.state.reviewed_agent = app.state.contact_agent or (not app.state.unified_assistant and os.environ.get("ASSIGN_M23_REVIEWED_ENABLED") == "1")
-    if app.state.contact_agent:
-        from .m23b_agent_routes import router as contact_router
-        from .m23b_agent import Runner as ContactRunner
-        contact_runner = ContactRunner(settings,vault)
-        app.include_router(contact_router(settings,contact_runner))
-        if app.state.project_agent:
-            from .m23_project_routes import router as project_router
-            from .m23_project_agent import Runner as ProjectRunner
-            progress_runner = ProjectRunner(settings,vault)
-            app.include_router(project_router(settings,progress_runner))
-    if not app.state.unified_assistant and os.environ.get("ASSIGN_M23_REVIEWED_ENABLED") == "1":
-        from .m23_reviewed_routes import router as reviewed_router
-        from .m23_reviewed_runtime import Runner
-        reviewed_runner = Runner(db, vault)
-        app.state.reviewed_runner = reviewed_runner
-        app.include_router(reviewed_router(db, reviewed_runner))
+    # Retired standalone profiles cannot inherit the platform's write permissions.
+    if not app.state.unified_assistant and any(os.environ.get(flag) == "1" for flag in
+            ("ASSIGN_M23B_ENABLED", "ASSIGN_M23_PROJECT_ENABLED", "ASSIGN_M23_REVIEWED_ENABLED")):
+        raise ValueError("RETIRED_STANDALONE_AGENT_PROFILE")
     if app.state.unified_assistant:
         from . import unified_assistant
         assistant_runner = unified_assistant.Runner(db, vault)
         app.include_router(unified_assistant.router(db, assistant_runner))
-    elif not app.state.reviewed_agent:
-        from .m23_research_agent import router as research_agent_router
-        app.include_router(research_agent_router(db, vault))
     app.include_router(case_library.router())
     app.include_router(cpu_byok.router(vault, db))
     app.include_router(cpu_syncraft_generation.router(db, vault))
@@ -185,7 +198,7 @@ def create_app(settings=None):
     cloud_worker = None
     if app.state.m3_cloud:
         from . import m3_cloud_jobs, m3_cloud_profiles
-        app.include_router(m3_cloud_profiles.router(db))
+        app.include_router(m3_cloud_profiles.router(db, on_change=ready_servers.invalidate))
         app.include_router(m3_cloud_jobs.router(db))
         cloud_worker = m3_cloud_jobs.CloudWorker(db)
     app.add_middleware(LocalBoundary)
@@ -283,49 +296,33 @@ def create_app(settings=None):
             raise HTTPException(503, "SCHEMA_MIGRATION_REQUIRED")
         return {"status": "READY", "revision": version["version_num"], "mode": "local-review"}
 
-    @app.get("/api/v1/capabilities")
-    def capabilities(request: Request):
-        chemistry=chemistry_status()
-        items = [chemistry, {**chemistry, "id":"syncraft","reason":"LOCAL_DETERMINISTIC_RULES" if chemistry["status"]=="AVAILABLE" else chemistry["reason"]}]
-        plip_configured = bool(os.getenv("ASSIGN_PLIP_PYTHON") or (os.getenv("ASSIGN_PLIP_WSL_DISTRO") and os.getenv("ASSIGN_PLIP_WSL_PYTHON")))
-        if plip_configured:
-            try:
-                from ..scientific.m1_plip import _arguments
-                args = _arguments(Path(__file__).resolve().parent)
-                probe = args[:-2] + ["-c", "import rdkit,gemmi,openbabel; from importlib.metadata import version;print(version('plip'))"]
-                rc = subprocess.run(probe,timeout=12,capture_output=True,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
-                plip_state = "AVAILABLE" if not rc.returncode else "MISSING_DEPENDENCY"
-                plip_version = rc.stdout.decode().strip() if not rc.returncode else None
-            except (OSError, ValueError, subprocess.SubprocessError):
-                plip_state, plip_version = "FAILED", None
-        else:
-            plip_state, plip_version = "NOT_CONFIGURED", None
-        items.append({"id":"plip","status":plip_state,"version":plip_version,"verified":False,"reason":"LOCAL_TOOL_PROBE"})
-        items.append({"id":"admet_read","status":"AVAILABLE","version":"1","verified":False,"reason":"SAVED_MODEL_RESULTS"})
-        from ..scientific.m1_admet import invoke
-        try:
-            info=invoke()
-            items.append({"id":"admet","status":"AVAILABLE","version":info["version"],"verified":False,"reason":"LOCAL_TOOL_PROBE"})
-        except ValueError as failure:
-            state="NOT_CONFIGURED" if str(failure)=="ADMET_RUNTIME_NOT_CONFIGURED" else "FAILED"
-            items.append({"id":"admet","status":state,"version":None,"verified":False,"reason":str(failure)})
-        items.append({**chemistry, "id": "target_fishing_local", "reason": "LOCAL_FILE_HANDOFF" if chemistry["status"] == "AVAILABLE" else chemistry["reason"]})
+    def capabilities(request: Request, *, refresh=False):
+        items = list(tool_cache.get(refresh=refresh))
         configured = vault.status(request.cookies.get(COOKIE))["configured"]
         items.append({"id":"ai", "status":"AVAILABLE" if configured else "NOT_CONFIGURED", "version":None,
                       "reason":"BYOK_SESSION_CONFIGURED" if configured else "BYOK_KEY_REQUIRED", "verified":False})
         items.append({"id":"external_data", "status":"AVAILABLE", "verified":False,
                       "version":"1", "reason":"PUBLIC_ACCESSION_QUERY_OR_SAVED_EVIDENCE"})
-        for name in ("remote_gpu", "local_gpu"):
-            items.append({"id": name, "status": "NOT_IMPLEMENTED" if name in {"local_gpu","syncraft"} else "NOT_CONFIGURED",
-                          "version": None, "reason": "NOT_ENABLED_IN_CPU_PROFILE", "verified": False})
-        if progress_runner is not None:
-            items.append({"id":"m23_project","status":"AVAILABLE","version":"1","verified":False,"reason":"ON_DEMAND_PROJECT_REVIEW"})
-        if app.state.contact_agent:
-            items.append({"id":"m23b_contact","status":"AVAILABLE","verified":False,"version":"1","reason":"STUDY_SCOPED_CONTACT_AGENT"})
+        count = ready_servers.get() if app.state.m3_cloud else 0
+        items.extend([
+            {"id":"remote_gpu", "status":"READY" if count else "NOT_CONFIGURED", "version":None,
+             "ready_count":count, "reason":"CLOUD_PROFILE_PROBE", "verified":bool(count)},
+            {"id":"local_gpu", "status":"NOT_IMPLEMENTED", "version":None,
+             "reason":"NOT_ENABLED_IN_CPU_PROFILE", "verified":False},
+        ])
         if app.state.unified_assistant:
             items.append({"id":"unified_assistant","status":"AVAILABLE","version":"local-byok","verified":True,
                           "reason":"STUDY_SCOPED_ASSISTANT"})
         return {"mode": "local-review", "items": items}
+
+    @app.get("/api/v1/capabilities")
+    def get_capabilities(request: Request):
+        return capabilities(request)
+
+    @app.post("/api/v1/capabilities/refresh")
+    def refresh_capabilities(request: Request):
+        ready_servers.invalidate()
+        return capabilities(request, refresh=True)
 
     @app.get("/api/v1/researches/{rid}/cpu/activity")
     def activity(rid: UUID, view: str = "history"):

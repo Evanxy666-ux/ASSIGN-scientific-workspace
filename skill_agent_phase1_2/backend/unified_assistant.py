@@ -1,6 +1,7 @@
 """User-initiated, study-scoped Agent service with durable checkpoints and no unattended dispatch."""
 from concurrent.futures import ThreadPoolExecutor
 import threading
+import re
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 from uuid import UUID, uuid4
 
@@ -13,7 +14,7 @@ from . import cny_ledger, research_management, local_byok_authority
 from . import unified_assistant_actions as actions
 from . import unified_assistant_decision as decision
 from . import unified_assistant_tools as tools
-from .m23_research_agent import command_key
+from ..providers.openai_compatible import HttpxOpenAITransport
 from .models import StrictModel
 from .security import COOKIE
 from ..providers import deepseek_official as official
@@ -21,6 +22,19 @@ from ..providers.base import scrub_text
 from ..scientific.contracts import digest
 
 from .unified_assistant_store import ROOT, ACTIVE, load, patch, serial
+
+
+def command_key(request):
+    key = request.headers.get("idempotency-key", "")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{8,120}", key):
+        raise HTTPException(422, "IDEMPOTENCY_KEY_REQUIRED")
+    return key
+
+
+def call_provider(resolve,body,invocation):
+    transport=HttpxOpenAITransport(resolve)
+    return transport.send(endpoint=official.ENDPOINT,credential_reference=official.CREDENTIAL_REFERENCE,
+                          body=body,request_id=invocation,timeout_seconds=45)
 
 
 class Start(StrictModel):
@@ -155,7 +169,6 @@ class Runner:
                     invocation=cny_ledger.reserve(c,purpose="RESEARCH_ASSISTANT",study_id=rid,run_or_generation_id=aid,step_key=str(seq),body=body)
                     patch(c,st,status="RUNNING",checkpoint=seq)
                 try:
-                    from .m23_agent_policy import call_provider
                     answer=(self.provider(body,str(invocation)) if self.provider else call_provider(lambda ref:key if ref==official.CREDENTIAL_REFERENCE else None,body,str(invocation)))
                     if not isinstance(answer,dict):raise ValueError("ASSISTANT_INVALID_PROVIDER_RESPONSE")
                 except Exception:

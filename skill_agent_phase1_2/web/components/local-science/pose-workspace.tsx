@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import {useEffect,useState} from 'react';
 import {get,explain} from './api-client';
 import {updateLocation} from './research-context';
@@ -91,10 +92,10 @@ export function PoseWorkspace({base,study,view,search,t,versionRecord,selections
       <optgroup label={t('公开实验结构','Public experimental structures')}>{options(all.filter(x=>x.source_type==='EXPERIMENTAL_COMPLEX').map(p=>({id:p.id,name:p.label})),'pose')}</optgroup>
     </select></label>
     {view==='interactions'&&<div className="mol-toggles" aria-label={t('结构视图','Structure views')}>{tabs.map(([id,title])=><button key={id} aria-pressed={id===tab} onClick={()=>updateLocation({structureTab:id})}>{title}</button>)}</div>}
-    {p&&<a href={destination(view==='constructs'?'interactions':'constructs',study,crossScope)}>{view==='constructs'?t('查看结构接触','View structural contacts'):t('查看结构与构建体','View structure and construct')}</a>}
+    {p&&<Link href={destination(view==='constructs'?'interactions':'constructs',study,crossScope)}>{view==='constructs'?t('查看结构接触','View structural contacts'):t('查看结构与构建体','View structure and construct')}</Link>}
     {!p?<><p>{t('此分子尚无合格的蛋白–配体复合物。','No qualified protein–ligand complex for this molecule.')}</p>
-      <div className="inline"><a href={destination('admet',study,{candidate:candidate||parent,derivative,reference,pose:null,construct:null})}>ADMET</a>
-      <a href={destination('literature',study,{tab:'comparison',candidate:candidate||parent,derivative,reference,pose:null,construct:null})}>{t('参考物比较','Compare with references')}</a></div></>
+      <div className="inline"><Link href={destination('admet',study,{candidate:candidate||parent,derivative,reference,pose:null,construct:null})}>ADMET</Link>
+      <Link href={destination('literature',study,{tab:'comparison',candidate:candidate||parent,derivative,reference,pose:null,construct:null})}>{t('参考物比较','Compare with references')}</Link></div></>
     :view==='constructs'?<>
       <p>{p.construct} · {p.label} · {readable(p.scientific_status)}</p>
       <PoseArt p={p} base={base} study={study} t={t} links={[]}/>

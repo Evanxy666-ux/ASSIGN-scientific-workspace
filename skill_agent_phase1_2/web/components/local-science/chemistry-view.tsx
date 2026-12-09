@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import {useState} from 'react';
 import {Admet,ParentAdmetSummary} from './admet-view';
 import type {AdmetResult} from './admet-view';
@@ -50,7 +51,7 @@ export function Chemistry({view,fixedParent,base,admetAvailable,admetResults,ver
   return <div data-testid="candidate-comparison" data-version={version.id}>
     {view==='nominations'&&<nav className="actions" aria-label={t('母体优选操作','Parent prioritization actions')}>
       <strong>{c.mol_id}</strong>
-      <a href={destination('literature',study,{...newScope(c),tab:'comparison'})}>{t('与参考物比较','Compare with references')}</a>
+      <Link href={destination('literature',study,{...newScope(c),tab:'comparison'})}>{t('与参考物比较','Compare with references')}</Link>
     </nav>}
     {!fixedParent&&<>
 {view!=='candidates'&&<h3>{t('候选比较','Candidate comparison')}</h3>}
@@ -58,18 +59,18 @@ export function Chemistry({view,fixedParent,base,admetAvailable,admetResults,ver
     {view!=='candidates'&&<p data-testid="candidate-threshold">{version.threshold===null?t('全部记录','All records'):'Vina < '+version.threshold+' kcal/mol'} · {t('阈值命中','Threshold hits')} {version.hit_count}/{version.row_count} · {t('合格身份','Qualified identities')} {version.unique_count}</p>}
     <div className="table-wrap"><table><thead><tr><th>Mol ID</th><th>{t('二维结构','2D structure')}</th><th>{t('来源行','Source row')}</th><th>Vina (kcal/mol)</th><th>DrugCLIP score</th><th>{t('分子式','Formula')}</th><th>MW (Da)</th><th>cLogP</th><th>TPSA (Å²)</th><th>{t('来源别名','Source aliases')}</th>{view==='candidates'&&<th>{t('分析','Analyze')}</th>}</tr></thead>
     <tbody>{ordered.map(m=>{const row=source.get(m.identity_hash);return <tr key={m.identity_hash} data-testid="candidate-row" data-identity={m.identity_hash}><td><button className="textbtn" aria-pressed={m.identity_hash===c.identity_hash} onClick={()=>choose(m)}>{m.mol_id}</button></td>
-    <td>{m.svg?<img loading="lazy" width={72} height={48} style={{objectFit:'contain'}} src={'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(m.svg)} alt={m.mol_id+' · 2D'}/>: '—'}</td><td>{metric(row?.ordinal)}</td><td>{metric(row?.vina)}</td><td>{metric(row?.drugclip)}</td><td>{formula(m)}</td><td>{metric(m.descriptors.MW)}</td><td>{metric(m.descriptors.cLogP)}</td><td>{metric(m.descriptors.TPSA)}</td><td>{Array.from(new Set(m.aliases)).filter(a=>a!==m.mol_id).join(', ')||'—'}</td>{view==='candidates'&&<td><a href={destination('admet',study,newScope(m))} aria-label={'ADMET · '+m.mol_id}>ADMET</a><br/><a href={destination('literature',study,{...newScope(m),tab:'comparison'})} aria-label={t('与参考物比较','Compare with references')+' · '+m.mol_id}>{t('与参考物比较','Compare with references')}</a></td>}</tr>;})}</tbody></table></div>
+    <td>{m.svg?<img loading="lazy" width={72} height={48} style={{objectFit:'contain'}} src={'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(m.svg)} alt={m.mol_id+' · 2D'}/>: '—'}</td><td>{metric(row?.ordinal)}</td><td>{metric(row?.vina)}</td><td>{metric(row?.drugclip)}</td><td>{formula(m)}</td><td>{metric(m.descriptors.MW)}</td><td>{metric(m.descriptors.cLogP)}</td><td>{metric(m.descriptors.TPSA)}</td><td>{Array.from(new Set(m.aliases)).filter(a=>a!==m.mol_id).join(', ')||'—'}</td>{view==='candidates'&&<td><Link href={destination('admet',study,newScope(m))} aria-label={'ADMET · '+m.mol_id}>ADMET</Link><br/><Link href={destination('literature',study,{...newScope(m),tab:'comparison'})} aria-label={t('与参考物比较','Compare with references')+' · '+m.mol_id}>{t('与参考物比较','Compare with references')}</Link></td>}</tr>;})}</tbody></table></div>
     <p><small>{t('分数取自合格身份的首条来源记录。DrugCLIP 为无量纲模型分数。','Scores are from each identity’s first qualifying source row. The DrugCLIP model score is unitless.')}</small></p>
     {view==='candidates'&&<nav className="actions" aria-label={t('当前分子操作','Selected molecule actions')}><strong>{c.mol_id}</strong>
-      <a href={destination('admet',study,newScope(c))}>ADMET</a>
-      <a href={destination('literature',study,{...newScope(c),tab:'comparison'})}>{t('参考物比较','Reference comparison')}</a>
-      <a href={destination('constructs',study,{...newScope(c),reference:null})}>{t('可用结构','Available structures')}</a>
-      <a href={destination('syncraft',study,{...newScope(c),parent:null})}>SynCraft</a></nav>}
+      <Link href={destination('admet',study,newScope(c))}>ADMET</Link>
+      <Link href={destination('literature',study,{...newScope(c),tab:'comparison'})}>{t('参考物比较','Reference comparison')}</Link>
+      <Link href={destination('constructs',study,{...newScope(c),reference:null})}>{t('可用结构','Available structures')}</Link>
+      <Link href={destination('syncraft',study,{...newScope(c),parent:null})}>SynCraft</Link></nav>}
     <div className="molecule" data-testid="candidate-structure" data-identity={c.identity_hash}><div><h3>{c.mol_id} · {formula(c)}</h3><small>Canonical isomeric SMILES</small><p className="mono">{c.identity.canonical_isomeric_smiles||'—'}</p><small>InChIKey</small><p className="mono">{c.identity.full_inchikey||'—'}</p><small>{t('二维结构与描述符','2D structure and descriptors')} · RDKit {c.tool_version}</small></div>
     {c.svg?<img className="mol-image" src={'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(c.svg)} alt={t('分子二维结构','2D molecular structure')+' '+c.mol_id}/>:<p>{t('该记录缺少二维结构。','2D structure unavailable for this record.')}</p>}</div>
     <dl className="metrics" data-testid="candidate-descriptors">{descriptorFields.map(([key,label,unit])=><div key={key}><dt>{label}{unit?' ('+unit+')':''}</dt><dd>{metric(c.descriptors[key])}</dd></div>)}</dl>
     </>}
-    {(view==='nominations'||editing)&&(!fixedParent||!selection)&&<form onSubmit={e=>{e.preventDefault();void submit('/selection',{version_id:version.id,identity_hash:c.identity_hash,reason:reason.trim()},t('已保存母体选择。','Parent selection saved.'));}}>
+    {(view==='candidates'||view==='nominations'||editing)&&(!fixedParent||!selection)&&<form onSubmit={e=>{e.preventDefault();void submit('/selection',{version_id:version.id,identity_hash:c.identity_hash,reason:reason.trim()},t('已保存母体选择。','Parent selection saved.'));}}>
     <h3>{t('人工母体选择','Manual parent selection')}</h3>{selection&&<p>{t('已登记的理由','Saved rationale')} · {selection.reason}</p>}
     <label>{t('选择理由','Selection rationale')}<input required maxLength={500} value={reason} onChange={e=>setReason(e.target.value)}/></label><button disabled={!reason.trim()||busy}>{t('保存母体选择','Save parent selection')}</button></form>}
     {admet&&<Admet key={version.id+c.identity_hash} localAvailable={admetAvailable} base={base} version={version.id} candidate={c} results={admetResults} submit={submit} busy={busy} t={t}/>}

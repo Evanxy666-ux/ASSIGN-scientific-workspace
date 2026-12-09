@@ -1,5 +1,5 @@
-import Workspace from '@/components/local-science/workspace';
+import {legacyRoute, type LegacyProps} from '@/lib/legacy-route';
 
-export default function Page() {
-  return <Workspace view="research" />;
+export default function Page(props:LegacyProps) {
+  return legacyRoute(props, '/');
 }

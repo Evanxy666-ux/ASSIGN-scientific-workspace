@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {ApiError,get,post} from './api-client';
 import {PoseArt,type Pose} from './pose-comparison';
@@ -110,7 +111,7 @@ function StructureLibrary({base,study,t,referenceId,contactsOnly=false}:Props){
     {!referenceId&&!contactsOnly&&<div className="inline"><button type="button" disabled={busy||running} onClick={()=>void run('/public-structures',{update:false})}>{t('搜索公开结构','Search public structures')}</button>
       {!!data?.items.length&&<button type="button" disabled={busy||running} onClick={()=>void run('/public-structures',{update:true})}>{t('更新结构证据','Update structure evidence')}</button>}</div>}
     {failure&&<p role="alert">{failure}</p>}
-    {poseId&&!referenceId&&query.get('version')&&<a href={destination(contactsOnly?'interactions':'constructs',study,{publicPose:null,publicEntry:null,publicLigand:null,publicChain:null})}>{t('查看研究分子结构','View study molecule structures')}</a>}
+    {poseId&&!referenceId&&query.get('version')&&<Link href={destination(contactsOnly?'interactions':'constructs',study,{publicPose:null,publicEntry:null,publicLigand:null,publicChain:null})}>{t('查看研究分子结构','View study molecule structures')}</Link>}
     {poseId&&data&&!pose&&<p role="status">{t('当前选择没有匹配的已导入复合物。','No imported complex matches this selection.')}</p>}
     {!referenceId&&!contactsOnly&&task&&<p role="status">{task.operation} · {task.last_event?.status||'QUEUED'} {task.last_event?.reason||''} {task.last_event?.items!==undefined?' · '+task.last_event.items+' PDB':''}</p>}
     {!referenceId&&!contactsOnly&&task&&running&&<button type="button" disabled={busy} onClick={()=>void cancel(task.id)}>{t('取消任务','Cancel task')}</button>}
@@ -131,8 +132,8 @@ function StructureLibrary({base,study,t,referenceId,contactsOnly=false}:Props){
       {pose&&<><PoseArt key={pose.id} p={pose} base={base} study={study} t={t} links={[]}/>
       <p>{pose.accession} · {pose.construct} · {instanceLabel} · {roleText(pose.selection_evidence?.role,t)}{pose.selection_evidence?.short_segment&&' · '+t('靶点短片段','Short target segment')}
         {pose.selection_evidence?.observed_positions!=null&&' · '+pose.selection_evidence.observed_positions+' '+t('个已观测靶点位置','observed target positions')}</p>
-      {!referenceId&&<a href={destination(contactsOnly?'constructs':'interactions',study,{publicPose:pose.id,publicEntry:pose.source_metadata_id,publicLigand:pose.instance.ccd,publicChain:pose.receptor_chain})}>
-        {contactsOnly?t('结构来源与构建体','Structure source and construct'):t('查看此复合物的接触证据','View contacts for this complex')}</a>}
+      {!referenceId&&<Link href={destination(contactsOnly?'constructs':'interactions',study,{publicPose:pose.id,publicEntry:pose.source_metadata_id,publicLigand:pose.instance.ccd,publicChain:pose.receptor_chain})}>
+        {contactsOnly?t('结构来源与构建体','Structure source and construct'):t('查看此复合物的接触证据','View contacts for this complex')}</Link>}
       <a href={'/api/v1'+base+'/poses/'+pose.id+'/coordinates'} download>{t('下载原始 mmCIF','Download deposited mmCIF')}</a>
       {!referenceId&&!contactsOnly&&<section aria-label={t('配体与参考证据','Ligand and reference evidence')}>
         <h3>{t('配体与参考证据','Ligand and reference evidence')}</h3>

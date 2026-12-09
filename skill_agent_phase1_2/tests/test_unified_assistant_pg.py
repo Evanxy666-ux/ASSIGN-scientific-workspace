@@ -13,7 +13,7 @@ from skill_agent_phase1_2.backend import unified_assistant as agent, unified_ass
 from skill_agent_phase1_2.backend import cpu_storage, m2_analysis_jobs as jobs
 from skill_agent_phase1_2.backend.m22_native_preflight import contact_key
 from skill_agent_phase1_2.tests.test_unified_cny_ledger import isolated
-from skill_agent_phase1_2.tests.test_m23_research_agent import cluster
+from skill_agent_phase1_2.tests.unified_fixtures import cluster
 from skill_agent_phase1_2.scientific.contracts import digest
 
 
@@ -72,7 +72,7 @@ def synthetic_distance_outputs(db,study,*,create_job=True,raw_count=2,thresholds
             record(c,"M2_PREDICTION_RUN",{"id":str(uuid4()),"adapter":"BOLTZ_NATIVE_V1","poses":[{"pose_id":pid}]})
             if n>=raw_count:
                 continue
-            from skill_agent_phase1_2.tests.test_m23b_contact_contract import synthetic_analysis
+            from skill_agent_phase1_2.tests.unified_fixtures import synthetic_analysis
             doc=synthetic_analysis(pid,[jobs.geometry.POS,jobs.geometry.NEG])
             doc.update(research_id=str(study),pose_id=pid,input_hashes=pose["artifacts"],method=jobs.science.DISTANCE,
                        source_type=pose["source_type"],accession=pose["accession"])

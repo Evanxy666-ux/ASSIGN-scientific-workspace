@@ -1,8 +1,10 @@
 'use client';
 
+import {useRouter} from 'next/navigation';
+import Link from 'next/link';
 import {useCallback, useEffect, useRef, useState} from 'react';
 import type {FormEvent,ReactNode} from 'react';
-import {ApiError, explain, get, post} from './api-client';
+import {ApiError, cached, explain, get, post} from './api-client';
 import {Navigation,contextEvent,currentContext,destination,label,scopedDate} from './navigation';
 import type {View} from './navigation';
 import {StudyDirectory,recordVisit} from './study-directory';
@@ -63,10 +65,10 @@ function capabilityReason(cap:Capability,en:boolean) {
 }
 
 export default function Workspace({view}:{view:View}){
-  const [en,setEn]=useState(false),[selected,setSelected]=useState(''),[tools,setTools]=useState(false);
+  const [en,setEn]=useState(false),[selected,setSelected]=useState(()=>typeof window==='undefined'?'':currentContext().study),[tools,setTools]=useState(false);
   const [historical,setHistorical]=useState(false),[scope,setScope]=useState('');
-  const [studies,setStudies]=useState<Study[]>([]),[caps,setCaps]=useState<Capability[]>([]);
-  const [busy,setBusy]=useState(true),[failure,setFailure]=useState<unknown>(null),[capError,setCapError]=useState<unknown>(null);
+  const [studies,setStudies]=useState<Study[]>(()=>cached<{items:Study[]}>('/researches')?.items??[]),[caps,setCaps]=useState<Capability[]>(()=>cached<{items:Capability[]}>('/capabilities')?.items??[]);
+  const [busy,setBusy]=useState(()=>!cached('/researches')),[failure,setFailure]=useState<unknown>(null),[capError,setCapError]=useState<unknown>(null);
   const [showForm,setShowForm]=useState(false),[posting,setPosting]=useState(false),[formError,setFormError]=useState<unknown>(null);
   const [name,setName]=useState(''),[target,setTarget]=useState(''),[species,setSpecies]=useState(''),[objective,setObjective]=useState('');
   const [duplicates,setDuplicates]=useState<Study[]>([]);
@@ -88,7 +90,7 @@ export default function Workspace({view}:{view:View}){
     history.pushState(null,'',url);window.dispatchEvent(new Event(contextEvent));
   }
   const refresh=useCallback(async()=>{
-    const n=++epoch.current;setBusy(true);setFailure(null);setCaps([]);setCapError(null);
+    const n=++epoch.current;setBusy(!cached('/researches'));setFailure(null);setCapError(null);
     try{
       const [health,result]=await Promise.all([
         get<{status:string;mode:string;revision:string}>('/health/local-review'),get<{items:Study[]}>('/researches')
@@ -132,7 +134,8 @@ export default function Workspace({view}:{view:View}){
       else setFormError(e);
     }finally{if(gen===formEpoch.current){lock.current=false;setPosting(false);}}
   }
-  const back=()=>location.assign(study&&!index?'/?'+new URLSearchParams({study:study.id}):'/');
+  const router=useRouter();
+  const back=()=>router.push(study&&!index?'/?'+new URLSearchParams({study:study.id}):'/');
   const citedBy=typeof location==='undefined'?null:new URLSearchParams(location.search).get('fromAssistantRun');
   const backToRun=study&&citedBy&&/^[a-f0-9-]{36}$/.test(citedBy)?'/research-agent?'+new URLSearchParams({study:study.id,assistantRun:citedBy}):null;
   const activity=view==='tasks'||view==='history';
@@ -145,12 +148,16 @@ export default function Workspace({view}:{view:View}){
       
       {index&&!toolsView&&!selected&&!showForm&&!historical&&!failure&&!busy&&<button className="primary" onClick={()=>setShowForm(true)}>{t('新建研究','Create study')}</button>}
     </div>
-    {backToRun&&!historical&&<a href={backToRun}>← {t('返回引用此证据的研究助手记录','Return to the assistant run citing this evidence')}</a>}
-    {historical?<section className="panel" role="alert"><h2>{t('研究上下文无法确认','Study context could not be verified')}</h2><p>{t('该地址含有旧版、重复或不一致的记录编号。请重新选择本机研究。','This address contains historical, repeated or inconsistent identifiers. Choose a saved local study.')}</p><a href="/research">{t('查看本地研究','Open saved studies')}</a></section>:
+    {backToRun&&!historical&&<Link href={backToRun}>← {t('返回引用此证据的研究助手记录','Return to the assistant run citing this evidence')}</Link>}
+    {historical?<section className="panel" role="alert"><h2>{t('研究上下文无法确认','Study context could not be verified')}</h2><p>{t('该地址含有旧版、重复或不一致的记录编号。请重新选择本机研究。','This address contains historical, repeated or inconsistent identifiers. Choose a saved local study.')}</p><Link href="/research">{t('查看本地研究','Open saved studies')}</Link></section>:
     failure!=null?<p role="alert" className="error">{explain(failure,en)} <button onClick={()=>void refresh()}>{t('重新载入','Reload')}</button></p>:
     busy?<p role="status">{t('正在读取本地研究…','Loading local research…')}</p>:
-    selected&&!study?<section className="panel" role="alert">{t('未找到当前研究。','Study not found.')} <a href="/research">{t('返回研究列表','Back to studies')}</a></section>:
-    toolsView?guardScope(<section><CloudServerPanel en={en}/>{capError!=null?<p role="alert">{explain(capError,en)} <button onClick={()=>void refresh()}>{t('刷新','Reload')}</button></p>:caps.length===0?<p role="status">{t('正在检查本地工具…','Checking local tools…')}</p>:caps.map(cap=><article key={cap.id} className="row"><div><strong>{capabilityName(cap.id,en)}</strong>{cap.reason&&<small>{capabilityReason(cap,en)}</small>}</div><div className="end"><span>{statusName(cap.status,en)}</span>{cap.version&&<small>{cap.version}</small>}</div></article>)}</section>):
+    selected&&!study?<section className="panel" role="alert">{t('未找到当前研究。','Study not found.')} <Link href="/research">{t('返回研究列表','Back to studies')}</Link></section>:
+    toolsView?guardScope(<section><button disabled={posting} onClick={async()=>{
+      setPosting(true); setCapError(null);
+      try {const result=await post<{items:Capability[]}>('/capabilities/refresh',{},crypto.randomUUID()); setCaps(result.items);}
+      catch(err){setCapError(err);} finally{setPosting(false);}
+    }}>{t('重新检测本机工具环境','Recheck local tools')}</button><CloudServerPanel en={en} onChange={()=>void refresh()}/>{capError!=null?<p role="alert">{explain(capError,en)} <button onClick={()=>void refresh()}>{t('刷新','Reload')}</button></p>:caps.length===0?<p role="status">{t('正在检查本地工具…','Checking local tools…')}</p>:caps.map(cap=><article key={cap.id} className="row"><div><strong>{capabilityName(cap.id,en)}</strong>{cap.reason&&<small>{capabilityReason(cap,en)}</small>}</div><div className="end"><span>{statusName(cap.status,en)}</span>{cap.version&&<small>{cap.version}</small>}</div></article>)}</section>):
     showForm?<section className="panel"><h2>{t('新建研究','Create study')}</h2><form onSubmit={e=>void create(e)}><fieldset disabled={posting}>
       <label>{t('研究名称','Study name')}<input autoFocus required maxLength={160} value={name} onChange={e=>{setName(e.target.value);setDuplicates([]);}}/></label>
       <label>{t('靶点蛋白编号','Target accession')}<input required maxLength={40} pattern="[A-Za-z0-9_\-]+" value={target} placeholder="UniProt accession" onChange={e=>{setTarget(e.target.value);setDuplicates([]);}}/></label>
@@ -161,10 +168,10 @@ export default function Workspace({view}:{view:View}){
       <div className="actions"><button type="submit" className="primary" disabled={!name.trim()||!target.trim()}>{t('保存研究','Save study')}</button><button type="button" onClick={resetForm}>{t('取消','Cancel')}</button></div>
     </fieldset></form></section>:
     study?<section><div className="study-meta">{!index&&<><strong>{displayName}</strong> · </>}{t('靶点','Target')} <strong>{study.target_accession}</strong>{study.species&&' · '+study.species} · {t('创建于','Created')} {scopedDate(study.created_at,en)}{study.objective&&index&&<p>{study.objective}</p>}</div>
-      {(secondary[view]||view==='reports')&&<nav className="ux-secondary" aria-label={t('相关研究入口','Related study views')}>{view==='reports'&&<a href={destination('binding-predictions',study.id,{bpTab:'outputs'})}>{t('结合预测 · 图件与已保存报告','Binding prediction · figures and saved reports')}</a>}
-        {secondary[view]?.map(([key,zh,eng])=><a key={key} href={destination(key,study.id)}>{t(zh,eng)}</a>)}</nav>}
+      {(secondary[view]||view==='reports')&&<nav className="ux-secondary" aria-label={t('相关研究入口','Related study views')}>{view==='reports'&&<Link href={destination('binding-predictions',study.id,{bpTab:'outputs'})}>{t('结合预测 · 图件与已保存报告','Binding prediction · figures and saved reports')}</Link>}
+        {secondary[view]?.map(([key,zh,eng])=><Link key={key} href={destination(key,study.id)}>{t(zh,eng)}</Link>)}</nav>}
       {view==='research-agent'?<UnifiedAssistant key={study.id} study={study.id} en={en}/>:activity?guardScope(<Activity mode={view==='tasks'?'tasks':'history'} key={study.id} study={study.id} en={en} t={t}/>):
-       external?guardScope(<section className="panel"><h2>{t('当前可用范围','Current availability')}</h2><p>{view==='replay'?t('已完成的外部预测可在结合预测工作台导入。','Import completed external predictions in Binding prediction.'):t('此 CPU 实例的外部计算授权和机构审核尚未配置。','External compute authorization and institutional review are unconfigured in this CPU instance.')}</p><a href={destination(view==='approvals'?'system':view==='replay'?'binding-predictions':'evidence',study.id)}>{view==='approvals'?t('查看工具状态','View tool status'):view==='replay'?t('结合预测','Binding prediction'):t('查看科学证据','View scientific evidence')}</a></section>):
+       external?guardScope(<section className="panel"><h2>{t('当前可用范围','Current availability')}</h2><p>{view==='replay'?t('已完成的外部预测可在结合预测工作台导入。','Import completed external predictions in Binding prediction.'):t('此 CPU 实例的外部计算授权和机构审核尚未配置。','External compute authorization and institutional review are unconfigured in this CPU instance.')}</p><Link href={destination(view==='approvals'?'system':view==='replay'?'binding-predictions':'evidence',study.id)}>{view==='approvals'?t('查看工具状态','View tool status'):view==='replay'?t('结合预测','Binding prediction'):t('查看科学证据','View scientific evidence')}</Link></section>):
        <ScienceWorkspace key={study.id+view+scope} view={view} study={study.id} en={en} admetAvailable={caps.some(c=>c.id==='admet'&&c.status==='AVAILABLE')}/>}</section>:
     <StudyDirectory studies={studies} t={t} en={en} view={view}/>}
   </Navigation>;

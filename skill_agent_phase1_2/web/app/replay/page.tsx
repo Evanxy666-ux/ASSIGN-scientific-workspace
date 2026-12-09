@@ -1,5 +1,5 @@
-import Workspace from '@/components/local-science/workspace';
+import {legacyRoute, type LegacyProps} from '@/lib/legacy-route';
 
-export default function Page() {
-  return <Workspace view="replay" />;
+export default function Page(props:LegacyProps) {
+  return legacyRoute(props, '/binding-predictions', 'tasks');
 }

@@ -1,4 +1,6 @@
 'use client';
+import {useRouter} from 'next/navigation';
+import Link from 'next/link';
 import {useEffect,useRef,useState} from 'react';
 import type {ReactNode} from 'react';
 import {Icon} from '../icons';
@@ -83,9 +85,7 @@ export function Navigation({view,study,resolvingStudy=false,t,en,onLanguage,stud
     window.addEventListener('keydown',key);return()=>{document.body.style.overflow=previous;window.removeEventListener('keydown',key);};
   },[open]);
   // Wait for study authorization before exposing links that would otherwise drop its ID on reload.
-  const link = (item:View) => resolvingStudy
-    ? {role:'link' as const,'aria-disabled':true as const,tabIndex:-1}
-    : {href:destination(item,study)};
+  const router=useRouter();
   type Entry=[View,string,string];
   const groups:{title:string;items:Entry[]}[]=study?[
     {title:t('研究总览','Overview'),items:[['overview','研究主页','Study home'],['research-agent','研究助手','Research assistant']]},
@@ -99,14 +99,18 @@ export function Navigation({view,study,resolvingStudy=false,t,en,onLanguage,stud
   return <div className="research-shell ux-shell"><a href="#main" className="skip-link">{t('跳到内容','Skip to content')}</a>
     {open&&<button className="research-scrim" aria-label={t('关闭菜单','Close navigation')} onClick={()=>{setOpen(false);menu.current?.focus();}}/>}
     <aside className={'research-nav '+(open?'is-open':'')} id="research-navigation" ref={drawer}>
-      <div className="research-brand"><a href="/">ASSIGN<span>Scientific Workspace</span></a><button className="research-close" onClick={()=>{setOpen(false);menu.current?.focus();}} aria-label={t('关闭菜单','Close navigation')}>×</button></div>
+      <div className="research-brand"><Link href="/">ASSIGN<span>Scientific Workspace</span></Link><button className="research-close" onClick={()=>{setOpen(false);menu.current?.focus();}} aria-label={t('关闭菜单','Close navigation')}>×</button></div>
       <nav aria-busy={resolvingStudy} aria-label={t('科研导航','Research navigation')}>{groups.map(group=><div className="unified-nav-group" key={group.items[0][0]}>
-        {group.title&&<h2>{group.title}</h2>}{group.items.map(([item,zh,eng])=><a key={item} {...link(item)} aria-current={active===item?'page':undefined}><Icon name={routes[item][2]} size={17}/>{t(zh,eng)}</a>)}</div>)}</nav>
+        {group.title&&<h2>{group.title}</h2>}{group.items.map(([item,zh,eng])=>{
+          const content=<><Icon name={routes[item][2]} size={17}/>{t(zh,eng)}</>;
+          return resolvingStudy ? <span key={item} role="link" aria-disabled>{content}</span>
+            : <Link key={item} href={destination(item,study)} aria-current={active===item?'page':undefined}>{content}</Link>;
+        })}</div>)}</nav>
     </aside><div className="research-main"><header className="research-topbar">
       <button className="research-menu" ref={menu} aria-label={t('打开菜单','Open navigation')} aria-controls="research-navigation" aria-expanded={open} onClick={()=>setOpen(true)}>☰</button>
-      <div className="context-crumb"><a href="/">{t('科研工作区','Workspace')}</a><span aria-hidden="true"> / </span>
-        {study&&studies.length>0&&<><select aria-label={t('快速切换研究','Switch study')} value={study} onChange={e=>location.assign('/?'+new URLSearchParams({study:e.target.value}))}>{studies.map(s=><option key={s.id} value={s.id}>{s.display_name||s.name} · {s.target_accession}</option>)}</select><span aria-hidden="true"> / </span></>}
+      <div className="context-crumb"><Link href="/">{t('科研工作区','Workspace')}</Link><span aria-hidden="true"> / </span>
+        {study&&studies.length>0&&<><select aria-label={t('快速切换研究','Switch study')} value={study} onChange={e=>router.push('/?'+new URLSearchParams({study:e.target.value}))}>{studies.map(s=><option key={s.id} value={s.id}>{s.display_name||s.name} · {s.target_accession}</option>)}</select><span aria-hidden="true"> / </span></>}
         <b>{heading?t(heading[1],heading[2]):label(view,t)}</b></div>
-      <div className="context-controls">{study&&<><a href={destination('cases',study)}>{t('案例库','Cases')}</a><a href={destination('system',study)}>{t('工具状态','Tools')}</a></>}<button onClick={onLanguage} lang={en?'zh-CN':'en'}>{en?'中文':'English'}</button></div>
+      <div className="context-controls">{study&&<><Link href={destination('cases',study)}>{t('案例库','Cases')}</Link><Link href={destination('system',study)}>{t('工具状态','Tools')}</Link></>}<button onClick={onLanguage} lang={en?'zh-CN':'en'}>{en?'中文':'English'}</button></div>
     </header><main id="main" tabIndex={-1}>{children}</main></div></div>;
 }

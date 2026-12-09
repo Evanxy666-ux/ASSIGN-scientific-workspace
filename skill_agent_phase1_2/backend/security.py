@@ -70,7 +70,7 @@ class LocalBoundary(BaseHTTPMiddleware):
                     platform_writes = unified or not (reviewed or contact)
                     allowed = platform_writes and request.method == 'POST' and (
                         request.url.path in {'/api/v1/researches', '/api/v1/providers/deepseek/configure',
-                                             '/api/v1/providers/deepseek/clear'} or re.fullmatch(
+                                             '/api/v1/providers/deepseek/clear', '/api/v1/capabilities/refresh'} or re.fullmatch(
                             r'/api/v1/researches/[0-9a-f-]{36}/cpu/'
                             r'(?:binding-predictions/(?:uploads(?:/[0-9a-f-]{36}/(?:parts|cancel))?|imports/[0-9a-f-]{36}/(?:validate|commit)|analysis-jobs(?:/[0-9a-f-]{36}/(?:resume|cancel))?|packages|reviewed-source|alignments(?:/[0-9a-f-]{36}/figures)?|outputs(?:/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/render-recovery)?)|'
                             r'research-agent/runs(?:/[0-9a-f-]{36}/(?:step|pause|resume|revoke))?|'
