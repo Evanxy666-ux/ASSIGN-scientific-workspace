@@ -65,7 +65,8 @@ def snapshot(c,rid,nomination_id):
         if edit.get("artifact_hash"):
             originals.add(edit["artifact_hash"])
     from .cpu_reference_library import source_documents
-    for document in source_documents(c,rid):
+    documents=source_documents(c,rid)
+    for document in documents:
         if document.get("artifact_hash"):originals.add(document["artifact_hash"])
         originals.update(ref["response_sha256"] for ref in document.get("references",[]) if ref.get("response_sha256"))
     returns=records(c,rid,"CPU_FISHING_RETURN")
@@ -134,7 +135,64 @@ def snapshot(c,rid,nomination_id):
     for run in records(c,rid,"M2_PREDICTION_RUN"):
         for h in run.get("artifacts",{}).values():
             if isinstance(h,str) and re.fullmatch(r"[a-f0-9]{64}",h):originals.add(h)
-    return {"schema":SCHEMA,"research_id":str(rid),"target":study["target_accession"],"species":study.get("species"),
+    sources={r["id"]:r for r in records(c,rid,"CPU_SOURCE")}
+    selections=records(c,rid,"CPU_SELECTION")
+    for screen, item in zip(screens,screening):
+        source=sources.get(screen["source_id"])
+        item["filename"]=source["filename"] if source and source["sha256"]==screen["input_hash"] else None
+        eligible={v["identity_hash"] for v in screen["candidates"]}
+        from decimal import Decimal
+        hits=[r for r in screen["rows"] if r.get("identity_hash") in eligible and r.get("status") not in {"INVALID","EXCLUDED"} and
+              r.get("vina") is not None and (screen["threshold"] is None or Decimal(str(r["vina"]))<Decimal(str(screen["threshold"])))]
+        ordered=sorted(hits,key=lambda r:(Decimal(str(r["vina"])),r["ordinal"]))
+        item["top_hits"]=[]
+        seen=set()
+        for hit in ordered:
+            if hit["identity_hash"] not in seen:
+                item["top_hits"].append({k:hit.get(k) for k in ("mol_id","vina","drugclip")})
+                seen.add(hit["identity_hash"])
+            if len(item["top_hits"])==3:break
+    literature=[]
+    for doc in documents:
+        literature.append({"source_sha256":doc.get("artifact_hash"),
+            "leads":[{k:r.get(k) for k in ("name","id","source_id")} for r in doc.get("references",[])],
+            "papers":[{k:p.get(k) for k in ("pmid","doi","title")} for p in doc.get("papers",[])]})
+    experimental=[{k:p.get(k) for k in ("id","pdb_entry","label","experimental_method","resolution","instance")}
+                  for p in poses if p.get("source_type")=="EXPERIMENTAL_COMPLEX"]
+    from . import m2_historical_assets, m3_msa_vault
+    constructs={p["id"]:p for p in records(c,rid,m2_historical_assets.CONSTRUCT)}
+    alignments={a["msa_sha256"]:a for a in records(c,rid,m3_msa_vault.KIND)}
+    registered_runs={r["id"]:r for r in records(c,rid,"M2_PREDICTION_RUN")}
+    for mol in molecules:
+        selection=next((s for s in selections if (s.get("version_id"),s.get("identity_hash"))==
+                       (mol.get("version_id"),mol.get("identity_hash"))),None)
+        if mol["role"]=="PARENT" and selection:mol["selection_reason"]=selection.get("reason")
+        prediction=mol.get("prediction")
+        if not prediction:continue
+        run=registered_runs.get(prediction["run_id"])
+        if not run or run.get("molecule_id")!=mol["id"] or run.get("full_inchikey")!=mol["full_inchikey"]:continue
+        construct=constructs.get(run.get("construct_id"))
+        prediction.update(sequence_sha256=run.get("sequence_sha256"),protocol=run.get("comparison_protocol"),
+                          comparison=(run.get("qualifications") or {}).get("comparison"))
+        if construct and construct.get("sequence_sha256")==prediction["sequence_sha256"]:
+            positions=[p for p in construct.get("canonical_positions",[]) if p is not None]
+            prediction["construct"]={"id":construct["id"],"length":len(construct.get("sequence") or ""),
+                                     "mapped_positions":len(set(positions)),"first":min(positions) if positions else None,
+                                     "last":max(positions) if positions else None}
+        custody=run.get("m3_output_custody") or {}
+        if custody.get("job_id"):
+            plan=c.execute("""SELECT p.frozen_msa_sha256 FROM m3_cloud_boltz_job j JOIN m3_cloud_boltz_plan p
+                              ON p.id=j.plan_id AND p.study_id=j.study_id WHERE j.id=%s AND j.study_id=%s
+                              AND j.molecule_id=%s AND p.construct_id=%s AND p.plan_sha256=%s""",
+                           (custody["job_id"],rid,mol["id"],run.get("construct_id"),custody.get("approved_plan_sha256"))).fetchone()
+            msa=alignments.get(plan["frozen_msa_sha256"]) if plan else None
+            if msa and msa.get("construct_sequence_sha256")==prediction["sequence_sha256"]:
+                blob=get_blob(msa["msa_sha256"])
+                prediction["msa_sha256"]=msa["msa_sha256"]
+                if str(msa.get("format","")).lower().strip(".")=="a3m":
+                    prediction["msa_rows"]=sum(line.startswith(b">") for line in blob.splitlines())
+                originals.add(msa["msa_sha256"])
+    return {"schema":SCHEMA,"render_revision":2,"literature":literature,"experimental_references":experimental,"research_id":str(rid),"target":study["target_accession"],"species":study.get("species"),
         "title":study.get("name") or study["target_accession"],"molecules":molecules,"screens":screening,"contacts":rows,
         "capture":capture,"capture_kind":capture_kind,"projection":projection,"queries":query,"fishing":returns,"figure_fishing":selected_fishing,
         "first_round_poses":sorted(focus),
@@ -174,13 +232,94 @@ def narrative(s,locale):
     title=t(f"{target} 分子筛选、结构预测与实验候选提名",f"Molecular screening, structural prediction and experimental nomination for {target}")
     abstract=t(f"本研究以 {s['species']} {target} 为靶点。冻结的研究记录包含 {n} 个分子条目、{runs} 份与分子身份匹配的标准结构预测和 {len(chosen)} 个实验候选。",f"This study examines {target} in {s['species']}. The frozen evidence includes {n} molecular entries, {runs} identity-matched standard prediction results and {len(chosen)} experimental nominees.")
     abstract+=" "+t("模型预测结果未经实验验证。","These predictions have not been experimentally validated.")
+    absent=t("本快照尚未登记","not yet recorded in this snapshot")
+    def v(x):
+        if x is None or x=="":return absent
+        return f"{x:.7g}" if isinstance(x,float) else str(x)
+    by_id={m["id"]:m for m in s["molecules"]}
+    parents=[m for m in s["molecules"] if m["role"]=="PARENT"]
+    refs={p["id"]:p for p in s.get("experimental_references",[])}
+    leads=[m["name"] for m in s["molecules"] if m["role"]=="REFERENCE"]
+    papers=[]
+    for doc in s.get("literature",[]):
+        for lead in doc["leads"]:
+            ids=[str(x) for x in (lead.get("name"),lead.get("id") or lead.get("source_id")) if x]
+            if ids:leads.append(" ".join(dict.fromkeys(ids)))
+        for paper in doc["papers"]:
+            terms=[paper.get("title"),"PMID "+str(paper["pmid"]) if paper.get("pmid") else None,
+                   "DOI "+str(paper["doi"]) if paper.get("doi") else None]
+            if any(terms):papers.append(" · ".join(str(x) for x in terms if x))
+    sources=[t("已登记文献先导物","Registered literature leads")+" — "+(", ".join(dict.fromkeys(leads)) or absent)+".",
+             t("研究层文献","Study literature")+" — "+(" / ".join(list(dict.fromkeys(papers))[:5]) or absent)+"."]
+    if not refs:sources.append(t("实验复合物","Experimental structure")+" — "+absent+".")
+    for ref in refs.values():
+        sources.append(f"PDB {v(ref.get('pdb_entry'))} ({v(ref.get('experimental_method'))}), "+
+                       t("分辨率","resolution")+f" {v(ref.get('resolution'))} Å, "+
+                       t("沉积配体","deposited ligand")+f" {v((ref.get('instance') or {}).get('ccd'))}.")
+    screening=[]
+    for screen in s["screens"][:1]:
+        rule=f"Vina < {screen['threshold']}" if screen["threshold"] is not None else t("无 Vina 阈值","no Vina threshold")
+        screening.append(t(f"输入 {v(screen.get('filename'))} 共 {screen['row_count']} 行。按 {rule} 筛选后，{screen['hit_count']} 行命中，{screen['unique_count']} 个化学身份符合条件。",
+                           f"{v(screen.get('filename'))} contained {screen['row_count']} rows. Applying {rule} yielded {screen['hit_count']} hits and {screen['unique_count']} eligible chemical identities."))
+        hits=[f"{h['mol_id']} (Vina {v(h.get('vina'))}, DrugCLIP {v(h.get('drugclip'))})" for h in screen.get("top_hits",[])]
+        screening.append(t("按 Vina 从低到高排序的合格分子","Eligible hits ranked by ascending Vina")+" — "+(", ".join(hits) or absent)+".")
+    first=[]
+    for m in parents:
+        p=m.get("prediction") or {}; co=m["contacts"].get("HEAVY_ATOM_DISTANCE") or {}; c=p.get("construct") or {}
+        first.append(f"{m['name']} · Predicted IC50-like {v(p.get('predicted_ic50_like_nm'))} nM, P(binder) {v(p.get('binder_probability'))}, Seed {v(p.get('seed'))}.")
+        first.append(t("构建体长度","Construct length")+f" {v(c.get('length'))} aa, "+t("标准序列映射","canonical mapping")+
+                     f" {v(c.get('mapped_positions'))} ({v(c.get('first'))}–{v(c.get('last'))}), MSA SHA-256 {v(p.get('msa_sha256'))}, "+
+                     t("比对行数","alignment rows")+f" {v(p.get('msa_rows'))}.")
+        ref=refs.get(co.get("reference_pose_id"),{})
+        first.append(t("与实验结构的 4.0 Å 接触 Jaccard","Experimental-reference 4.0 Å contact Jaccard")+
+                     f" {v(co.get('reference_jaccard'))} (PDB {v(ref.get('pdb_entry'))}).")
+    if not parents:first.append(absent+".")
+    first.append(t("模型给出结构和 IC50-like 的预测值。缺失坐标在接触分析中记为未知。",
+                   "The model predicts structures and IC50-like values. Missing coordinates remain unknown in contact analysis."))
+    returned=s.get("figure_fishing") or {}
+    query=next((q for q in s.get("queries",[]) if q.get("id")==returned.get("handoff_id")),{})
+    fishing=[t("查询分子","Query molecule")+f" {v(query.get('mol_id'))}, InChIKey {v(query.get('full_inchikey'))}, SDF SHA-256 {v(query.get('sdf_sha256'))}."]
+    pockets=sorted((r for r in returned.get("records",[]) if r.get("score") is not None),
+                   key=lambda r:(-float(r["score"]),r.get("ordinal",0)))[:3]
+    fishing.append(t("按得分排序的前三个口袋","Three highest-scoring returned pockets")+" — "+
+                   (", ".join(f"{r['model_pocket_identifier']} ({v(r['score'])})" for r in pockets) or absent)+".")
+    fishing.append(f"{v(returned.get('row_count'))} "+t("行返回记录","returned rows")+". TARGET_HYPOTHESES_ONLY"+
+                   (" · WORKFLOW_FIXTURE · "+MARK if fixture else "")+".")
+    edits=[]
+    for parent in parents:
+        edits.append(t("选定母体","Selected parent")+f" {parent['name']}. "+t("选择依据","Selection rationale")+
+                     f" — {v(parent.get('selection_reason'))}.")
+        children=[m for m in s["molecules"] if m.get("parent_id")==parent["id"] and m["role"]=="DERIVATIVE"]
+        if not children:edits.append(t("经身份核验的衍生物","Identity-verified derivatives")+" — "+absent+".")
+        for m in children:
+            name=m["name"]
+            edits.append(f"{parent['name']} → {name} ({v(m.get('edit_origin'))}). "+t("登记操作","Registered edit")+f" — {v(m.get('edit_summary'))}.")
+            pr=parent.get("prediction") or {}; ch=m.get("prediction") or {}; co=m["contacts"].get("HEAVY_ATOM_DISTANCE") or {}
+            edits.append(f"Predicted IC50-like {v(pr.get('predicted_ic50_like_nm'))} → {v(ch.get('predicted_ic50_like_nm'))} nM. "+
+                         f"P(binder) {v(pr.get('binder_probability'))} → {v(ch.get('binder_probability'))}.")
+            ref=refs.get(co.get("reference_pose_id"),{}); retention=co.get("parent_retention")
+            edits.append(f"{name} · PDB {v(ref.get('pdb_entry'))}, 4.0 Å Jaccard {v(co.get('reference_jaccard'))}, "+
+                         t("母体接触保留率","parent contact retention")+f" {v(None if retention is None else retention*100)}%.")
+            for prop in ("QED","MW","cLogP"):
+                pv,cv=parent["properties"].get(prop),m["properties"].get(prop)
+                edits.append(f"{prop} {v(pv)} → {v(cv)}"+(f" (Δ {v(cv-pv)})." if isinstance(pv,(float,int)) and isinstance(cv,(float,int)) else "."))
+            for endpoint in sorted(nominations.ENDPOINTS):
+                a=parent["admet"].get(endpoint,{}); d=m["admet"].get(endpoint,{})
+                av,dv=a.get("value"),d.get("value")
+                comparable=isinstance(av,(float,int)) and isinstance(dv,(float,int)) and a.get("units")==d.get("units")
+                edits.append(f"{endpoint} {v(av)} → {v(dv)} {d.get('units') or ''}"+(f" (Δ {v(dv-av)})." if comparable else "."))
+    named=[by_id[i]["name"] for i in chosen if i in by_id]
+    selected=t("实验候选","Experimental nominees")+" — "+(", ".join(named) or absent)+". "
+    selected+=t("优先验证候选","Primary experimental nominee")+" — "+v(by_id.get(nom.get("primary_lead_id"),{}).get("name"))+". "
+    selected+=t("提名依据","Nomination rationale")+" — "+v(nom.get("rationale"))+". SHA-256 "+v(nom.get("nomination_sha256"))+". "
+    selected+=t("这些分子仍需实验验证。","These candidates require experimental validation.")
     sections=[
-      (t("研究问题与证据来源","Research question and sources"),t("结合初筛分子、已登记的文献先导物和来源可核查的结构，以排序后续实验。文献参考物与实际沉积配体分别登记。","Screened molecules, registered literature leads and deposited structures inform prioritization. Literature controls and deposited ligands are recorded separately.")),
-      (t("虚拟筛选与化学身份","Screening and chemical identity"),t(f"研究保存了 {len(s['screens'])} 个筛选版本。按版本保留输入、严格 Vina 阈值、立体化学状态和原件哈希。图 1 展示最近版本的输入与分布。",f"{len(s['screens'])} screening versions retain the input digest, strict Vina threshold and stereochemical QC. Figure 1 summarizes the latest version.")),
-      (t("标准结构预测与实验参考","Structural prediction and experimental reference"),t("Boltz-2 结果按化学身份、运行及样本登记。Predicted IC50-like 是模型推断量。Jaccard 仅比较共同可观测位置；缺失坐标按未知处理。","Boltz-2 results are registered by chemical identity, run and sample. Predicted IC50-like is model-derived. Jaccard uses jointly observable positions. Missing coordinates remain unknown.")),
-      (t("靶点反钓与选择性假设","Target fishing and selectivity hypotheses"),t(f"研究中登记了 {len(s['queries'])} 次查询交接和 {len(s['fishing'])} 份返回。口袋命中及 UniProt 提示用作待验证的靶点假设。",f"The study records {len(s['queries'])} query handoffs and {len(s['fishing'])} returns. Pocket matches and UniProt hints provide target hypotheses for follow-up.")+(" WORKFLOW_FIXTURE · "+MARK if fixture else " TARGET_HYPOTHESES_ONLY")),
-      (t("母体改构、二轮预测与 ADMET","Chemical editing, second-round prediction and ADMET"),t("逐分子对照可读谱系、模型预测和 ADMET-AI 端点。母体接触保留率按共同可观测范围中的母体接触数归一化。","Readable lineage links each derivative to its prediction and ADMET-AI endpoints. Parent retention uses the number of parental contacts within jointly observable coverage.")),
-      (t("实验提名、局限与复现","Experimental nominations, limitations and reproducibility"),(nom.get("rationale") or t("本快照尚无保存的实验提名。","No experimental nomination is registered in this snapshot."))+" "+t("实验优先级供后续验证。原件和导出哈希保存在证据包中。","Nominations prioritize experimental validation. Source and export digests are recorded in the evidence archive."))]
+        (t("研究问题与证据来源","Research question and sources")," ".join(sources)),
+        (t("虚拟筛选与化学身份","Screening and chemical identity")," ".join(screening) or absent),
+        (t("标准结构预测与实验参考","Structural prediction and experimental reference")," ".join(first)),
+        (t("靶点反钓与选择性假设","Target fishing and selectivity hypotheses")," ".join(fishing)),
+        (t("母体改构、二轮预测与 ADMET","Chemical editing, second-round prediction and ADMET")," ".join(edits) or absent),
+        (t("实验提名、局限与复现","Experimental nominations, limitations and reproducibility"),selected)]
     return {"title":title,"abstract":abstract,"sections":[{"title":a,"text":b} for a,b in sections],"table":table(s),
             "boundary":"Predicted IC50-like · TARGET_HYPOTHESES_ONLY · NOMINATED_FOR_EXPERIMENTAL_VALIDATION_ONLY"}
 

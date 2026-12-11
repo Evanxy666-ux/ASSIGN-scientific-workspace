@@ -207,22 +207,12 @@ function Workspace({base,study,t,registryRevision,runs}:Props){
   const [show,setShow]=useBindingPreference(study,'bpMode','overlay');
   const [leftId,pickLeft]=useBindingPreference(study,'bpLeftPose',''),[rightId,pickRight]=useBindingPreference(study,'bpRightPose','');
   const [editIds,setIds]=useState<string[]|null>(null),[editAnchor,setAnchor]=useState(''),[region,setRegion]=useState(''),[newMode,setNewMode]=useState('GLOBAL');
-  const [fullSide,setFullSide]=useState('');
-  const [full,setFull]=useState(false),[expandedSide,expandSide]=useState('');
-  const [immersiveSide,setImmersiveSide]=useState('');
-  const screen=useViewerFullscreen();
-  useEffect(()=>{const esc=(event:KeyboardEvent)=>{if(event.key==='Escape')setImmersiveSide('');};window.addEventListener('keydown',esc);return()=>window.removeEventListener('keydown',esc);},[]);
-  const work=useRef<HTMLElement>(null),draft=useRef<HTMLDetailsElement>(null);
+  const [expandedSide,expandSide]=useState('');
+  const screen=useViewerFullscreen(),leftScreen=useViewerFullscreen(),rightScreen=useViewerFullscreen();
+  const sideScreens={left:leftScreen,right:rightScreen};
+  const draft=useRef<HTMLDetailsElement>(null);
   const mounted=useRef(true);
   useEffect(()=>{mounted.current=true;return ()=>{mounted.current=false;};},[]);
-  useEffect(()=>{
-    const changed=()=>{
-      const element=document.fullscreenElement;
-      setFull(element===work.current);
-      setFullSide(element instanceof HTMLElement&&work.current?.contains(element)?element.dataset.viewerSide||'':'');
-    };
-    document.addEventListener('fullscreenchange',changed);return ()=>document.removeEventListener('fullscreenchange',changed);
-  },[]);
   useEffect(()=>{
     const ctl=new AbortController();
     void get<AlignmentInputs>(root+'/alignment-inputs',ctl.signal)
@@ -275,9 +265,6 @@ function Workspace({base,study,t,registryRevision,runs}:Props){
     pickPose(p.id);pickMember(p.molecule_id||'');pickLeft(p.id);setIds(null);setAnchor('');setRegion('');
     if(second?.id===p.id)pickRight(left?.id!==p.id?left?.id||'':'');
   }
-  async function fullscreen(){
-    await screen.toggle();
-  }
   const executionNotice=alignmentRestriction(data?.alignment_execution,newMode,selectedIds,anchor,region,t);
   async function compute(){
     const notice=alignmentRestriction(data?.alignment_execution,newMode,selectedIds,anchor,region,t);
@@ -303,29 +290,25 @@ function Workspace({base,study,t,registryRevision,runs}:Props){
   }
   const poseLabel=(p:Pose)=>p.label+(p.seed!=null?' · Seed '+p.seed:'');
   const option=(p:Pose)=><option value={p.id} key={p.id}>{poseLabel(p)}</option>;
-  const independent=(p:Pose|undefined,side:'left'|'right')=>p&&<section key={side} data-viewer-side={side} className={'bp-independent'+(immersiveSide===side?' mol-immersive':'')}>
+  const independent=(p:Pose|undefined,side:'left'|'right')=>p&&<section ref={sideScreens[side].node} key={side} data-viewer-side={side} className={'bp-independent'+(sideScreens[side].fallback?' mol-immersive':'')}>
     <div className="bp-side-head"><label>{side==='left'?t('左侧','Left'):t('右侧','Right')} <select value={p.id} onChange={e=>{
       const id=e.target.value;if(side==='left'){switchPose(byId(id));}else{if(id===left?.id)switchPose(second);pickRight(id);}
     }}>{available.map(option)}</select></label><button type="button" aria-pressed={expandedSide===side} onClick={()=>expandSide(expandedSide===side?'':side)}>{expandedSide===side?t('恢复并排','Restore pair'):t('单侧放大','Expand view')}</button>
-      <button type="button" aria-pressed={fullSide===side||immersiveSide===side} onClick={async e=>{
-        if(immersiveSide===side){setImmersiveSide('');return;}
-        const pane=e.currentTarget.closest<HTMLElement>('[data-viewer-side]');
-        try{if(pane&&document.fullscreenElement===pane)await document.exitFullscreen();else await pane?.requestFullscreen();}
-        catch{setImmersiveSide(side);}
-      }}>{fullSide===side||immersiveSide===side?t('退出全屏','Exit fullscreen'):t('单侧全屏','Fullscreen view')}</button></div>
+      <button type="button" aria-pressed={sideScreens[side].active} onClick={()=>void sideScreens[side].toggle()}>
+        {sideScreens[side].active?t('退出全屏','Exit fullscreen'):t('单侧全屏','Fullscreen view')}</button></div>
     {p.source_type==='M2_STANDARD_BOLTZ'&&!p.native_view_scope?<p role="status">{t('尚未取得此构象的受体和配体显示范围。','Reviewed receptor and ligand scope unavailable.')}</p>:
     <CoordinateView t={t} auto compact externalDownload cameraKey={study+'/'+side+'/'+p.id+'/'+p.source_sha256}
       path={base+'/poses/'+p.id+'/'+(p.native_view_scope?'coordinates':'structure')} expected={p.scope_sha256} nativeScope={p.native_view_scope}
       evidence={{label:p.label,pose:p.id,research:study}} coordinates={!p.native_view_scope&&p.format==='mmcif'?{path:base+'/poses/'+p.id+'/coordinates',sha:p.source_sha256}:undefined}/>}
     <a download href={'/api/v1'+base+'/poses/'+p.id+'/'+(p.format==='mmcif'?'coordinates':'structure')}>{t('下载原始结构','Download original structure')}</a>
   </section>;
-  return <section className={'bp-structure'+(screen.fallback?' mol-immersive':'')} ref={n=>{work.current=n;screen.node.current=n;}} aria-label={t('三维结构工作区','3D structure workspace')} data-testid="binding-structure">
+  return <section className={'bp-structure'+(screen.fallback?' mol-immersive':'')} ref={screen.node} aria-label={t('三维结构工作区','3D structure workspace')} data-testid="binding-structure">
     <div className="bp-stage-tools">
       <label>{t('显示','Display')} <select aria-label={t('显示','Display')} value={show} onChange={e=>{setShow(e.target.value);expandSide('');}}><option value="overlay">{t('共同坐标系','Shared coordinate frame')}</option><option value="separate">{t('独立并排','Independent views')}</option></select></label>
       <label>{t('已保存的坐标系','Saved frames')} <select aria-label={t('已保存的坐标系','Saved frames')} value={frame?frame.id+'|'+mode:''} onChange={e=>{const [id,fit]=e.target.value.split('|');chooseFrame(id,fit);}}>
         {!frame&&<option value="">{t('尚无匹配框架','No matching saved frame')}</option>}
         {savedFrameOptions(compatible).map(option=><option value={option.value} key={option.value}>{option.label}</option>)}</select></label>
-      <button type="button" className="bp-fullscreen" aria-pressed={full||screen.active} onClick={()=>void fullscreen()}>{full||screen.active?t('退出全屏','Exit fullscreen'):t('全屏','Fullscreen')}</button>
+      <button type="button" className="bp-fullscreen" aria-pressed={screen.active} onClick={()=>void screen.toggle()}>{screen.active?t('退出全屏','Exit fullscreen'):t('全屏','Fullscreen')}</button>
     </div>
     {error&&<p role="alert">{error} <button onClick={()=>reload(v=>v+1)}>{t('重试','Retry')}</button></p>}
     {!data&&!error&&<p role="status">{t('正在读取结构','Loading structures')}</p>}

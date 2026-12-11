@@ -14,6 +14,7 @@ type Pair={id:string;method:string;threshold:number|null;left_pose:string;right_
 type Spatial={left:string;right:string;centroid_distance_angstrom:number|null;mapped_rmsd_angstrom:number|null;occupancy:Record<string,{value:number|null;status:string}>};
 type OptView={research_id:string;snapshot_id:string|null;snapshots:{id:string;snapshot_sha256:string}[];
   molecules:Profile[];edges:Edge[];evidence:Property[];runs:PredictionRun[];summaries:SeedSummary[];pairs:Pair[];
+  reference_pairs?:{id:string;target_pose_id:string;reference_pose_id:string;reference_label:string|null;jaccard:number|null}[];
   frames:{id:string;mode:string;spatial_metrics:Spatial[]}[]};
 const one=<T,>(xs:T[])=>xs.length===1?xs[0]:undefined;
 const number=(x:string|number|undefined)=>typeof x==='number'?metricValue(x):x||'—';
@@ -22,6 +23,7 @@ function Side({name,role,profile,sum,run,t}:{name:string;role:string;profile?:Pr
     <div className={css.primaryMetric}><b>{metricValue(sum?.median_ic50_like_nm)}</b> nM <small>{t('预测 IC50-like','Predicted IC50-like')} · {seedEstimateLabel(sum,t)}</small></div>
     {profile?.svg?<img className={css.structure} src={'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(profile.svg)} alt={name+' · 2D'}/>:<p>{t('暂无已保存的结构图。','No stored structure depiction.')}</p>}
     <dl className={css.details}><div><dt>{t('选中 Seed 的预测浓度','Selected-seed prediction')} (nM)</dt><dd>{metricValue(run?.concentration)}</dd></div>
+      <div><dt>P(binder)</dt><dd>{metricValue(run?.probability)}</dd></div>
       <div><dt>{t('选中构象','Selected pose')} · iPTM</dt><dd>{metricValue(run?.iptm)}</dd></div></dl></article>;
 }
 export function BindingOptimization({base,study,t,en}:ViewProps){
@@ -52,6 +54,8 @@ export function BindingOptimization({base,study,t,en}:ViewProps){
   const pairMatch=(l:string,r:string)=>(l===pRun?.pose_id&&r===cRun?.pose_id)||(r===pRun?.pose_id&&l===cRun?.pose_id);
   const pair=one(data.pairs.filter(v=>pairMatch(v.left_pose,v.right_pose)&&v.method===method&&v.threshold===(method==='HEAVY_ATOM_DISTANCE'?Number(threshold):null)));
   const change=pair?.parent_change?.parent===pRun?.pose_id&&pair?.parent_change?.derivative===cRun?.pose_id?pair?.parent_change:null;
+  const refs=(data.reference_pairs||[]).filter(item=>item.target_pose_id===pRun?.pose_id||item.target_pose_id===cRun?.pose_id);
+  const refIds=Array.from(new Set(refs.map(item=>item.reference_pose_id)));
   const frames=data.frames.filter(v=>v.spatial_metrics.some(m=>pairMatch(m.left,m.right)));
   const frame=frameId?frames.find(v=>v.id===frameId):frames.find(v=>v.mode==='GLOBAL')??frames[0];
   const spatial=frame&&one(frame.spatial_metrics.filter(v=>pairMatch(v.left,v.right)));
@@ -77,6 +81,12 @@ export function BindingOptimization({base,study,t,en}:ViewProps){
       <div><dt>{t('配体中心距离','Ligand centroid distance')} (Å)</dt><dd>{metricValue(spatial?.centroid_distance_angstrom)}</dd></div>
       <div><dt>MW (Da) · {t('母体 → 衍生物','Parent → derivative')}</dt><dd>{number(physic(edge.parent_id,'MW')??pr?.descriptors?.MW)} → {number(physic(edge.child_id,'MW')??ch?.descriptors?.MW)}</dd></div>
       <div><dt>QED · {t('母体 → 衍生物','Parent → derivative')}</dt><dd>{number(physic(edge.parent_id,'QED')??pr?.descriptors?.QED)} → {number(physic(edge.child_id,'QED')??ch?.descriptors?.QED)}</dd></div></dl>
+    {refIds.map(id=>{
+      const group=refs.filter(item=>item.reference_pose_id===id);
+      const left=one(group.filter(item=>item.target_pose_id===pRun?.pose_id));
+      const right=one(group.filter(item=>item.target_pose_id===cRun?.pose_id));
+      return <p key={id}>{t('同一实验参考','Shared experimental reference')} {group[0].reference_label||id} · 4.0 Å Jaccard · {edge.parent} {metricValue(left?.jaccard)} → {edge.child} {metricValue(right?.jaccard)}</p>;
+    })}
     <details><summary>{t('原子编辑与接触变化','Atom edits and contact changes')}</summary><ul>{edge.operations.map((op,i)=><li key={i}><code>{Array.isArray(op)?op.join(' · '):JSON.stringify(op)}</code></li>)}</ul>
       <dl className={css.details}>{([[t('共有','Shared'),change?.shared],[t('新增','Gained'),change?.gained],[t('丢失','Lost'),change?.lost]] as [string,number[]|undefined][]).map(([label,v])=><div key={label}><dt>{label}</dt><dd>{v?v.join(', ')||'∅':'—'}</dd></div>)}</dl></details>
     <details><summary>{t('已有 ADMET 与科研来源','Saved ADMET and provenance')}</summary>

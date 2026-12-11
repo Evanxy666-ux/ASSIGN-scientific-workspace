@@ -1,7 +1,7 @@
 'use client';
 import {useEffect,useState,useSyncExternalStore} from 'react';
 import {usePathname,useSearchParams} from 'next/navigation';
-import {get,post} from './api-client';
+import {ApiError,get,post} from './api-client';
 
 export const scopeKeys=['source','version','candidate','parent','derivative','reference','construct','pose'] as const;
 export type ScopeKey=typeof scopeKeys[number];
@@ -41,17 +41,28 @@ export function useScopedSelection(study:string,base:string,search:string){
   const [state,setState]=useState<{key:string;issue:string}>({key:'',issue:''});
   const key=base+'?'+signature;
   useEffect(()=>{
-    let live=true;
-    const suffix=signature?'?'+signature:'';
-    get<Checked>(base+'/context'+suffix).then(rec=>{
-      if(!live)return;
-      if(rec.research_id!==study||rec.invalid.length){setState({key,issue:'INVALID_RESEARCH_CONTEXT'});return;}
-      if(!signature&&Object.keys(rec.selection||{}).some(k=>Boolean(rec.selection[k as ScopeKey]))){
-        updateLocation(rec.selection,true);
+    const ctl=new AbortController(),path=base+'/context'+(signature?'?'+signature:'');
+    async function verify(){
+      for(let attempt=0;attempt<2;attempt++){
+        try{
+          const rec=await get<Checked>(path,ctl.signal);
+          if(ctl.signal.aborted)return;
+          if(rec.research_id!==study || rec.invalid.length){
+            setState({key,issue:'INVALID_RESEARCH_CONTEXT'});return;
+          }
+          if(!signature && Object.values(rec.selection||{}).some(Boolean))updateLocation(rec.selection,true);
+          setState({key,issue:''});return;
+        }catch(error){
+          if(ctl.signal.aborted)return;
+          const transient=error instanceof TypeError || error instanceof DOMException && error.name==='AbortError' ||
+            error instanceof ApiError && (error.status>=500 || error.status===408 || error.status===429);
+          if(attempt===0 && transient)continue;
+          setState({key,issue:'CONTEXT_UNAVAILABLE'});return;
+        }
       }
-      setState({key,issue:''});
-    }).catch(()=>{if(live)setState({key,issue:'CONTEXT_UNAVAILABLE'});});
-    return ()=>{live=false;};
+    }
+    void verify();
+    return ()=>ctl.abort();
   },[base,study,signature,key]);
   return {ready:state.key===key,issue:state.key===key?state.issue:''};
 }

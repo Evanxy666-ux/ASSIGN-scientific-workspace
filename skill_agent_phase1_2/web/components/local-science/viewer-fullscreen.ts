@@ -1,21 +1,51 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
+import {enterNativeFullscreen} from '../../lib/native-fullscreen';
 
 export function useViewerFullscreen(resize?:()=>void){
-  const node=useRef<HTMLElement|null>(null),[active,setActive]=useState(false),[fallback,setFallback]=useState(false);
-  const update=useRef(resize);update.current=resize;
+  const node=useRef<HTMLElement|null>(null);
+  const [active,setActive]=useState(false),[fallback,setFallback]=useState(false);
+  const wanted=useRef(false),native=useRef(false),request=useRef(0);
+  const update=useRef(resize);
+  update.current=resize;
   useEffect(()=>{
-    const fit=()=>requestAnimationFrame(()=>{update.current?.();window.dispatchEvent(new Event('resize'));});
-    const changed=()=>{setActive(document.fullscreenElement===node.current||fallback);fit();};
-    const key=(e:KeyboardEvent)=>{if(e.key==='Escape'&&fallback){setFallback(false);setActive(false);fit();}};
-    changed();document.addEventListener('fullscreenchange',changed);window.addEventListener('keydown',key);
-    return ()=>{document.removeEventListener('fullscreenchange',changed);window.removeEventListener('keydown',key);};
-  },[fallback]);
+    const changed=()=>{
+      if(node.current && document.fullscreenElement===node.current){
+        if(!wanted.current){void document.exitFullscreen().catch(()=>{});return;}
+        native.current=true;
+        setFallback(false);setActive(true);
+      }else if(native.current){
+        native.current=false;wanted.current=false;
+        setActive(false);setFallback(false);
+      }
+    };
+    const key=(e:KeyboardEvent)=>{
+      if(e.key==='Escape' && wanted.current){
+        wanted.current=false;request.current++;setFallback(false);setActive(false);
+        if(node.current && document.fullscreenElement===node.current)void document.exitFullscreen().catch(()=>{});
+      }
+    };
+    document.addEventListener('fullscreenchange',changed);window.addEventListener('keydown',key);
+    return ()=>{request.current++;wanted.current=false;document.removeEventListener('fullscreenchange',changed);window.removeEventListener('keydown',key);};
+  },[]);
+  useEffect(()=>{
+    const frame=requestAnimationFrame(()=>{update.current?.();window.dispatchEvent(new Event('resize'));});
+    return ()=>cancelAnimationFrame(frame);
+  },[active,fallback]);
   async function toggle(){
-    if(fallback){setFallback(false);setActive(false);return;}
-    if(document.fullscreenElement===node.current){await document.exitFullscreen();return;}
-    if(!node.current)return;
-    try{await node.current.requestFullscreen();}catch{setFallback(true);setActive(true);}
+    const target=node.current;
+    if(!target)return;
+    const id=++request.current;
+    if(wanted.current || document.fullscreenElement===target){
+      wanted.current=false;setFallback(false);setActive(false);
+      if(document.fullscreenElement===target)await document.exitFullscreen().catch(()=>{});
+      return;
+    }
+    wanted.current=true;
+    const entered=await enterNativeFullscreen(target,document);
+    if(request.current!==id || node.current!==target)return;
+    native.current=entered && document.fullscreenElement===target;
+    setFallback(!native.current);setActive(true);
   }
   return {node,active,fallback,toggle};
 }

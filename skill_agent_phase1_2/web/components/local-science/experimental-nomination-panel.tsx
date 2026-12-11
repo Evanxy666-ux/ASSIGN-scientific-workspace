@@ -15,9 +15,28 @@ export function ExperimentalNominationPanel({base,study,en,t}:{base:string;study
   const [rows,setRows]=useState<MolecularRow[]>([]),[ids,setIds]=useState<string[]>([]),[primary,setPrimary]=useState(''),[history,setHistory]=useState<History[]>([]),[reason,setReason]=useState('');
   const [sort,setSort]=useState('ic50'),[error,setError]=useState(''),[busy,setBusy]=useState(false),[loaded,setLoaded]=useState(false);
   const endpoint=base+'/nominations';
-  useEffect(()=>{const ctl=new AbortController();setIds([]);setPrimary('');setReason('');setHistory([]);setRows([]);setError('');setLoaded(false);
-    get<{molecules:MolecularRow[];history:History[]}>(endpoint,ctl.signal).then(m=>{if(!ctl.signal.aborted){setRows(m.molecules);setHistory(m.history);setLoaded(true);}}).catch(e=>{if(!ctl.signal.aborted)setError(explain(e,en));});
-    return ()=>ctl.abort();},[endpoint,en]);
+  useEffect(()=>{
+    setIds([]);setPrimary('');setReason('');setHistory([]);setRows([]);setError('');setLoaded(false);
+  },[endpoint]);
+  useEffect(()=>{
+    let request:AbortController|undefined;
+    const refresh=()=>{
+      request?.abort();
+      const ctl=new AbortController();
+      request=ctl;
+      get<{molecules:MolecularRow[];history:History[]}>(endpoint,ctl.signal).then(m=>{
+        if(ctl.signal.aborted)return;
+        const eligible=new Set(m.molecules.filter(row=>!row.readonly).map(row=>row.id));
+        setRows(m.molecules);setHistory(m.history);setLoaded(true);setError('');
+        setIds(previous=>previous.filter(id=>eligible.has(id)));
+        setPrimary(previous=>eligible.has(previous)?previous:'');
+      }).catch(error=>{if(!ctl.signal.aborted)setError(explain(error,en));});
+    };
+    const changed=(event:Event)=>{if((event as CustomEvent<string>).detail===study)refresh();};
+    window.addEventListener('assign-study-updated',changed);
+    refresh();
+    return ()=>{request?.abort();window.removeEventListener('assign-study-updated',changed);};
+  },[endpoint,en,study]);
   function value(r:MolecularRow){const contact=r.contacts.HEAVY_ATOM_DISTANCE;
     if(sort==='ic50')return r.prediction?.predicted_ic50_like_nm;
     if(sort==='retention')return contact?.parent_retention;
