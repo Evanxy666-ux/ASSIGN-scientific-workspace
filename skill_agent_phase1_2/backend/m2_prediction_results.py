@@ -70,7 +70,10 @@ def _bind(run, study, project, chem, *, specification=None):
                 and specification["full_inchikey"] == key and specification["identity_hash"] == identity["identity_hash"],
                 "NATIVE_PACKAGE_IDENTITY_MISMATCH")
         matches = [m for m in matches if m["id"] == specification["molecule_id"]]
-        require(len(matches) == 1 and matches[0]["role"] == specification["role"], "NATIVE_PACKAGE_ORIGINAL_ROLE_UNAVAILABLE")
+        promoted=(len(matches)==1 and specification["role"]=="CANDIDATE" and matches[0]["role"]=="PARENT"
+                  and str(matches[0]["id"]).startswith("screen:") and matches[0].get("identity_hash")==identity["identity_hash"])
+        require(len(matches)==1 and (matches[0]["role"]==specification["role"] or promoted),"NATIVE_PACKAGE_ORIGINAL_ROLE_UNAVAILABLE")
+        if promoted:matches=[{**matches[0],"role":specification["role"]}]
     if matches and identity:
         compatible = [m for m in matches if m["canonical_isomeric_smiles"] == identity["canonical_isomeric_smiles"]
                       and m.get("identity_hash") == identity["identity_hash"]]

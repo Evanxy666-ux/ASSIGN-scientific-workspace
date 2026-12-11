@@ -379,8 +379,27 @@ def verify_deployment_pin(c, g):
     require(row and row["metadata"]["grant_sha256"] == g["sha256"], "FRESH_DEPLOYMENT_PIN_CHANGED")
 
 
+def multi_study():
+    return os.environ.get("ASSIGN_MULTI_STUDY") == "1" and os.environ.get("ASSIGN_ENFORCE_M2_BENCHMARK_QUOTA") != "1"
+
+
+def for_study(rid):
+    if multi_study():
+        pinned = active(check_time=False)
+        if not pinned or str(rid) != pinned["research_id"]:
+            return None
+    return active()
+
+
+def for_path(path):
+    if not multi_study():
+        return active()
+    match = re.match(r"^/api/v1/researches/([a-fA-F0-9-]{36})(?:/|$)", path)
+    return for_study(match.group(1)) if match else None
+
+
 def current(c, rid, *, result=False):
-    g = active()
+    g = for_study(rid)
     if g:
         require(g["phase"] != "CLOSED" and str(rid) == g["research_id"] and (not result or g["phase"] in {"REVIEWED_RESULT", ANALYSIS_PHASE}))
         verify_deployment_pin(c, g)
@@ -390,12 +409,12 @@ def current(c, rid, *, result=False):
 def idempotency_endpoint(method, path):
     # A cached preview/commit from another grant may never regain execution rights on replay.
     endpoint = method + ":" + path
-    g = active()
+    g = for_path(path)
     return endpoint + "@fresh/" + g["sha256"] if g else endpoint
 
 
 def http_write(path, method):
-    g = active()
+    g = for_path(path)
     if not g:
         return
     prefix = f"/api/v1/researches/{g['research_id']}/cpu/"

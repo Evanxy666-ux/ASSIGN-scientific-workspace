@@ -176,23 +176,24 @@ export async function startViewer(canvas:HTMLCanvasElement, host:HTMLDivElement,
           if(pocket){pocketRef=pocket.ref;await build.representation.addRepresentation(pocket,{type:'ball-and-stick',typeParams:{sizeFactor:0.12},color:'element-symbol',colorParams:{carbonColor:{name:'uniform',params:{value:Color(0x71acaa)}}}});sync();}
         }
       },
-      async png(){
-        check();const shot=plugin.helpers.viewportScreenshot,view=plugin.canvas3d!;
-        if(!shot)throw Error('PNG export unavailable');
-        const camera=view.camera.getSnapshot(),w=view.webgl.gl.drawingBufferWidth,h=view.webgl.gl.drawingBufferHeight;
-        if(!w||!h)throw Error('Empty WebGL viewport');
-        const width=3200,height=2500;
-        const previous=shot.values,crop=shot.behaviors.relativeCrop.value,cropParams=shot.behaviors.cropParams.value;
-        try{
-          shot.behaviors.values.next({...previous,resolution:{name:'custom',params:{width,height}},format:{name:'png',params:{}},transparent:false});
-          shot.behaviors.cropParams.next({...cropParams,auto:false});shot.resetCrop();
-          const uri=await shot.getImageDataUri();check();
-          if(JSON.stringify(camera)!==JSON.stringify(view.camera.getSnapshot()))throw Error('Camera changed during export');
-          return {uri,width,height,camera};
-        }finally{if(!disposed){shot.behaviors.values.next(previous);shot.behaviors.cropParams.next(cropParams);shot.behaviors.relativeCrop.next(crop);}}
-      }
+      png:()=>capturePng(plugin,check,()=>disposed)
     };
   }catch(e){close();throw e;}
+}
+async function capturePng(plugin:PluginContext,check:()=>void,isDisposed:()=>boolean){
+  check();const shot=plugin.helpers.viewportScreenshot,view=plugin.canvas3d!;
+  if(!shot)throw Error('PNG export unavailable');
+  const camera=view.camera.getSnapshot(),w=view.webgl.gl.drawingBufferWidth,h=view.webgl.gl.drawingBufferHeight;
+  if(!w||!h)throw Error('Empty WebGL viewport');
+  const width=3200,height=2500;
+  const previous=shot.values,crop=shot.behaviors.relativeCrop.value,cropParams=shot.behaviors.cropParams.value;
+  try{
+    shot.behaviors.values.next({...previous,resolution:{name:'custom',params:{width,height}},format:{name:'png',params:{}},transparent:false});
+    shot.behaviors.cropParams.next({...cropParams,auto:false});shot.resetCrop();
+    const uri=await shot.getImageDataUri();check();
+    if(JSON.stringify(camera)!==JSON.stringify(view.camera.getSnapshot()))throw Error('Camera changed during export');
+    return {uri,width,height,camera};
+  }finally{if(!isDisposed()){shot.behaviors.values.next(previous);shot.behaviors.cropParams.next(cropParams);shot.behaviors.relativeCrop.next(crop);}}
 }
 /** Show all deposited atomic coordinates. This view makes no reviewed-instance or affinity-pose assertion. */
 export async function startOriginalViewer(canvas:HTMLCanvasElement,host:HTMLDivElement,source:string,label:string,signal:AbortSignal,cameraKey:string){
@@ -213,7 +214,8 @@ export async function startOriginalViewer(canvas:HTMLCanvasElement,host:HTMLDivE
     if(!structure||!structure.elementCount)throw Error('Empty registered coordinates');
     // Retain the entire original model. An unqualified ligand receives no inferred pocket or contact role.
     const polymer=await build.tryCreateComponentStatic(root,'polymer');
-    if(polymer)await build.representation.addRepresentation(polymer,{type:'cartoon',color:'chain-id'});
+    const reps=new Map<Mode|'molecular-surface',string>();
+    if(polymer)reps.set('cartoon',(await build.representation.addRepresentation(polymer,{type:'cartoon',color:'chain-id'})).ref);
     const nonPolymer=await build.tryCreateComponentStatic(root,'non-standard');
     const depositedLigands=await build.tryCreateComponentStatic(root,'ligand');
     for(const part of [nonPolymer,depositedLigands]){
@@ -225,7 +227,20 @@ export async function startOriginalViewer(canvas:HTMLCanvasElement,host:HTMLDivE
       await build.representation.addRepresentation(all,{type:'spacefill',color:'element-symbol'});
     }
     check();plugin.managers.camera.focusLoci(Structure.Loci(structure),{durationMs:0});
-    release=retainCamera(plugin,host,cameraKey);return close;
+    release=retainCamera(plugin,host,cameraKey);
+    const lig=depositedLigands?.obj?.data;
+    return {close,hasLigand:!!lig,resize:()=>plugin.handleResize(),png:()=>capturePng(plugin,check,()=>disposed),
+      focus(v:'whole'|'pocket'|'ligand'){
+        check();plugin.managers.camera.focusLoci(Structure.Loci(v==='whole'||!lig?structure:lig),{durationMs:0,minRadius:v==='pocket'?12:4,extraRadius:v==='pocket'?3:0});
+      },
+      async display(mode:Mode,receptor:boolean,ligand:boolean,surface:boolean){
+        check();
+        if(polymer&&!reps.has(mode))reps.set(mode,(await build.representation.addRepresentation(polymer,{type:mode,color:'chain-id'})).ref);
+        if(polymer&&surface&&!reps.has('molecular-surface'))reps.set('molecular-surface',(await build.representation.addRepresentation(polymer,{type:'molecular-surface',typeParams:{alpha:.17},color:'chain-id'})).ref);
+        check();for(const [type,ref] of reps)setSubtreeVisibility(plugin.state.data,ref,type==='molecular-surface'?!surface||!receptor:type!==mode||!receptor);
+        for(const part of [nonPolymer,depositedLigands])if(part)setSubtreeVisibility(plugin.state.data,part.ref,!ligand);
+      }
+    };
   }catch(error){close();throw error;}
 }
 export type MolRuntime=Awaited<ReturnType<typeof startViewer>>;

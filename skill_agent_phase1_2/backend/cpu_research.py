@@ -58,7 +58,7 @@ class Selection(StrictModel):
 class Edit(StrictModel):
     version_id: UUID
     identity_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
-    rule: Literal["TERMINAL_F_TO_CL", "TERMINAL_CL_TO_F", "ALCOHOL_OH_TO_F"]
+    rule: Literal["TERMINAL_F_TO_CL", "TERMINAL_CL_TO_F", "ALCOHOL_OH_TO_F", "TERMINAL_F_TO_BR", "TERMINAL_CL_TO_BR", "TERMINAL_BR_TO_CL", "TERMINAL_BR_TO_F", "TERMINAL_F_TO_OH", "TERMINAL_CL_TO_OH", "AROMATIC_CH_TO_N"]
     origin: Literal["MANUAL", "RULE"]
     atom_index: int = Field(ge=0, le=1999, strict=True)
 

@@ -1,4 +1,5 @@
 'use client';
+import {ExperimentalNominationPanel} from './experimental-nomination-panel';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {ApiError,explain,get,post} from './api-client';
 import type {Translate} from './science-types';
@@ -188,7 +189,7 @@ export function BindingWorkspace({base,study,t,en}:{base:string;study:string;t:T
     </details></div>}
     {active==='structure'&&<BindingOverlay base={base} study={study} runs={data.predictions.runs} registryRevision={data.predictions.runs.length} t={t} en={en}/>}
     {active==='residues'&&<BindingContacts base={base} study={study} runs={data.predictions.runs} names={names} t={t} en={en} revision={data.predictions.runs.length}/>}
-    {active==='optimization'&&<BindingOptimization {...{base,study,t,en}}/>}
+    {active==='optimization'&&<><BindingOptimization {...{base,study,t,en}}/><ExperimentalNominationPanel {...{base,study,t,en}}/></>}
     {active==='outputs'&&<BindingOutputs {...{base,study,t,en}}/>}
     </div>
   </div>;

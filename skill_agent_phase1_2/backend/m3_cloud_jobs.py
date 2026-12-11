@@ -45,6 +45,28 @@ class PlanInput(StrictModel):
     max_plan_runtime_sec: int = Field(default=10800, ge=60, le=43200)
 
 
+class FullLengthRequest(StrictModel):
+    source: Literal["FASTA", "UNIPROT"]
+    fasta: str | None = Field(default=None, max_length=45000)
+
+
+def full_length_record(study, fasta):
+    try:
+        raw = fasta.encode("ascii")
+    except UnicodeEncodeError:
+        reject("ASCII_FASTA_REQUIRED")
+    lines = fasta.strip().splitlines()
+    accession = study["target_accession"]
+    if not lines or not lines[0].startswith(">") or accession not in re.findall(r"[A-Za-z0-9-]+", lines[0][1:]):
+        reject("FASTA_ACCESSION_MISMATCH")
+    sequence = "".join(line.strip().upper() for line in lines[1:])
+    if not re.fullmatch(r"[ACDEFGHIKLMNPQRSTVWY]{1,20000}", sequence) or not study.get("species"):
+        reject("FULL_LENGTH_SEQUENCE_OR_SPECIES_REQUIRED")
+    return {"accession":accession,"species":study["species"],"sequence":sequence,"type":"full length",
+            "canonical_positions":list(range(1,len(sequence)+1)),
+            "sequence_sha256":hashlib.sha256(sequence.encode()).hexdigest(),"fasta_sha256":put_blob(raw)}
+
+
 class WindowRequest(StrictModel):
     source_construct_id: UUID
     start: int = Field(ge=1, strict=True)
@@ -560,6 +582,38 @@ class CloudWorker:
 
 def router(db):
     api = APIRouter(prefix="/api/v1/researches/{rid}/cpu/m3", route_class=CloudRoute)
+
+    @api.post("/constructs/full-length")
+    def full_length(rid: UUID, body: FullLengthRequest):
+        from .config import PLATFORM_ROOT
+        from .research_management import lookup
+        from .cpu_discoveries import latest_evidence
+        with db.transaction() as conn:
+            study=lookup(conn,rid)
+            discovery=latest_evidence(conn,rid) if body.source=="UNIPROT" else {}
+        fasta=body.fasta
+        if body.source=="UNIPROT":
+            if fasta is not None or not re.fullmatch(r"[A-Z0-9]{6,10}",study["target_accession"]):
+                reject("UNIPROT_CANONICAL_ACCESSION_REQUIRED")
+            accession=study["target_accession"]
+            registered=discovery.get("target") or {}
+            source=registered.get("source_sha256") or ""
+            if registered.get("accession")!=accession or not re.fullmatch("[a-f0-9]{64}",source):
+                reject("REGISTER_UNIPROT_DISCOVERY_OR_UPLOAD_FASTA")
+            root=PLATFORM_ROOT/"m18-public-cache"/hashlib.sha256(str(rid).encode()).hexdigest()
+            try:raw=(root/source).read_bytes()
+            except FileNotFoundError:reject("REGISTER_UNIPROT_DISCOVERY_OR_UPLOAD_FASTA")
+            if hashlib.sha256(raw).hexdigest()!=source:reject("UNIPROT_SOURCE_DIGEST_MISMATCH")
+            target=json.loads(raw)
+            if target.get("primaryAccession")!=accession or target.get("organism",{}).get("scientificName","").casefold()!=(study.get("species") or "").casefold():
+                reject("UNIPROT_SEQUENCE_OR_SPECIES_MISMATCH")
+            fasta=">"+accession+"\n"+target["sequence"]["value"]+"\n"
+        if not fasta:
+            reject("TARGET_FASTA_REQUIRED")
+        record=full_length_record(study,fasta)
+        with db.transaction() as conn:
+            saved,_=m2_packages.ticket(conn,rid,m2_packages.history.CONSTRUCT,digest(record),record)
+            return {k:saved[k] for k in ("id","accession","type","sequence_sha256","fasta_sha256")}
 
     @api.post("/windows")
     def window(rid: UUID, body: WindowRequest):

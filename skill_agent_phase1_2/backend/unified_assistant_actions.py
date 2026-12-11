@@ -172,7 +172,7 @@ def ensure(c,rid,binding,threshold,allow):
         jobs.science.qualify([l,r],threshold)
         from . import m22_validation
         key=digest([jobs.METHOD_VERSION,jobs.science.DISTANCE,l["result_sha256"],r["result_sha256"],threshold,"PAIRWISE"])
-        jobs.check_scope_budget(c,jobs.PAIR,jobs.science.DISTANCE,24)
+        jobs.check_scope_budget(c,jobs.PAIR,jobs.science.DISTANCE,24,rid)
         m22_validation.reserve(c,rid,"contact-comparison",key,{"threshold":1},pair=[l["pose_id"],r["pose_id"]],
                                context={"method":"comparison","threshold":threshold,"poses":[l["pose_id"],r["pose_id"]]})
         lineage={(e["parent_id"],e["child_id"]) for e in jobs.assets.project(c,rid)["lineage"]}

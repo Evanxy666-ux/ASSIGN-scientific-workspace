@@ -38,7 +38,7 @@ METHOD_VERSION = "assign.m2.contact-workflow.v1"
 class Select(StrictModel):
     run_ids: list[UUID] = Field(min_length=1, max_length=12)
     seed: int = Field(default=17, ge=0, le=2147483647, strict=True)
-    pose_ids: list[UUID] | None = Field(default=None, min_length=1, max_length=2)
+    pose_ids: list[UUID] | None = Field(default=None, min_length=1, max_length=4)
     reference_pose_id: UUID | None = None
     methods: list[Literal["HEAVY_ATOM_DISTANCE","PLIP_CHEMICAL"]] | None = Field(default=None, min_length=1, max_length=2)
 
@@ -58,7 +58,7 @@ def cached(c, rid, kind, key):
 
 
 def make_job(c, rid, run_ids, seed):
-    fresh.require(not fresh.active(), "FRESH_EXPLICIT_NATIVE_JOB_REQUIRED")
+    fresh.require(not fresh.for_study(rid), "FRESH_EXPLICIT_NATIVE_JOB_REQUIRED")
     lookup(c, rid)
     ids = sorted({str(value) for value in run_ids})
     if len(ids) != len(run_ids) or len(ids) > 12:
@@ -79,7 +79,7 @@ def make_job(c, rid, run_ids, seed):
 def store_json(c, rid, kind, key, doc, **metadata):
     raw = json.dumps(doc, ensure_ascii=False, sort_keys=True, separators=(",",":"), allow_nan=False).encode()
     sha = put_blob(raw)
-    tag = ("fresh-" if fresh.active() else "") + profile_name()
+    tag = ("fresh-" if fresh.for_study(rid) else "") + profile_name()
     return ticket(c, rid, kind, key, {**metadata, "artifact_hash":sha, "validation_grant":tag})[0]
 
 
@@ -95,8 +95,13 @@ def claim(c, rid, job, pose, method, key):
     c.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("m2:quota/"+method,))
     if cached(c, rid, START, key):
         raise ValueError("START_WITHOUT_QUALIFIED_RESULT")
-    grant = fresh.active()
-    if not grant and profile != "product" and method in (science.DISTANCE, "NEW_PLIP"):
+    grant = fresh.for_study(rid)
+    if not grant and fresh.multi_study():
+        count=c.execute("SELECT count(*) AS n FROM input_batches WHERE research_id=%s AND kind=%s AND metadata->>'method'=%s",
+                        (rid,START,method)).fetchone()["n"]
+        if count >= 256:
+            raise ValueError("M2_VALIDATION_BUDGET_EXHAUSTED")
+    elif not grant and profile != "product" and method in (science.DISTANCE, "NEW_PLIP"):
         count = c.execute("SELECT count(*) AS n FROM input_batches WHERE kind=%s AND metadata->>'method'=%s "
                           "AND metadata->>'profile'=%s", (START, method, profile)).fetchone()["n"]
         if count >= (4 if method == science.DISTANCE else 1):
@@ -130,7 +135,7 @@ def check_resume(grant, event_kind):
 
 def control(c,rid,jid,kind):
     job = owned_job(c, rid, jid)
-    grant = fresh.active()
+    grant = fresh.for_study(rid)
     if grant:
         fresh.select_job(c, rid, job["run_ids"], job["pose_ids"], job.get("reference_pose_id"), job.get("methods"))
     if kind == RESUME and grant and grant["phase"] == fresh.ANALYSIS_PHASE and job.get("workflow_version") == native.VERSION:
@@ -199,7 +204,7 @@ def compare_outputs(db,rid,job,analyses,method,lineage):
                     raise ValueError("CANCELLED")
                 row=cached(c,rid,PAIR,key)
                 if not row:
-                    check_scope_budget(c,PAIR,method,24 if method==science.DISTANCE else 6)
+                    check_scope_budget(c,PAIR,method,24 if method==science.DISTANCE else 6,rid)
                     science.qualify([l, r], threshold)
                     from .m22_validation import reserve
                     reserve(c, rid, "contact-comparison", key, {"threshold" if threshold is not None else "plip_pair": 1},
@@ -217,8 +222,8 @@ def compare_outputs(db,rid,job,analyses,method,lineage):
                 raise ValueError("CANCELLED")
             row=cached(c,rid,GROUP,key)
             if not row:
-                check_scope_budget(c,GROUP,method,1)
-                if os.environ.get("ASSIGN_M22_ACCEPTANCE"):
+                check_scope_budget(c,GROUP,method,1,rid)
+                if os.environ.get("ASSIGN_M22_ACCEPTANCE") and (not fresh.multi_study() or fresh.for_study(rid)):
                     raise ValueError("M22_NEW_GROUP_NOT_AUTHORIZED")
                 doc=science.group(analyses,lineage)
                 row=store_json(c,rid,GROUP,key,doc,job_id=job["id"],method=method,
@@ -227,7 +232,13 @@ def compare_outputs(db,rid,job,analyses,method,lineage):
     return saved,group
 
 
-def check_scope_budget(c,kind,method,maximum):
+def check_scope_budget(c,kind,method,maximum,rid=None):
+    if fresh.multi_study() and rid is not None and not fresh.for_study(rid):
+        used=c.execute("SELECT count(*) AS n FROM input_batches WHERE research_id=%s AND kind=%s AND metadata->>'method'=%s",
+                       (rid,kind,method)).fetchone()["n"]
+        if used >= 512:
+            raise ValueError("M2_VALIDATION_BUDGET_EXHAUSTED")
+        return
     profile=os.environ.get("ASSIGN_M2_VALIDATION_PROFILE","product")
     if not fresh.active() and profile in {"candidate","formal","production"}:
         # Product work uses a separately certified database and bounded jobs.
@@ -256,7 +267,7 @@ def run(db,rid,jid,recovery_id=None):
             return
         with db.transaction() as c:
             job=owned_job(c,rid,jid)
-            grant = fresh.active()
+            grant = fresh.for_study(rid)
             if grant:
                 fresh.select_job(c, rid, job["run_ids"], job["pose_ids"], job.get("reference_pose_id"), job.get("methods"))
             if recovery_id is not None:
@@ -273,6 +284,8 @@ def run(db,rid,jid,recovery_id=None):
             attempt = last.get("metadata",{}).get("id",job["id"])
             poses=[predictions.pose(c,rid,pid) for pid in job["pose_ids"]]
             lineage={(e["parent_id"],e["child_id"]) for e in assets.project(c,rid)["lineage"]}
+            from .cpu_molecule_library import catalog
+            lineage.update((m["parent_id"],m["id"]) for m in catalog(c,rid).values() if m.get("parent_id"))
         if job.get("workflow_version") == native.VERSION:
             stages = native.execute(db, rid, job, poses, lineage)
             with db.transaction() as c:

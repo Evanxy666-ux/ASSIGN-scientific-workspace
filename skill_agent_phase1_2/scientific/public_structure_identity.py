@@ -82,7 +82,7 @@ def verify(sdf, descriptor, atoms):
     return {**result, "coordinate_tolerance_angstrom": 0.015}
 
 
-def verify_deposited_graph(atoms, descriptor, component_atoms, component_bonds):
+def verify_deposited_graph(atoms, descriptor, component_atoms, component_bonds, export_sdf=False):
     """Named archive component bonds and hydrogen counts; heavy positions only from this instance."""
     from rdkit import Chem
     observed = observed_atoms(atoms)
@@ -154,7 +154,10 @@ def verify_deposited_graph(atoms, descriptor, component_atoms, component_bonds):
         bond = mol.GetBondBetweenAtoms(a,b)
         if not bond.HasProp("_CIPCode") or bond.GetProp("_CIPCode") != stereo:
             raise ValueError("DEPOSITED_BOND_STEREO_CONFLICT")
-    return qualified(mol, descriptor, "DEPOSITED_MMCIF_NAMED_GRAPH")
+    result=qualified(mol, descriptor, "DEPOSITED_MMCIF_NAMED_GRAPH")
+    if export_sdf:
+        result["posed_sdf"]=Chem.MolToMolBlock(mol)+"\n$$$$\n"
+    return result
 
 
 def dispatch(job):

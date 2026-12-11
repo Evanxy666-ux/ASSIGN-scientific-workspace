@@ -3,6 +3,7 @@ import base64
 import binascii
 import csv
 import io
+from zipfile import ZipFile, ZIP_DEFLATED
 import json
 import re
 import subprocess
@@ -26,13 +27,14 @@ CONTRACT = "LOCAL_CPU_FISHING_HANDOFF_V1"
 
 class Parent(StrictModel):
     version_id: UUID
+    derivative_id: UUID | None = None
     identity_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
 class ReturnFile(StrictModel):
     filename: str = Field(min_length=1, max_length=180, pattern=r'^[^\\/:*?"<>|\x00-\x1f]+$')
     content_base64: str = Field(min_length=4, max_length=1_333_336)
-    source_kind: Literal["USER_SUPPLIED", "SIMULATED"]
+    source_kind: Literal["USER_SUPPLIED", "WORKFLOW_FIXTURE", "SIMULATED"]
     receipt_base64: str | None = Field(default=None, min_length=4, max_length=21_848)
 
 
@@ -108,13 +110,27 @@ def summary(conn, rid, *, version_id=None, verify_artifacts=False):
 
 
 def prepare(conn, rid, body):
-    parent = current_candidate(conn, rid, body)
+    from .cpu_molecule_library import catalog
+    if body.derivative_id:
+        entry = catalog(conn, rid).get(str(body.derivative_id))
+        if not entry or entry["role"] != "DERIVATIVE" or entry["identity_hash"] != body.identity_hash or entry.get("version_id") != str(body.version_id):
+            raise HTTPException(422, "FISHING_DERIVATIVE_SCOPE_MISMATCH")
+        registry = owned(conn, rid, body.derivative_id, "CPU_DERIVATIVE")
+        parent = {"mol_id":entry["name"], "smiles":entry["smiles"], "identity_hash":body.identity_hash,
+                  "identity":registry["identity"], "input_hash":entry["source"]}
+    else:
+        parent = current_candidate(conn, rid, body)
     chosen = conn.execute("""SELECT id FROM input_batches WHERE research_id=%s AND kind='CPU_SELECTION'
         AND metadata->>'version_id'=%s AND metadata->>'identity_hash'=%s
         ORDER BY created_at,id LIMIT 1""", (rid,str(body.version_id),body.identity_hash)).fetchone()
-    if not chosen:
-        raise HTTPException(409, "FISHING_SELECT_PARENT_FIRST")
-    key = digest([CONTRACT,str(rid),str(body.version_id),body.identity_hash])
+    subject_role = "DERIVATIVE" if body.derivative_id else "PARENT" if chosen else "SCREEN_CANDIDATE"
+    keys = [CONTRACT,str(rid),str(body.version_id),body.identity_hash]
+    if body.derivative_id:
+        keys.append(str(body.derivative_id))
+    elif not chosen:
+        keys.append("SCREEN_CANDIDATE")
+    key = digest(keys)
+    conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (key,))
     existing = conn.execute("SELECT id FROM external_handoffs WHERE research_id=%s AND request_fingerprint=%s",
                             (rid,key)).fetchone()
     if existing:
@@ -122,13 +138,24 @@ def prepare(conn, rid, body):
     matches = conn.execute("""SELECT m.id FROM molecules m JOIN source_chemical_bindings b
         ON m.source_record_id=b.source_record_id WHERE m.batch_id=%s AND b.identity_hash=%s
         AND m.identity_status='REGISTERED_AS_REPRESENTED' AND b.status='REGISTERED'""",
-        (body.version_id,body.identity_hash)).fetchall()
+        (body.derivative_id or body.version_id,body.identity_hash)).fetchall()
+    if body.derivative_id and not matches:
+        sid,mid = new_id(),new_id()
+        conn.execute("INSERT INTO source_records(id,batch_id,ordinal,raw_record) VALUES(%s,%s,0,%s)",
+                     (sid,body.derivative_id,json_value({"derivative_id":str(body.derivative_id),"identity_hash":body.identity_hash})))
+        conn.execute("INSERT INTO source_chemical_bindings(source_record_id,identity_hash,status,detail) VALUES(%s,%s,'REGISTERED',%s)",
+                     (sid,body.identity_hash,json_value({"derivative_id":str(body.derivative_id)})))
+        conn.execute("""INSERT INTO molecules(id,batch_id,source_record_id,external_id,role,smiles,identity_status,identity)
+                        VALUES(%s,%s,%s,%s,'CANDIDATE',%s,'REGISTERED_AS_REPRESENTED',%s)""",
+                     (mid,body.derivative_id,sid,parent["mol_id"],parent["smiles"],json_value(parent["identity"])))
+        matches = [{"id": mid}]
     if len(matches) != 1:
         raise HTTPException(409, "FISHING_PARENT_REGISTRY_MISMATCH")
     hid = new_id()
     receipt = conformer(parent, hid)
     manifest = {"contract": CONTRACT, "research_id": str(rid), "handoff_id": str(hid),
-        "version_id": str(body.version_id), "selection_id": str(chosen["id"]), "identity_hash": body.identity_hash,
+        "version_id": str(body.version_id), "selection_id": str(chosen["id"]) if chosen and not body.derivative_id else None,
+        "subject_role":subject_role, "derivative_id":str(body.derivative_id) if body.derivative_id else None, "identity_hash": body.identity_hash,
         "mol_id": parent["mol_id"], "full_inchikey": receipt["full_inchikey"], "input_sha256": parent["input_hash"],
         "sdf_sha256": receipt["sdf_sha256"], "receipt": receipt, "external_submission": "NOT_VERIFIED"}
     mh = put_blob(canonical_json(manifest).encode())
@@ -201,6 +228,8 @@ def import_return(conn, rid, hid, body):
     else:
         rows = parsed["records"]
         status,issues = binding(rows,receipt,handoff["manifest"],raw_sha)
+        if body.source_kind == "WORKFLOW_FIXTURE" and status != "CONFLICT":
+            status,issues = "WORKFLOW_FIXTURE_BOUND", []
     canonical = conn.execute("SELECT payload FROM external_handoff_results WHERE handoff_id=%s",(hid,)).fetchone()
     if (canonical and body.source_kind == "USER_SUPPLIED" and status == "MATCHED_USER_SUPPLIED"
             and canonical["payload"]["source_sha256"] != raw_sha):
@@ -209,9 +238,9 @@ def import_return(conn, rid, hid, body):
                                  "accession_status")} | {"source_rank": r["raw_record"].get("rank")} for r in rows]
     payload = {"handoff_id": str(hid), "version_id": handoff["manifest"]["version_id"], "filename": body.filename,
         "source_sha256": raw_sha, "receipt_sha256": receipt_sha, "source_kind": body.source_kind,
-        "provenance": "SIMULATED" if body.source_kind == "SIMULATED" else "REPLAYED",
+        "provenance": "REPLAYED" if body.source_kind == "USER_SUPPLIED" else body.source_kind,
         "binding_status": status, "row_count": len(records), "records": records, "issues": issues,
-        "provider_attestation": "NOT_VERIFIED", "scientific_status":"TARGET_HYPOTHESES_ONLY"}
+        "provider_attestation": "NOT_VERIFIED", "scientific_status":"TARGET_HYPOTHESES_ONLY_FIXTURE" if body.source_kind=="WORKFLOW_FIXTURE" else "TARGET_HYPOTHESES_ONLY"}
     attempt,_ = ticket(conn,rid,"CPU_FISHING_RETURN",key,payload)
     accepted = body.source_kind == "USER_SUPPLIED" and status == "MATCHED_USER_SUPPLIED"
     if accepted and not canonical:
@@ -240,7 +269,7 @@ def import_return(conn, rid, hid, body):
 
 def download(raw, filename, mime):
     return Response(raw, media_type=mime, headers={"Content-Disposition":f'attachment; filename="{filename}"',
-                    "Cache-Control":"no-store","X-Content-Type-Options":"nosniff"})
+                    "Cache-Control":"no-store","X-Content-Type-Options":"nosniff","X-Content-SHA256":sha(raw)})
 
 
 def router(db, mutate):
@@ -256,6 +285,23 @@ def router(db, mutate):
     @api.post("")
     async def create(rid:UUID, body:Parent, request:Request):
         return await mutate(request,lambda c:prepare(c,rid,body))
+
+    @api.get("/subjects")
+    def subjects(rid:UUID):
+        from .cpu_molecule_library import catalog
+        with db.transaction() as conn:
+            return [item for item in catalog(conn,rid).values() if item["role"] in {"CANDIDATE","PARENT","DERIVATIVE"}
+                    and item["grade"] in {"A","C"} and item.get("version_id") and item["identity_hash"]]
+
+    @api.get("/{hid}/package")
+    def package(rid:UUID,hid:UUID):
+        with db.transaction() as conn:
+            row = handoff_row(conn,rid,hid)
+            stream = io.BytesIO()
+            with ZipFile(stream,"w",ZIP_DEFLATED) as archive:
+                archive.writestr("manifest.json",get_blob(row["manifest_sha256"]))
+                archive.writestr("query.sdf",get_blob(row["manifest"]["sdf_sha256"]))
+            return download(stream.getvalue(),"drugclip-handoff.zip","application/zip")
 
     @api.get("/{hid}/sdf")
     def sdf(rid:UUID,hid:UUID):

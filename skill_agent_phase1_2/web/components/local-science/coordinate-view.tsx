@@ -1,5 +1,6 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
+import {useViewerFullscreen} from './viewer-fullscreen';
 import {getFile} from './api-client';
 import type {Translate} from './science-types';
 import type {Mode,MolRuntime,NativeViewScope,View} from './mol-runtime';
@@ -35,6 +36,8 @@ function BoundViewer({cameraKey,nativeScope,externalDownload,path,expected,t,lin
   const [showProtein,setShowProtein]=useState(true),[showLigand,setShowLigand]=useState(true);
   const [receipt,setReceipt]=useState<Record<string,unknown>|null>(null),[busy,setBusy]=useState(false);
   const host=useRef<HTMLDivElement>(null),canvas=useRef<HTMLCanvasElement>(null),current=useRef<MolRuntime|null>(null);
+  const fullscreen=useViewerFullscreen(()=>current.current?.plugin.handleResize());
+  const [chain,setChain]=useState('');
   const queue=useRef<Promise<void>>(Promise.resolve());
   const selection=selected?JSON.stringify(selected):'',lines=JSON.stringify(links);
   const captureScope=JSON.stringify([path,expected,coordinates?.sha,evidence,selection,active,lines,show,showProtein,showLigand,mode,surface,view]);
@@ -59,7 +62,7 @@ function BoundViewer({cameraKey,nativeScope,externalDownload,path,expected,t,lin
   useEffect(()=>{if(run)command(r=>r.display(mode,surface,showProtein,showLigand));},[run,mode,surface,showProtein,showLigand]);
   useEffect(()=>{if(run)command(r=>r.contacts(show?JSON.parse(lines):[]));},[run,show,lines]);
   useEffect(()=>{if(run){const s=selection?JSON.parse(selection):undefined;const serial=active===null?undefined:(JSON.parse(lines) as ContactLine[]).find(l=>l.canonical_position===active)?.protein_serial;command(r=>r.select(s,serial));if(s||serial)setView('residue');}},[run,selection,active,lines]);
-  const focus=(v:View)=>{if(run){run.focus(v);setView(v);}};
+  const focus=(v:View)=>{if(run){run.focus(v);setView(v);setChain('');}};
   async function capture(){
     if(!run||busy)return;setBusy(true);setProblem('');setReceipt(null);
     try{
@@ -71,7 +74,7 @@ function BoundViewer({cameraKey,nativeScope,externalDownload,path,expected,t,lin
     }catch(e){if(current.current===run)setProblem(e instanceof Error?e.message:'Export failed');}
     finally{if(current.current===run)setBusy(false);}
   }
-  return <section className={'mol-pane'+(compact?' compact':'')} aria-label={evidence?.label||t('复合物查看器','Complex viewer')}>
+  return <section ref={fullscreen.node} className={'mol-pane'+(compact?' compact':'')+(fullscreen.fallback?' mol-immersive':'')} aria-label={evidence?.label||t('复合物查看器','Complex viewer')}>
     {!requested&&<button onClick={()=>setRequested(true)}>{t('查看已核验的三维坐标','View verified 3D coordinates')}</button>}
     {requested&&<><div ref={host} className="mol-viewport" onContextMenu={e=>e.preventDefault()}>
       <canvas ref={canvas} data-testid="verified-coordinate-preview" data-state={run?'ready':error?'error':'loading'} aria-label={evidence?.label||'Protein–ligand structure'} />
@@ -79,19 +82,21 @@ function BoundViewer({cameraKey,nativeScope,externalDownload,path,expected,t,lin
     </div>
     <fieldset disabled={!run||busy} className="mol-toolbar">
       <legend className="mol-sr">{t('相机和表示','Camera and representations')}</legend>
-      <button type="button" onClick={()=>focus('whole')}>{t('全景 / 复位','Whole / reset')}</button>
-      <button type="button" onClick={()=>focus('pocket')}>{t('口袋','Pocket')}</button>
-      {links.length>0&&<button type="button" onClick={()=>focus('interactions')}>{t('接触特写','Interaction focus')}</button>}
-      <button type="button" onClick={()=>focus('ligand')}>{t('配体','Ligand')}</button>
+      <button type="button" aria-pressed={!chain&&view==='whole'} onClick={()=>focus('whole')}>{t('全景 / 复位','Whole / reset')}</button>
+      <button type="button" aria-pressed={!chain&&view==='pocket'} onClick={()=>focus('pocket')}>{t('口袋','Pocket')}</button>
+      {links.length>0&&<button type="button" aria-pressed={!chain&&view==='interactions'} onClick={()=>focus('interactions')}>{t('接触特写','Interaction focus')}</button>}
+      <button type="button" aria-pressed={!chain&&view==='ligand'} onClick={()=>focus('ligand')}>{t('配体','Ligand')}</button>
       <select aria-label={t('蛋白表示','Protein representation')} value={mode} onChange={e=>setMode(e.target.value as Mode)}><option value="cartoon">Cartoon</option><option value="ball-and-stick">Ball &amp; stick</option><option value="backbone">Backbone</option></select>
-      <select aria-label={t('聚焦链','Focus chain')} value="" onChange={e=>run?.focusChain(e.target.value)}><option value="">{t('链','Chain')}</option>{run?.chains.map(c=><option key={c} value={c}>{c||'∅'}</option>)}</select>
+      <select aria-label={t('聚焦链','Focus chain')} value={chain} onChange={e=>{setChain(e.target.value);if(e.target.value)run?.focusChain(e.target.value);else focus('whole');}}><option value="">{t('链','Chain')}</option>{run?.chains.map(c=><option key={c} value={c}>{c||'∅'}</option>)}</select>
       <label><input type="checkbox" checked={showProtein} onChange={e=>setShowProtein(e.target.checked)}/>{t('受体','Receptor')}</label>
       <label><input type="checkbox" checked={showLigand} onChange={e=>setShowLigand(e.target.checked)}/>{t('配体显隐','Show ligand')}</label>
       <label><input type="checkbox" checked={surface} onChange={e=>setSurface(e.target.checked)}/>{t('表面','Surface')}</label>
       {links.length>0&&<label><input type="checkbox" checked={show} onChange={e=>setShow(e.target.checked)}/>{t('接触线','Contacts')}</label>}
+      <button aria-pressed={fullscreen.active} onClick={()=>void fullscreen.toggle()}>{fullscreen.active?t('退出全屏','Exit fullscreen'):t('全屏查看','Fullscreen view')}</button>
       <button type="button" onClick={()=>void capture()}>{t('导出 PNG','Export PNG')}</button>
     </fieldset>
     {!externalDownload&&error&&path.startsWith('/researches/')&&<a download href={'/api/v1'+(cifPath||path)}>{t('下载结构','Download structure')}</a>}
+    {receipt&&<p role="status" className="mol-receipt">PNG · {String(receipt.png_sha256).slice(0,12)}</p>}
     {receipt&&<button type="button" onClick={()=>downloadJson(receipt,'ASSIGN-figure-'+String(receipt.png_sha256).slice(0,12)+'.json')}>{t('下载图件来源','Download figure manifest')}</button>}
     {problem&&<p role="alert">{problem}</p>}</>}
   </section>;

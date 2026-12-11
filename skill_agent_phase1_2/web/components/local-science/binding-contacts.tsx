@@ -32,6 +32,8 @@ export function BindingContacts(props:Props){
   return <ContactPanel key={study} {...props} study={study}/>;
 }
 function ContactPanel({base,names,runs,t,en,revision,study}:{study:string}&Props){
+  const [,openTab]=useBindingPreference(study,'bpTab','residues');
+  const [,markSite]=useBindingPreference(study,'bpResidue','');
   const root=base+'/binding-predictions/analysis-jobs';
   const [catalog,setCatalog]=useState<Catalog|null>(null),[error,setError]=useState('');
   const [method,setMethod]=useBindingPreference(study,'bpMethod',DIST);
@@ -169,6 +171,11 @@ function ContactPanel({base,names,runs,t,en,revision,study}:{study:string}&Props
     {positions.length>0&&<section className="bp-fingerprint"><h3>{t('三态残基接触指纹','Residue contact fingerprint')}</h3>
       <div className="bp-contact-tools"><label>{t('残基','Residue')} <input type="search" inputMode="numeric" placeholder={t('标准编号','Canonical position')} value={search} onChange={e=>{setSearch(e.target.value);setPage(0);}}/></label>
       <label>{t('显示','Show')} <select value={filter} onChange={e=>{setFilter(e.target.value);setPage(0);}}><option value="contacts">{t('有接触','With contact')}</option><option value="unknown">{t('含未知','With unknown')}</option><option value="all">{t('全部位点','All positions')}</option></select></label></div>
+      <figure><svg data-research-figure="" aria-label={t('标准位点接触指纹','Canonical residue contact fingerprint')} viewBox={'0 0 760 '+(52+Math.min(perPage,visible.length-index*perPage)*20)}>
+        <title>{t('标准位点接触指纹','Canonical residue contact fingerprint')}</title>{labels.map((id,i)=><text key={id} x={92+i*145} y={20} fontSize={12}>{name(id).slice(0,18)}</text>)}
+        {visible.slice(index*perPage,index*perPage+perPage).map((r,i)=><g key={r.n} data-residue-position={r.n} tabIndex={0} role="button" aria-label={t('高亮标准残基','Highlight residue')+' '+r.n}
+        onClick={()=>{markSite(String(r.n));openTab('structure');}} onKeyDown={e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();markSite(String(r.n));openTab('structure');}}}>
+        <text x={10} y={44+i*20} fontSize={12}>{r.n}</text>{r.states.map((s,k)=><rect key={k} x={92+k*145} y={31+i*20} width={125} height={16} fill={s===pos?'#176971':s===neg?'#c9dedb':'#aeb2b1'}><title>{s}</title></rect>)}</g>)}</svg><figcaption>{t('点击标准残基可在三维坐标系中高亮。','Select a canonical position to highlight it in the structure frame.')}</figcaption></figure>
       <div className="bp-fingerprint-scroll" tabIndex={0}><table><thead><tr><th>{t('标准编号','Canonical position')}</th>{labels.map(id=><th key={id}>{name(id)}</th>)}<th>{t('限制','Limitation')}</th></tr></thead><tbody>{visible.slice(index*perPage,index*perPage+perPage).map(r=><tr key={r.n}><th scope="row">{r.n}</th>{r.states.map((v,i)=><td key={labels[i]}><Mark value={v} t={t}/></td>)}<td>{r.why||'—'}</td></tr>)}</tbody></table></div>
       <div className="bp-pagination"><button disabled={!index} onClick={()=>setPage(index-1)}>{t('上一页','Previous')}</button><span>{index+1} / {pages} · {visible.length} {t('个位点','positions')}</span><button disabled={index+1>=pages} onClick={()=>setPage(index+1)}>{t('下一页','Next')}</button></div>
     </section>}

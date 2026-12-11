@@ -23,6 +23,7 @@ export function CloudBoltzPlanCard({study,en,compact=false}:{study:string;en:boo
   const [show,setShow] = useState(false);
   const [mode,setMode] = useState('FROZEN_REUSE');
   const [busy,setBusy] = useState(false);
+  const [inputReceipt,setInputReceipt]=useState('');
   const [error,setError] = useState('');
   const [reused,setReused] = useState(false);
   const [confirmedPlan,setConfirmedPlan] = useState<string|null>(null);
@@ -105,12 +106,18 @@ export function CloudBoltzPlanCard({study,en,compact=false}:{study:string;en:boo
     finally {setBusy(false);}
   }
 
-  async function prepareInput(event:FormEvent<HTMLFormElement>, kind:'windows'|'msa') {
+  async function prepareInput(event:FormEvent<HTMLFormElement>, kind:'windows'|'msa'|'full-length'|'uniprot') {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     setError('');setBusy(true);
     try {
-      if(kind==='windows') {
+      setInputReceipt('');
+      if(kind==='full-length'||kind==='uniprot'){
+        const file=form.get('fasta');
+        if(kind==='full-length'&&(!(file instanceof File)||file.size<4||file.size>45000))throw Error('TARGET_FASTA_REQUIRED');
+        const saved=await post<{sequence_sha256:string}>(base+'/constructs/full-length',kind==='uniprot'?{source:'UNIPROT'}:{source:'FASTA',fasta:await (file as File).text()},crypto.randomUUID());
+        setOptions(await get<Options>(base+'/options'));setInputReceipt('FASTA · SHA-256 '+saved.sequence_sha256);
+      } else if(kind==='windows') {
         await post(base+'/windows',{source_construct_id:form.get('source'),start:Number(form.get('start')),end:Number(form.get('end'))},crypto.randomUUID());
         setOptions(await get<Options>(base+'/options'));
       } else {
@@ -120,7 +127,7 @@ export function CloudBoltzPlanCard({study,en,compact=false}:{study:string;en:boo
         let bytes='';
         for(let i=0;i<data.length;i+=16384) bytes+=String.fromCharCode(...data.subarray(i,i+16384));
         await post(base+'/msa',{construct_id:form.get('construct'),data_b64:btoa(bytes)},crypto.randomUUID());
-        setMode('FROZEN_REUSE');
+        setMode('FROZEN_REUSE');setInputReceipt(t('MSA 已验签并冻结。','MSA verified and frozen.'));
       }
     } catch (err) {setError(explain(err,en));}
     finally {setBusy(false);}
@@ -166,8 +173,12 @@ export function CloudBoltzPlanCard({study,en,compact=false}:{study:string;en:boo
       <Link href={'/binding-predictions?study='+encodeURIComponent(study)+'&bpTab=tasks'}>{t('结合预测与构建体','Binding predictions and constructs')}</Link>
       {t('查看登记结果或创建草案。',' to review results or draft a plan.')}</p>}
     {!compact && <button type="button" onClick={()=>setShow(!show)}>{show?t('关闭草案表单','Close draft form'):t('新建云端方案','New cloud plan')}</button>}
-    {show && options && <details>
+    {!compact && options && <details open={options.constructs.length===0||undefined}>
       <summary>{t('登记构建体窗口或冻结本地 MSA','Register a construct window or freeze a local MSA')}</summary>
+      <form onSubmit={event=>void prepareInput(event,'full-length')}><label>{t('靶点全长 FASTA','Full-length target FASTA')}<input type="file" name="fasta" required accept=".fa,.fasta,.faa,.txt"/></label>
+        <button disabled={busy}>{t('登记全长序列','Register full-length sequence')}</button></form>
+      <form onSubmit={event=>void prepareInput(event,'uniprot')}><button disabled={busy}>{t('读取并登记 UniProt 标准序列','Register canonical sequence from UniProt')} · {options.target_accession}</button></form>
+      {inputReceipt&&<p role="status">{inputReceipt}</p>}
       <form onSubmit={event=>void prepareInput(event,'windows')}>
         <label>{t('已登记全长来源','Registered full-length source')}<select name="source" required>
           <option value="">{t('请选择','Choose')}</option>{options.constructs.filter(row=>row.type==='full length').map(row=><option key={row.id} value={row.id}>{options.target_accession} · {row.positions.length}</option>)}

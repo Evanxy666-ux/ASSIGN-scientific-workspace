@@ -211,7 +211,20 @@ def scope(raw, entry, ccd, chain, canonical_sequence=None):
                 raise ValueError("INSTANCE_EXCEEDS_EXISTING_VIEWER_SCOPE_FORMAT")
             lines.append(f"{group:6}{serial:5d} {atom:>4}{alt:1}{res:>3} {ch}{number:4d}{ins:1}   "+
                          "".join(f"{v:8.3f}" for v in coords)+f"{float(a.get('occupancy') or 1):6.2f}{float(a.get('b_iso_or_equiv') or 0):6.2f}          {a['type_symbol']:>2}")
-    return {"preview":("\n".join(lines)+"\nEND\n").encode(),"ligand":ligand,"instance":instance,"component_graph":graph,
+    scientific_mapping=[]
+    if canonical_sequence:
+        by_position=defaultdict(set)
+        for atom in receptor:
+            pos=mapping[int(atom["label_seq_id"])]
+            by_position[pos].add((int(atom["auth_seq_id"]),atom.get("pdbx_pdb_ins_code","")))
+        excluded={row["canonical_position"] for row in discrepancies}
+        for pos in sorted(set(mapping.values())):
+            sites=by_position.get(pos,set())
+            site=next(iter(sites)) if len(sites)==1 else (None,"")
+            scientific_mapping.append({"canonical_position":pos,"chain":chain,"auth_seq_id":site[0],
+               "insertion_code":site[1],"aa":canonical_sequence[pos-1],
+               "excluded_reason":"ENGINEERED_SUBSTITUTION" if pos in excluded else "UNRESOLVED_SITE" if len(sites)!=1 else None})
+    return {"scientific_mapping":scientific_mapping,"preview":("\n".join(lines)+"\nEND\n").encode(),"ligand":ligand,"instance":instance,"component_graph":graph,
             "coverage":sorted(coverage),"mapped_scope":sorted(set(mapping.values())),"chain":chain,
             "sequence_substitutions":discrepancies,
             "nearest":nearest,"alternative_instances":len(hits),"sequence_segments":accepted_segments,

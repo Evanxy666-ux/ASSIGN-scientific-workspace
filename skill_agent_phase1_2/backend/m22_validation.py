@@ -74,6 +74,8 @@ def _reserve(c, rid, env, operation, key, amounts, pair, durable, context):
 
 def reserve(conn, rid, operation, key, amounts, *, pair=None, durable=False, context=None):
     """Call after qualification/cache and before work. Durable starts survive caller rollback."""
+    if fresh.multi_study() and not fresh.for_study(rid):
+        return
     env = os.environ.get("ASSIGN_M22_ACCEPTANCE")
     if env is None:
         fresh.active()  # Incorrectly unsetting the environment cannot disable a configured grant.

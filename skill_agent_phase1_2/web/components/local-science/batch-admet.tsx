@@ -1,22 +1,30 @@
 'use client';
-import {useState} from 'react';
+import {useEffect,useState} from 'react';
+import {get} from './api-client';
 import type {AdmetResult} from './admet-view';
 import {metric} from './science-types';
 import type {Submit,Translate,Version} from './science-types';
 
 type Summary={computed_count:number;skipped_count:number;remaining_count:number;elapsed_ms:number};
-export function BatchAdmet({version,results,available,submit,busy,t}:{version:Version;results:AdmetResult[];available:boolean;submit:Submit;busy:boolean;t:Translate}){
+export function BatchAdmet({base,version,results,available,submit,busy,t}:{base:string;version:Version;results:AdmetResult[];available:boolean;submit:Submit;busy:boolean;t:Translate}){
   const [summary,setSummary]=useState<Summary|null>(null),[open,setOpen]=useState(false),[running,setRunning]=useState(false);
+  type Subject={role:string;version_id:string;identity_hash:string;name:string};
+  const [children,setChildren]=useState<{identity_hash:string;mol_id:string}[]>([]),[selected,setSelected]=useState<string[]>([]),[loadError,setLoadError]=useState(false);
+  useEffect(()=>{const controller=new AbortController();setSelected([]);setChildren([]);setLoadError(false);
+    get<Subject[]>(base+'/fishing/handoffs/subjects',controller.signal).then(rows=>{if(!controller.signal.aborted)setChildren(rows.filter(s=>s.role==='DERIVATIVE'&&s.version_id===version.id).map(s=>({identity_hash:s.identity_hash,mol_id:s.name})));}).catch(()=>{if(!controller.signal.aborted)setLoadError(true);});
+    return ()=>controller.abort();
+  },[base,version.id,results.length]);
+  const molecules=Array.from(new Map([...version.candidates,...children].map(c=>[c.identity_hash,c])).values());
   const byIdentity=new Map<string,AdmetResult>();
   for(const r of results){
     if(r.version_id===version.id && r.execution_origin==='LOCAL_CPU_INFERENCE' && r.model_version==='2.0.1' && r.provenance==='REAL_COMPUTED' && !byIdentity.has(r.identity_hash))byIdentity.set(r.identity_hash,r);
   }
-  const measured=version.candidates.flatMap(c=>{const r=byIdentity.get(c.identity_hash);return r?[{c,r}]:[];});
-  const remaining=version.candidates.length-measured.length;
+  const measured=molecules.flatMap(c=>{const r=byIdentity.get(c.identity_hash);return r?[{c,r}]:[];});
+  const remaining=molecules.length-measured.length;
   const endpoints=measured[0]?.r.endpoints??[];
-  async function run(){
+  async function run(selection?:string[]){
     setRunning(true);
-    try{const done=await submit('/admet-predictions/batch',{version_id:version.id,include_uncomputed:true},t('批量预测已登记。','Batch predictions saved.')) as Summary|undefined;
+    try{const done=await submit('/admet-predictions/batch',{version_id:version.id,...(selection?{identity_hashes:selection}:{include_uncomputed:true,include_derivatives:true})},t('批量预测已登记。','Batch predictions saved.')) as Summary|undefined;
       if(done){setSummary(done);setOpen(true);}
     }finally{setRunning(false);}
   }
@@ -28,6 +36,10 @@ export function BatchAdmet({version,results,available,submit,busy,t}:{version:Ve
     const a=document.createElement('a');a.href=url;a.download='admet-comparison.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
   return <section aria-label={t('批量 ADMET','Batch ADMET')} data-testid="batch-admet">
+    <details><summary>{t('选择母体与衍生物','Select parent and derivatives')}</summary>
+      {loadError&&<p role="alert">{t('衍生物列表读取失败。','Could not load derivatives.')}</p>}
+      {molecules.map(m=><label key={m.identity_hash}><input type="checkbox" checked={selected.includes(m.identity_hash)} disabled={!selected.includes(m.identity_hash)&&selected.length>=20} onChange={e=>setSelected(s=>e.target.checked?[...s,m.identity_hash]:s.filter(v=>v!==m.identity_hash))}/>{m.mol_id}</label>)}
+      <button disabled={busy||running||!available||!selected.length} onClick={()=>void run(selected)}>{t('计算所选分子 ADMET','Predict ADMET for selected molecules')}</button></details>
     <div className="actions"><button className="primary" disabled={busy||running||!available||!remaining} onClick={()=>void run()}>
       {t('一键批量计算未测合格分子 ADMET','Batch ADMET')} ({remaining})</button>
       {!!measured.length&&<button aria-expanded={open} onClick={()=>setOpen(!open)}>{t('多分子横向对比','Compare molecules')}</button>}</div>

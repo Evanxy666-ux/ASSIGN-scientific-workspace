@@ -201,9 +201,29 @@ def catalog(c,rid):
                 key=f"row:{screen['id']}:{row['ordinal']}"
                 add(key,row["mol_id"],"SCREEN_INPUT","B",row["smiles"],{},screen["input_hash"],
                     version_id=screen["id"],ordinal=row["ordinal"],authority=authority,scores={"vina":row.get("vina"),"drugclip":row.get("drugclip")})
+    edits = c.execute("""SELECT kind,metadata FROM input_batches WHERE research_id=%s
+                         AND kind IN ('CPU_EDIT','CPU_AI_EDIT') ORDER BY created_at,id""", (rid,)).fetchall()
+    ancestry, counts = {}, {}
+    for event in edits:
+        edit = event["metadata"]
+        child = edit.get("registered_child_id")
+        parent = result.get(f"screen:{edit.get('version_id')}:{edit.get('parent_identity_hash') or edit.get('identity_hash')}")
+        if not child or child in ancestry or not parent:
+            continue
+        ai = event["kind"] == "CPU_AI_EDIT"
+        code = "SC" if ai else "R"
+        family = (parent["name"], code)
+        counts[family] = counts.get(family, 0) + 1
+        ancestry[child] = dict(display_name=f"{parent['name']}-{code}{counts[family]}",
+            parent_mol_id=parent["name"], parent_id=parent["id"], parent_identity_hash=parent["identity_hash"],
+            version_id=parent["version_id"], edit_origin="AI_PROPOSAL" if ai else "LOCAL_RULE",
+            edit_summary=edit.get("rule") or edit.get("edit_summary") or edit.get("operation") or (json.dumps(edit["operations"],ensure_ascii=False,sort_keys=True) if edit.get("operations") else None) or (f"RDKit atom {edit['atom_index']}: {edit['element_change']}" if "atom_index" in edit and "element_change" in edit else edit.get("proposal_id")),
+            edit_artifact_sha256=edit.get("artifact_hash"))
     for row in records(c,rid,"CPU_DERIVATIVE"):
-        ident=row["identity"]
-        add(row["id"],ident["full_inchikey"],"DERIVATIVE","A",ident["canonical_isomeric_smiles"],ident,row["id"])
+        ident = row["identity"]
+        lineage = ancestry.get(row["id"], {})
+        add(row["id"],lineage.get("display_name",ident["full_inchikey"]),"DERIVATIVE","A",
+            ident["canonical_isomeric_smiles"],ident,lineage.get("edit_artifact_sha256") or row["identity_hash"],**lineage)
     # Historical source-specific IDs remain valid for frozen figures and reports.
     docs = cpu_reference_library.source_documents(c,rid)
     for doc in docs:

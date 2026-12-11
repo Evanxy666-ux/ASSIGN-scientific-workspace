@@ -1,4 +1,5 @@
 'use client';
+import {useViewerFullscreen} from './viewer-fullscreen';
 import {useEffect,useRef,useState} from 'react';
 import type {Translate} from './science-types';
 import {filePayload,metric} from './science-types';
@@ -62,7 +63,8 @@ function Viewer({root,frame,t}:{root:string;frame:Frame;t:Translate}){
     return values;
   });
   const [run,setRun]=useState<OverlayRuntime|null>(null),[error,setError]=useState(''),[view,setView]=useState<'whole'|'pocket'>(saved.current?.view==='pocket'?'pocket':'whole');
-  const [active,select]=useState(typeof saved.current?.active==='string'?saved.current.active:''),[sites,setSites]=useState<number[]>([]),[busy,setBusy]=useState(false);
+  const [requestedSite]=useBindingPreference(root.split('/')[2]||'','bpResidue','');
+  const [active,select]=useState(requestedSite||(typeof saved.current?.active==='string'?saved.current.active:'')),[sites,setSites]=useState<number[]>([]),[busy,setBusy]=useState(false);
   const [savedFigure,setSavedFigure]=useState('');
   const [manifest,setManifest]=useState<Record<string,unknown>|null>(null);
   const canvas=useRef<HTMLCanvasElement>(null),host=useRef<HTMLDivElement>(null),current=useRef<OverlayRuntime|null>(null);
@@ -84,8 +86,8 @@ function Viewer({root,frame,t}:{root:string;frame:Frame;t:Translate}){
       if(ctl.signal.aborted){instance.close();return;}
       if(saved.current){
         for(const entry of entries){await instance.show(entry.id,visibility[entry.id]);if(ctl.signal.aborted){instance.close();return;}}
-        if(active&&meta.common_ca_positions.includes(Number(active)))await instance.select(Number(active));
       }
+      if(active&&meta.common_ca_positions.includes(Number(active)))await instance.select(Number(active));
       if(ctl.signal.aborted){instance.close();return;}
       current.current=instance;setRun(instance);setSites(meta.common_ca_positions);
     })().catch(e=>{if(!ctl.signal.aborted)setError(errorText(e));});
@@ -131,8 +133,8 @@ function Viewer({root,frame,t}:{root:string;frame:Frame;t:Translate}){
     {!run&&!error&&<p role="status">{t('正在加载已对齐坐标','Loading aligned coordinates')}</p>}</div>
     {error&&<p role="alert">{error}</p>}
     <fieldset disabled={!run||busy} className="mol-toolbar bp-visibility">
-      <button onClick={()=>{run?.focus('whole');setView('whole');setManifest(null);}}>{t('全景','Whole complex')}</button>
-      <button onClick={()=>{run?.focus('pocket');setView('pocket');setManifest(null);}}>{t('口袋特写','Pocket close-up')}</button>
+      <button aria-pressed={view==='whole'} onClick={()=>{run?.focus('whole');setView('whole');setManifest(null);}}>{t('全景','Whole complex')}</button>
+      <button aria-pressed={view==='pocket'} onClick={()=>{run?.focus('pocket');setView('pocket');setManifest(null);}}>{t('口袋特写','Pocket close-up')}</button>
       <select aria-label={t('高亮标准残基','Highlight canonical residue')} value={active} onChange={e=>{const v=e.target.value;select(v);setManifest(null);command(rt=>rt.select(v?Number(v):null));}}>
         <option value="">{t('选择残基','Select residue')}</option>{sites.map(n=><option key={n}>{n}</option>)}</select>
       <button type="button" onClick={()=>void png(false)}>{t('导出高清 PNG','Export high-resolution PNG')}</button>
@@ -148,23 +150,49 @@ function Viewer({root,frame,t}:{root:string;frame:Frame;t:Translate}){
 
 function NativeViewer({base,pose,t}:{base:string;pose:NativePose;t:Translate}){
   const host=useRef<HTMLDivElement>(null),canvas=useRef<HTMLCanvasElement>(null);
-  const [status,setStatus]=useState<'loading'|'ready'|'error'>('loading'),[fault,setFault]=useState('');
+  type Runtime=Awaited<ReturnType<typeof import('./mol-runtime')['startOriginalViewer']>>;
+  const [run,setRun]=useState<Runtime|null>(null),[fault,setFault]=useState('');
+  const [view,setView]=useState<'whole'|'pocket'|'ligand'>('whole'),[mode,setMode]=useState<import('./mol-runtime').Mode>('cartoon');
+  const [receptor,setReceptor]=useState(true),[ligand,setLigand]=useState(true),[surface,setSurface]=useState(false),[busy,setBusy]=useState(false),[receipt,setReceipt]=useState('');
+  const full=useViewerFullscreen(()=>run?.resize());
   const path=base+'/poses/'+pose.id+'/coordinates';
   useEffect(()=>{
-    const ctl=new AbortController();let release:(()=>void)|undefined;
+    const ctl=new AbortController();let instance:Runtime|undefined;
     void(async()=>{
       const [runtime,source]=await Promise.all([import('./mol-runtime'),verified(path,pose.source_sha256)]);
       if(ctl.signal.aborted||!host.current||!canvas.current)return;
-      release=await runtime.startOriginalViewer(canvas.current,host.current,source,pose.label,ctl.signal,path+'/'+pose.source_sha256);
-      if(ctl.signal.aborted){release();return;}setStatus('ready');
-    })().catch(e=>{if(!ctl.signal.aborted){setStatus('error');setFault(errorText(e));}});
-    return ()=>{ctl.abort();release?.();};
+      instance=await runtime.startOriginalViewer(canvas.current,host.current,source,pose.label,ctl.signal,path+'/'+pose.source_sha256);
+      if(ctl.signal.aborted){instance.close();return;}setRun(instance);
+    })().catch(e=>{if(!ctl.signal.aborted)setFault(errorText(e));});
+    return ()=>{ctl.abort();instance?.close();};
   },[path,pose.source_sha256,pose.label]);
-  return <section className="mol-pane">
-    <div className="mol-viewport" ref={host}><canvas ref={canvas} aria-label={t('原生结构阶段坐标','Original structure-stage coordinates')} data-state={status}/>
-      {status!=='ready'&&<p role={fault?'alert':'status'}>{fault||t('正在读取原始坐标','Loading original coordinates')}</p>}</div>
-    <p>{pose.label} · {t('结构阶段','Structure stage')} · {t('样本','Sample')} {pose.sample??'—'} · {pose.seed==null?t('Seed 未记录','Seed unrecorded'):'Seed '+pose.seed} · <a download href={'/api/v1'+path}>{t('下载原始结构','Download original structure')}</a></p>
-  </section>;
+  const queue=useRef(Promise.resolve());
+  useEffect(()=>{let live=true;
+    queue.current=queue.current.catch(()=>{}).then(async()=>{if(live&&run)await run.display(mode,receptor,ligand,surface);}).catch(e=>{if(live)setFault(errorText(e));});
+    return ()=>{live=false;};
+  },[run,mode,receptor,ligand,surface]);
+  async function png(saveToReport=false){
+    if(!run||busy)return;setBusy(true);setFault('');
+    try{await queue.current;const shot=await run.png();const blob=await (await fetch(shot.uri)).blob();const name='ASSIGN-'+pose.id.slice(0,8)+'-'+view+'.png';
+      if(saveToReport){
+        const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer())),v=>v.toString(16).padStart(2,'0')).join('');
+        const saved=await post<{id:string}>(base+'/poses/'+pose.id+'/report-figure',{coordinate_sha256:pose.source_sha256,png_base64:shot.uri.split(',')[1],png_sha256:hash,camera:shot.camera,
+          view,representation:mode,surface,receptor,ligand},crypto.randomUUID());setReceipt(name+' · '+saved.id.slice(0,8));return;
+      }
+      const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1500);setReceipt(name);}
+    catch(e){setFault(errorText(e));}finally{setBusy(false);}
+  }
+  return <section ref={full.node} className={'mol-pane'+(full.fallback?' mol-immersive':'')} data-testid="native-viewer">
+    <div className="mol-viewport" ref={host}><canvas ref={canvas} aria-label={t('原生结构阶段坐标','Original structure-stage coordinates')} data-state={run?'ready':fault?'error':'loading'}/></div>
+    <fieldset className="mol-toolbar" disabled={!run||busy}>{(['whole','pocket','ligand'] as const).map((v,i)=><button key={v} aria-pressed={v===view} disabled={v!=='whole'&&!run?.hasLigand} onClick={()=>{run?.focus(v);setView(v);}}>{[t('全景 / 复位','Whole / reset'),t('口袋','Pocket'),t('配体','Ligand')][i]}</button>)}
+    <select aria-label={t('蛋白表示','Protein representation')} value={mode} onChange={e=>setMode(e.target.value as typeof mode)}><option value="cartoon">Cartoon</option><option value="ball-and-stick">Ball &amp; stick</option><option value="backbone">Backbone</option></select>
+    <label><input type="checkbox" checked={receptor} onChange={e=>setReceptor(e.target.checked)}/>{t('受体','Receptor')}</label>
+    <label><input type="checkbox" checked={ligand} onChange={e=>setLigand(e.target.checked)}/>{t('配体显隐','Show ligand')}</label>
+    <label><input type="checkbox" checked={surface} onChange={e=>setSurface(e.target.checked)}/>{t('表面','Surface')}</label>
+    <button aria-pressed={full.active} onClick={()=>void full.toggle()}>{full.active?t('退出全屏','Exit fullscreen'):t('全屏查看','Fullscreen view')}</button>
+    <button onClick={()=>void png()}>{busy?t('正在导出…','Exporting…'):t('导出高清 PNG','Export high-resolution PNG')}</button><button onClick={()=>void png(true)}>{t('保存为报告图件','Save figure for report')}</button></fieldset>
+    {receipt&&<p className="mol-receipt" role="status">{receipt}</p>}{fault&&<p role="alert">{fault}</p>}
+    <p>{pose.label} · {t('结构阶段','Structure stage')} · Seed {pose.seed??'—'} · <a download href={'/api/v1'+path}>{t('下载原始结构','Download original structure')}</a></p></section>;
 }
 export function BindingOverlay(props:Props){return <Workspace key={props.study} {...props}/>;}
 function Workspace({base,study,t,registryRevision,runs}:Props){
@@ -181,6 +209,9 @@ function Workspace({base,study,t,registryRevision,runs}:Props){
   const [editIds,setIds]=useState<string[]|null>(null),[editAnchor,setAnchor]=useState(''),[region,setRegion]=useState(''),[newMode,setNewMode]=useState('GLOBAL');
   const [fullSide,setFullSide]=useState('');
   const [full,setFull]=useState(false),[expandedSide,expandSide]=useState('');
+  const [immersiveSide,setImmersiveSide]=useState('');
+  const screen=useViewerFullscreen();
+  useEffect(()=>{const esc=(event:KeyboardEvent)=>{if(event.key==='Escape')setImmersiveSide('');};window.addEventListener('keydown',esc);return()=>window.removeEventListener('keydown',esc);},[]);
   const work=useRef<HTMLElement>(null),draft=useRef<HTMLDetailsElement>(null);
   const mounted=useRef(true);
   useEffect(()=>{mounted.current=true;return ()=>{mounted.current=false;};},[]);
@@ -245,8 +276,7 @@ function Workspace({base,study,t,registryRevision,runs}:Props){
     if(second?.id===p.id)pickRight(left?.id!==p.id?left?.id||'':'');
   }
   async function fullscreen(){
-    try{if(document.fullscreenElement===work.current)await document.exitFullscreen();else await work.current?.requestFullscreen();}
-    catch(e){setError(errorText(e));}
+    await screen.toggle();
   }
   const executionNotice=alignmentRestriction(data?.alignment_execution,newMode,selectedIds,anchor,region,t);
   async function compute(){
@@ -273,28 +303,29 @@ function Workspace({base,study,t,registryRevision,runs}:Props){
   }
   const poseLabel=(p:Pose)=>p.label+(p.seed!=null?' · Seed '+p.seed:'');
   const option=(p:Pose)=><option value={p.id} key={p.id}>{poseLabel(p)}</option>;
-  const independent=(p:Pose|undefined,side:'left'|'right')=>p&&<section key={side} data-viewer-side={side} className="bp-independent">
+  const independent=(p:Pose|undefined,side:'left'|'right')=>p&&<section key={side} data-viewer-side={side} className={'bp-independent'+(immersiveSide===side?' mol-immersive':'')}>
     <div className="bp-side-head"><label>{side==='left'?t('左侧','Left'):t('右侧','Right')} <select value={p.id} onChange={e=>{
       const id=e.target.value;if(side==='left'){switchPose(byId(id));}else{if(id===left?.id)switchPose(second);pickRight(id);}
-    }}>{available.map(option)}</select></label><button type="button" onClick={()=>expandSide(expandedSide===side?'':side)}>{expandedSide===side?t('恢复并排','Restore pair'):t('单侧放大','Expand view')}</button>
-      <button type="button" aria-pressed={fullSide===side} onClick={async e=>{
+    }}>{available.map(option)}</select></label><button type="button" aria-pressed={expandedSide===side} onClick={()=>expandSide(expandedSide===side?'':side)}>{expandedSide===side?t('恢复并排','Restore pair'):t('单侧放大','Expand view')}</button>
+      <button type="button" aria-pressed={fullSide===side||immersiveSide===side} onClick={async e=>{
+        if(immersiveSide===side){setImmersiveSide('');return;}
         const pane=e.currentTarget.closest<HTMLElement>('[data-viewer-side]');
         try{if(pane&&document.fullscreenElement===pane)await document.exitFullscreen();else await pane?.requestFullscreen();}
-        catch(err){setError(errorText(err));}
-      }}>{fullSide===side?t('退出全屏','Exit fullscreen'):t('单侧全屏','Fullscreen view')}</button></div>
+        catch{setImmersiveSide(side);}
+      }}>{fullSide===side||immersiveSide===side?t('退出全屏','Exit fullscreen'):t('单侧全屏','Fullscreen view')}</button></div>
     {p.source_type==='M2_STANDARD_BOLTZ'&&!p.native_view_scope?<p role="status">{t('尚未取得此构象的受体和配体显示范围。','Reviewed receptor and ligand scope unavailable.')}</p>:
     <CoordinateView t={t} auto compact externalDownload cameraKey={study+'/'+side+'/'+p.id+'/'+p.source_sha256}
       path={base+'/poses/'+p.id+'/'+(p.native_view_scope?'coordinates':'structure')} expected={p.scope_sha256} nativeScope={p.native_view_scope}
       evidence={{label:p.label,pose:p.id,research:study}} coordinates={!p.native_view_scope&&p.format==='mmcif'?{path:base+'/poses/'+p.id+'/coordinates',sha:p.source_sha256}:undefined}/>}
     <a download href={'/api/v1'+base+'/poses/'+p.id+'/'+(p.format==='mmcif'?'coordinates':'structure')}>{t('下载原始结构','Download original structure')}</a>
   </section>;
-  return <section className="bp-structure" ref={work} aria-label={t('三维结构工作区','3D structure workspace')} data-testid="binding-structure">
+  return <section className={'bp-structure'+(screen.fallback?' mol-immersive':'')} ref={n=>{work.current=n;screen.node.current=n;}} aria-label={t('三维结构工作区','3D structure workspace')} data-testid="binding-structure">
     <div className="bp-stage-tools">
       <label>{t('显示','Display')} <select aria-label={t('显示','Display')} value={show} onChange={e=>{setShow(e.target.value);expandSide('');}}><option value="overlay">{t('共同坐标系','Shared coordinate frame')}</option><option value="separate">{t('独立并排','Independent views')}</option></select></label>
       <label>{t('已保存的坐标系','Saved frames')} <select aria-label={t('已保存的坐标系','Saved frames')} value={frame?frame.id+'|'+mode:''} onChange={e=>{const [id,fit]=e.target.value.split('|');chooseFrame(id,fit);}}>
         {!frame&&<option value="">{t('尚无匹配框架','No matching saved frame')}</option>}
         {savedFrameOptions(compatible).map(option=><option value={option.value} key={option.value}>{option.label}</option>)}</select></label>
-      <button type="button" className="bp-fullscreen" aria-pressed={full} onClick={()=>void fullscreen()}>{full?t('退出全屏','Exit fullscreen'):t('全屏','Fullscreen')}</button>
+      <button type="button" className="bp-fullscreen" aria-pressed={full||screen.active} onClick={()=>void fullscreen()}>{full||screen.active?t('退出全屏','Exit fullscreen'):t('全屏','Fullscreen')}</button>
     </div>
     {error&&<p role="alert">{error} <button onClick={()=>reload(v=>v+1)}>{t('重试','Retry')}</button></p>}
     {!data&&!error&&<p role="status">{t('正在读取结构','Loading structures')}</p>}

@@ -1,0 +1,7 @@
+.lightbox { margin:auto; width:min(94vw,82rem); max-width:96vw; max-height:94dvh; padding:0; border:1px solid #a8b2bb; border-radius:.55rem; background:white; }
+.lightbox::backdrop { background:rgba(12,24,34,.76); }
+.inner { padding:.85rem; }
+.inner header,.inner footer { display:flex; align-items:center; gap:.55rem; flex-wrap:wrap; }
+.inner header { justify-content:space-between; }
+.viewport { overflow:auto; overscroll-behavior:contain; touch-action:none; cursor:grab; height:min(69dvh,48rem); margin:.6rem 0; background:#f3f5f7; }
+.viewport img { display:block; max-width:none; height:auto; margin:0 auto; }

@@ -188,11 +188,21 @@ def _pose(payload, directory):
                     f"{xyz[0]:8.3f}{xyz[1]:8.3f}{xyz[2]:8.3f}{1.:6.2f}{0.:6.2f}          {atom.element.name:>2s}\n")
     previous = None
     seen = set()
+    source_mapping=payload.get("reviewed_mapping")
+    reviewed=None
+    if source_mapping is not None:
+        check(0<len(source_mapping)<=5000 and all(s["chain"]==payload["protein_chain"] for s in source_mapping),"PLIP_CANONICAL_MAPPING_DRIFT")
+        valid=[s for s in source_mapping if s["auth_seq_id"] is not None and not s.get("excluded_reason")]
+        reviewed={(s["auth_seq_id"],s["insertion_code"]):s for s in valid}
+        check(len(reviewed)==len(valid) and len({s["canonical_position"] for s in valid})==len(valid),"PLIP_CANONICAL_MAPPING_DRIFT")
     for i,res in enumerate(residues,1):
-        pos = start + i - 1
-        aa = AA.get(res.name)
-        check(aa is not None and pos<=len(seq) and aa==seq[pos-1], "PLIP_CANONICAL_SEQUENCE_MISMATCH")
         key=(res.seqid.num,res.seqid.icode.strip())
+        if reviewed is not None and key not in reviewed:
+            previous=None
+            continue
+        pos=reviewed[key]["canonical_position"] if reviewed is not None else start+i-1
+        aa = AA.get(res.name)
+        check(aa is not None and 1<=pos<=len(seq) and aa==seq[pos-1] and (reviewed is None or reviewed[key]["aa"]==aa),"PLIP_CANONICAL_SEQUENCE_MISMATCH")
         check(key not in seen, "PLIP_RESIDUE_ID_AMBIGUOUS")
         seen.add(key)
         heavy=[a for a in res if not a.element.is_hydrogen]; names={a.name:a for a in heavy}
@@ -204,11 +214,16 @@ def _pose(payload, directory):
         check(all(atom.element.name == name[0] for name, atom in names.items()),
               "PLIP_PROTEIN_ELEMENT_MISMATCH")
         if previous is not None:
-            check(1.0 <= previous.dist(names["N"].pos) <= 1.9,"PLIP_DISCONTIGUOUS_RECEPTOR")
+            if reviewed is not None and mapping and pos!=mapping[-1]["canonical_position"]+1:
+                rows.append("TER\n")
+            else:
+                check(1.0 <= previous.dist(names["N"].pos) <= 1.9,"PLIP_DISCONTIGUOUS_RECEPTOR")
         previous=names["C"].pos
         mapping.append({"canonical_position":pos,"aa":aa,"chain":payload["protein_chain"],
                         "auth_seq_id":key[0],"insertion_code":key[1],"export_resseq":i})
         for a in heavy: line(a,"ATOM",a.name,res.name,"A",i)
+    if reviewed is not None:
+        check(bool(mapping) and set(reviewed)==seen,"PLIP_CANONICAL_MAPPING_DRIFT")
     rows.append("TER\n")
     for a,m in zip(lig_atoms,am):line(a,"HETATM",m["export_name"],"LIG","B",1)
     rows.append("END\n")

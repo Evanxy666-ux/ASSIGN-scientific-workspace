@@ -15,7 +15,12 @@ from .rdkit_properties import calculate
 
 
 METHOD = "M1_TERMINAL_SUBSTITUTION_V1"
-TERMINAL_RULES = {8: ("ALCOHOL_OH_TO_F", 9), 9: ("TERMINAL_F_TO_CL", 17), 17: ("TERMINAL_CL_TO_F", 9)}
+TERMINAL_RULES = {
+    8: {"ALCOHOL_OH_TO_F":9},
+    9: {"TERMINAL_F_TO_CL":17,"TERMINAL_F_TO_BR":35,"TERMINAL_F_TO_OH":8},
+    17: {"TERMINAL_CL_TO_F":9,"TERMINAL_CL_TO_BR":35,"TERMINAL_CL_TO_OH":8},
+    35: {"TERMINAL_BR_TO_CL":17,"TERMINAL_BR_TO_F":9},
+}
 MAX_SDF = 1_000_000
 MAX_INPUT = 2_000_000
 MAX_ATOMS = 2000
@@ -50,15 +55,17 @@ def parse_smiles(smiles):
 def edit_sites(mol):
     sites = []
     for atom in mol.GetAtoms():
-        rule = TERMINAL_RULES.get(atom.GetAtomicNum())
-        if not rule or atom.GetDegree() != 1 or atom.GetFormalCharge() or atom.GetIsotope() or atom.GetNumRadicalElectrons():
+        if atom.GetAtomicNum()==6 and atom.GetIsAromatic() and atom.GetDegree()==2 and atom.GetTotalNumHs()==1 and not (atom.GetFormalCharge() or atom.GetIsotope() or atom.GetNumRadicalElectrons()):
+            sites.append({"atom_index":atom.GetIdx(),"rule":"AROMATIC_CH_TO_N","element":"C"})
+        rules = TERMINAL_RULES.get(atom.GetAtomicNum())
+        if not rules or atom.GetDegree() != 1 or atom.GetFormalCharge() or atom.GetIsotope() or atom.GetNumRadicalElectrons():
             continue
         bond = atom.GetBonds()[0]
         neighbor = atom.GetNeighbors()[0]
         if atom.GetAtomicNum() == 8 and (atom.GetTotalNumHs() != 1 or neighbor.GetHybridization() != Chem.HybridizationType.SP3):
             continue
         if bond.GetBondType() == Chem.BondType.SINGLE and neighbor.GetAtomicNum() == 6:
-            sites.append({"atom_index": atom.GetIdx(), "rule": rule[0], "element": atom.GetSymbol()})
+            sites.extend({"atom_index":atom.GetIdx(),"rule":rule,"element":atom.GetSymbol()} for rule in rules)
     return sites
 
 
@@ -164,7 +171,8 @@ def edit(req):
         fail("RULE_OR_SITE_NOT_APPLICABLE")
     product = Chem.RWMol(mol)
     atom = product.GetAtomWithIdx(site)
-    before, after = atom.GetAtomicNum(), TERMINAL_RULES[atom.GetAtomicNum()][1]
+    before = atom.GetAtomicNum()
+    after = 7 if rule == "AROMATIC_CH_TO_N" else TERMINAL_RULES[before][rule]
     atom.SetAtomicNum(after)
     atom.SetNumExplicitHs(0)
     Chem.SanitizeMol(product)

@@ -4,7 +4,7 @@ export type CredentialStatus={configured:boolean;storage_mode?:string|null;key_m
 export function CredentialLabel({status,en=false}:{status:CredentialStatus;en?:boolean}){
  const saved=status.storage_mode==='LOCAL_DPAPI_PERSISTENT';
  const label=saved?(en?'Saved encrypted on this computer (available after restart)':'已在本机加密保存（重启自动生效）'):(en?'Configured for this session':'当前会话已配置');
- return <span role="status">{label}{saved&&status.key_mask?' · '+status.key_mask:''}</span>;
+ return <span role="status">{label}</span>;
 }
 export const yuan=(n:number)=>'¥'+(n/1_000_000).toFixed(6).replace(/(\.\d{2})0+$/,'$1');
 export function BudgetLine({budget,en=false}:{budget:Budget;en?:boolean}){

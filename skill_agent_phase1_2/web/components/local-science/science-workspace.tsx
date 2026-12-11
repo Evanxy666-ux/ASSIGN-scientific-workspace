@@ -1,4 +1,6 @@
 'use client';
+import {ManuscriptReader} from './manuscript-reader';
+import {ExperimentalNominationPanel} from './experimental-nomination-panel';
 import Link from 'next/link';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import type {ReactNode} from 'react';
@@ -180,9 +182,11 @@ export default function ScienceWorkspace({study,en,admetAvailable,view,children}
         <button className="primary" disabled={busy||(source.kind==='CSV'&&(!mapping.smiles||!mapping.mol_id||!!threshold.trim()&&!mapping.vina_docking_score))}>{t('运行身份 QC 并保存筛选','Run identity QC and save screening')}</button></form></>}
       </section>}
 
+    {reports&&<><ExperimentalNominationPanel {...{base,study,en,t}}/><ManuscriptReader {...{base,en,t}}/></>}
     {view==='syncraft'&&version&&<SynCraft key={version.id} base={base} edits={aiEdits} version={version} selections={selections} derivatives={derivatives} admetResults={models} admetAvailable={admetAvailable} submit={submit} busy={busy} t={t} en={en}/>}
     {view==='literature'&&version&&<details className="panel"><summary>{t('历史筛选版本证据','Historical screening evidence')}</summary><LiteratureWorkspace key={version.id} base={base} study={study} version={version} edits={aiEdits} search={query} t={t}/></details>}
-    {view==='admet'&&version&&<BatchAdmet key={version.id} version={version} results={models} available={admetAvailable} submit={submit} busy={busy} t={t}/>}
+    {view==='syncraft'&&<ExperimentalNominationPanel {...{base,study,en,t}}/>}
+    {view==='admet'&&version&&<BatchAdmet key={version.id} base={base} version={version} results={models} available={admetAvailable} submit={submit} busy={busy} t={t}/>}
     {view==='admet'&&version&&<AdmetWorkspace key={version.id} base={base} study={study} version={version} edits={aiEdits} search={query} results={models} available={admetAvailable} submit={submit} busy={busy} t={t}/>}
     {chemistry&&view!=='syncraft'&&view!=='admet'&&version&&<section className="panel"><h2>{intake?t('筛选结果','Screening results'):label(view,t)}</h2>
       {intake&&<dl className="metrics">{[[t('原始行','Source rows'),version.row_count],[t('阈值命中','Threshold hits'),version.hit_count],[t('合格身份','Qualified identities'),version.unique_count],[t('异常行','Invalid rows'),version.error_count]].map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>}

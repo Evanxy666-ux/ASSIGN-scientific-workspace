@@ -32,6 +32,7 @@ $secretRoot=Join-Path $runtime 'secrets'
 Assert-UnifiedPath $secretRoot
 $env:ASSIGN_SECRETS_ROOT=$secretRoot
 $env:ASSIGN_ENABLE_M3_CLOUD='1'
+$env:ASSIGN_MULTI_STUDY='1'
 $env:ASSIGN_CUTOVER_LOCK=Join-Path $root 'qa/m23-formal-20770-acceptance-20261205/official-cutover.lock'
 $journal=Join-Path $runtime 'service'
 Assert-UnifiedPath $journal

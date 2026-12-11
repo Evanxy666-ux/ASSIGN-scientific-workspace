@@ -197,7 +197,10 @@ def import_pose(transport,entry,ccd,chain):
             proof = {"atoms": atoms, "component_atoms": graph["component_atoms"],
                      "component_bonds": graph["component_bonds"]}
             artifacts["instance_graph"] = put_blob(json.dumps(proof, sort_keys=True).encode())
-            ident = ligand_check({"operation":"graph", "descriptor":descriptor, **proof})
+            ident = ligand_check({"operation":"graph", "descriptor":descriptor, "export_sdf":True, **proof})
+            posed=ident.pop("posed_sdf",None)
+            if posed and ident.get("status")=="QUALIFIED":
+                artifacts["ligand"]=put_blob(posed.encode())
             instance_state = "NOT_REQUIRED_DEPOSITED_GRAPH_REVIEWED"
         else:
             if icode:
@@ -233,6 +236,12 @@ def import_pose(transport,entry,ccd,chain):
         "limitations":[ident["reason"]] if ident.get("reason") else [],
         "qualifications":{"display":"QUALIFIED","ccd_descriptor":ccd_state,"instance_sdf":instance_state,"ligand_identity":ident["status"],"PLIP_CHEMICAL":"REQUIRES_METHOD_REVIEW",
             "HEAVY_ATOM_DISTANCE":"REQUIRES_METHOD_REVIEW","contact_comparison":"NO_QUALIFIED_ANALYSIS"}}
+    if ident.get("status")=="QUALIFIED" and artifacts.get("ligand") and scope.get("scientific_mapping"):
+        names=sorted({a["label_atom_id"] for a in scope["ligand"] if a["type_symbol"].upper() not in {"H","D","T"}})
+        proof={"mapping":scope["scientific_mapping"],"ligand_names":names,"canonical_sequence":sequence}
+        observed=[(s["auth_seq_id"],s["insertion_code"]) for s in proof["mapping"] if s["auth_seq_id"] is not None]
+        if len(names)==ident.get("heavy_atoms") and len(set(observed))==len(observed):
+            artifacts["public_method_input"]=put_blob(json.dumps(proof,sort_keys=True).encode())
     pose["instance_evidence_hash"] = instance_proof(pose)
     return pose
 
@@ -275,6 +284,12 @@ def execute(db,rid,task):
                     if not writable(c):return
                     pose["research_id"]=str(rid)
                     p=ticket(c,rid,POSE,digest([pdb.METHOD,REVIEW,pose["instance_evidence_hash"]]),pose)[0]
+                    from . import cpu_contact_analyses as analyses, m22_fresh_grant as fresh
+                    if p["artifacts"].get("public_method_input") and fresh.multi_study() and not fresh.for_study(rid):
+                        for method in ("HEAVY_ATOM_DISTANCE","PLIP_CHEMICAL"):
+                            q=analyses.public_method_spec(p,method)
+                            raw=json.dumps(q,sort_keys=True).encode()
+                            analyses.qualify(c,raw,sha256(raw).hexdigest())
                     attest(c,rid,ident,"COMPLETED",pose_id=p["id"])
         except Exception as exc:
             if isinstance(exc,HTTPException):

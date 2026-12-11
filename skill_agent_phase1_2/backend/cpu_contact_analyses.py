@@ -10,6 +10,7 @@ from typing import Literal
 from uuid import UUID
 
 import psycopg
+from pydantic import Field
 from fastapi import APIRouter, HTTPException, Request
 
 from .config import PLATFORM_ROOT
@@ -29,6 +30,18 @@ POSE = "CPU_POSE_EVIDENCE"
 SCOPE = "assign.canonical-positive-decided-negative-unknown.v1"
 
 
+class PoseCapture(StrictModel):
+    view: Literal["whole","pocket","ligand"]
+    coordinate_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    png_base64: str = Field(min_length=32,max_length=4*1024*1024-8192)
+    png_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    camera: dict
+    representation: Literal["cartoon","ball-and-stick","backbone"]
+    receptor: bool
+    ligand: bool
+    surface: bool
+
+
 class Method(StrictModel):
     method: Literal["HEAVY_ATOM_DISTANCE", "PLIP_CHEMICAL"]
 
@@ -44,6 +57,28 @@ def records(conn, rid, kind, field, value):
     return [r["metadata"] for r in conn.execute(
         "SELECT metadata FROM input_batches WHERE research_id=%s AND kind=%s AND metadata->>%s=%s ORDER BY created_at,id",
         (rid,kind,field,str(value))).fetchall()]
+
+
+def public_method_spec(pose,method):
+    from .cpu_public_structures import verified_instance
+    if not verified_instance(pose) or pose.get("source_type")!="EXPERIMENTAL_COMPLEX" or method not in {"HEAVY_ATOM_DISTANCE","PLIP_CHEMICAL"}:
+        raise ValueError("QUALIFIED_PUBLIC_LIGAND_IDENTITY_REQUIRED")
+    a=pose["artifacts"]
+    evidence=json.loads(get_blob(a["public_method_input"]))
+    inst=pose["instance"]
+    identity=pose["ligand_identity"]
+    ligand={"chain":inst["auth_chain"],"resname":inst["ccd"],"auth_seq_id":inst["auth_seq_id"],"insertion_code":inst["insertion_code"],"heavy_atoms":identity["heavy_atoms"]}
+    return {"qualification_basis":"DEPOSITED_INSTANCE_AND_CANONICAL_MAPPING_V1","research_id":pose["research_id"],"version_id":pose["version_id"],
+        "pose_id":pose["id"],"pose_label":pose["label"],"accession":pose["accession"],"species":pose["species"],
+        "sequence_sha256":pose["sequence_sha256"],"source_type":pose["source_type"],"source_sha256":a["coordinates"],
+        "ligand_sha256":a["ligand"],"ligand_inchikey":pose["ligand_inchikey"],"freeze_sha256":pose["instance_evidence_hash"],
+        "review_sha256":a["public_method_input"],"reviewers":{},"region":pose["construct"] or pose["receptor_chain"],"role":"REFERENCE",
+        "method":method,"protocol":geometry_contacts.PROTOCOL if method=="HEAVY_ATOM_DISTANCE" else m1_plip.METHOD,
+        "status":"QUALIFIED","reason":"DEPOSITED_INSTANCE_AND_CANONICAL_MAPPING_VERIFIED","model":inst["model"],
+        "mapping":evidence["mapping"],"receptor_chain":pose["receptor_chain"],"ligand":ligand,"ligand_names":evidence["ligand_names"],
+        "strict_input":{"ligand_smiles":identity["canonical_isomeric_smiles"],"protein_chain":pose["receptor_chain"],
+                        "ligand_chain":ligand["chain"],"ligand_resname":ligand["resname"],"ligand_resseq":ligand["auth_seq_id"],
+                        "canonical_sequence":evidence["canonical_sequence"],"canonical_start":1}}
 
 
 def qualify(conn, raw, expected_sha, *, check_only=False):
@@ -72,7 +107,10 @@ def qualify(conn, raw, expected_sha, *, check_only=False):
     for h in (q["freeze_sha256"],q["review_sha256"]):
         if not re.fullmatch("[0-9a-f]{64}",h):
             raise ValueError("REVIEW_PROVENANCE_MISSING")
-    if len({q["reviewers"].get(role) for role in ("structure","chemistry","methods")})!=3 or not all(
+    if q.get("qualification_basis")=="DEPOSITED_INSTANCE_AND_CANONICAL_MAPPING_V1":
+        if q!=public_method_spec(pose,q["method"]):
+            raise ValueError("PUBLIC_METHOD_INPUT_DRIFT")
+    elif len({q["reviewers"].get(role) for role in ("structure","chemistry","methods")})!=3 or not all(
             q["reviewers"].get(role) for role in ("structure","chemistry","methods")):
         raise ValueError("INDEPENDENT_REVIEWERS_REQUIRED")
     if q["method"] not in {"HEAVY_ATOM_DISTANCE","PLIP_CHEMICAL"} or q["status"] not in {"QUALIFIED","BLOCKED","REPLAY_ONLY"}:
@@ -114,7 +152,9 @@ def reserve(conn,rid,pid,method):
     for c in claims:
         if c["key"]==key:
             return c
-    if pose.get("import_method") == "ASSIGN_PUBLIC_COMPLEX_V1":
+    from . import m22_fresh_grant as fresh
+    standard = fresh.multi_study() and not fresh.for_study(rid)
+    if pose.get("import_method") == "ASSIGN_PUBLIC_COMPLEX_V1" and not standard:
         profile = os.environ.get("ASSIGN_M18_CONTACT_PROFILE")
         limit = int(profile in {"candidate", "production"} and
                     (method == "HEAVY_ATOM_DISTANCE" or profile == "candidate"))
@@ -130,7 +170,7 @@ def reserve(conn,rid,pid,method):
             (CLAIM, POSE, "ASSIGN_PUBLIC_COMPLEX_V1", method)).fetchone()["n"]
         if count >= limit:
             raise HTTPException(409, "M18_ENVIRONMENT_METHOD_BUDGET")
-    if len(claims)>=3 or any(c["pose_id"]==str(pid) for c in claims):
+    if len(claims)>=(256 if standard else 3) or any(c["pose_id"]==str(pid) for c in claims):
         raise HTTPException(409,"FORMAL_METHOD_JOB_LIMIT")
     return ticket(conn,rid,CLAIM,key,{"pose_id":str(pid),"review_id":review["id"],"method":method,
                         "version_id":pose["version_id"],"key":key,"status":"RESERVED"})[0]
@@ -162,6 +202,8 @@ def calculate(q, fmt, workdir):
         if (payload["protein_chain"]!=q["receptor_chain"] or payload["ligand_chain"]!=q["ligand"]["chain"]
            or payload["ligand_resseq"]!=q["ligand"]["auth_seq_id"] or payload["ligand_resname"]!=q["ligand"]["resname"]):
             raise ValueError("PLIP_POSE_BINDING_MISMATCH")
+        if q.get("qualification_basis")=="DEPOSITED_INSTANCE_AND_CANONICAL_MAPPING_V1":
+            payload["reviewed_mapping"]=q["mapping"]
         payload.update(structure_format=fmt,structure_text=raw.decode(),ligand_sdf=get_blob(q["ligand_sha256"]).decode())
         with TemporaryDirectory(prefix="contacts-",dir=workdir,ignore_cleanup_errors=True) as scratch:
             directory=Path(scratch)
@@ -343,6 +385,23 @@ def router(db, mutate):
             owned(conn,rid,pid,POSE)
             return {"qualifications":records(conn,rid,REVIEW,"pose_id",pid),
                     "analyses":records(conn,rid,ANALYSIS,"pose_id",pid)}
+
+    @api.post("/poses/{pid}/report-figure")
+    async def pose_figure(rid:UUID,pid:UUID,body:PoseCapture,request:Request):
+        def save(conn):
+            from .m2_alignment import verified_capture
+            pose=owned(conn,rid,pid,POSE)
+            if pose.get("source_type")!="M2_STANDARD_BOLTZ" or pose["artifacts"].get("coordinates")!=body.coordinate_sha256:
+                raise HTTPException(422,"CAPTURE_SCOPE_MISMATCH")
+            get_blob(body.coordinate_sha256)
+            if len(json.dumps(body.camera,allow_nan=False))>4000 or not all(isinstance(body.camera.get(k),list) and len(body.camera[k])==3 for k in ("position","target","up")):
+                raise HTTPException(422,"CAPTURE_CAMERA_REQUIRED")
+            png=verified_capture(body.png_base64,body.png_sha256)
+            doc={**body.model_dump(exclude={"png_base64"}),"research_id":str(rid),"pose_id":str(pid),"source":"CHROME_MOLSTAR_CAPTURE","alignment":"NONE",
+                 "pose_label":pose["label"],"width":3200,"height":2500}
+            put_blob(png)
+            return ticket(conn,rid,"CPU_NATIVE_POSE_FIGURE",digest(doc),doc)[0]
+        return await mutate(request,save)
 
     @api.post("/poses/{pid}/analyses")
     async def analyze(rid:UUID,pid:UUID,body:Method,request:Request):

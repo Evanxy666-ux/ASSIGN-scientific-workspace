@@ -128,7 +128,7 @@ def alignment_execution(c, rid):
         if grant is None:
             return {"state": "STANDARD"}
         if str(rid) != grant["research_id"]:
-            return {"state": "OUT_OF_SCOPE"}
+            return {"state": "STANDARD" if fresh.multi_study() else "OUT_OF_SCOPE"}
         modes = [mode for mode in ("GLOBAL", "POCKET") if mode.lower() in grant["methods"]]
         if grant["phase"] == "REVIEWED_RESULT" and not modes:
             # Expiry closes registration. The registered pose can still await the next analysis grant.
@@ -214,8 +214,15 @@ def quota(c,claim):
     pairs=n*(n-1)//2 if claim["spatial"] else 0
     counts={"global_fits":n-1 if claim["mode"]=="GLOBAL" else 0,"pocket_fits":n-1 if claim["mode"]=="POCKET" else 0,
             "occupancy":pairs*2,"centroids":pairs,"mapped_rmsd":len(claim["edges"]) if pairs else 0}
-    grant = fresh.active()
-    if not grant and profile!="product":
+    grant = fresh.for_study(claim.get("research_id"))
+    if not grant and fresh.multi_study():
+        for field, amount in counts.items():
+            if amount:
+                used = c.execute("SELECT coalesce(sum((metadata->'counts'->>%s)::integer),0) AS n "
+                                 "FROM input_batches WHERE kind=%s AND research_id=%s",
+                                 (field, START, claim["research_id"])).fetchone()["n"]
+                checked(used + amount <= 256, "M2_FRAME_BUDGET_EXHAUSTED")
+    elif not grant and profile!="product":
         for field,limit in LIMITS.items():
             used=c.execute("SELECT coalesce(sum((metadata->'counts'->>%s)::integer),0) AS n FROM input_batches WHERE kind=%s AND metadata->>'profile'=%s",
                            (field,START,profile)).fetchone()["n"]
@@ -319,20 +326,11 @@ class Capture(StrictModel):
     selected_position: int | None = None
 
 
-def save_capture(c,rid,aid,body):
+def verified_capture(data,expected):
     from .cpu_storage import sha
-    frame=owned(c,rid,aid,FRAME)
-    grant = fresh.current(c, rid, result=True)
-    scope = {"method":"capture", "frame":frame, "frame_id":str(aid), "coordinates":body.coordinates, "view":body.view}
-    if grant:
-        fresh.method_scope(c, grant, rid, "capture", scope)
-    checked(body.coordinates==frame["coordinates"] and set(body.visibility)==set(frame["coordinates"]),"CAPTURE_SCOPE_MISMATCH")
-    for item in body.visibility.values():
-        checked(isinstance(item,dict) and set(item)=={"protein","ligand","surface"} and all(type(v) is bool for v in item.values()),"CAPTURE_VISIBILITY_REQUIRED")
-    checked(0<len(json.dumps(body.camera,allow_nan=False))<=4000 and all(k in body.camera for k in ("position","target","up")),"CAPTURE_CAMERA_REQUIRED")
-    try: raw=base64.b64decode(body.png_base64,validate=True)
+    try: raw=base64.b64decode(data,validate=True)
     except ValueError:raise HTTPException(422,"INVALID_PNG_CAPTURE") from None
-    checked(sha(raw)==body.png_sha256 and raw.startswith(bytes.fromhex("89504e470d0a1a0a")),"INVALID_PNG_CAPTURE")
+    checked(sha(raw)==expected and raw.startswith(bytes.fromhex("89504e470d0a1a0a")),"INVALID_PNG_CAPTURE")
     offset=8; chunks=[]
     while offset+12<=len(raw):
         size,tag=struct.unpack(">I4s",raw[offset:offset+8]); end=offset+12+size
@@ -342,6 +340,20 @@ def save_capture(c,rid,aid,body):
         chunks.append(tag)
         offset=end
     checked(offset==len(raw) and chunks[-1:]==[b"IEND"] and b"IDAT" in chunks,"INVALID_PNG_CAPTURE")
+    return raw
+
+
+def save_capture(c,rid,aid,body):
+    frame=owned(c,rid,aid,FRAME)
+    grant = fresh.current(c, rid, result=True)
+    scope = {"method":"capture", "frame":frame, "frame_id":str(aid), "coordinates":body.coordinates, "view":body.view}
+    if grant:
+        fresh.method_scope(c, grant, rid, "capture", scope)
+    checked(body.coordinates==frame["coordinates"] and set(body.visibility)==set(frame["coordinates"]),"CAPTURE_SCOPE_MISMATCH")
+    for item in body.visibility.values():
+        checked(isinstance(item,dict) and set(item)=={"protein","ligand","surface"} and all(type(v) is bool for v in item.values()),"CAPTURE_VISIBILITY_REQUIRED")
+    checked(0<len(json.dumps(body.camera,allow_nan=False))<=4000 and all(k in body.camera for k in ("position","target","up")),"CAPTURE_CAMERA_REQUIRED")
+    raw=verified_capture(body.png_base64,body.png_sha256)
     doc=body.model_dump(exclude={"png_base64"})
     key=digest([str(rid),str(aid),doc])
     hit=cached(c,rid,"M2_ALIGNMENT_FIGURE",key)
@@ -350,7 +362,11 @@ def save_capture(c,rid,aid,body):
     if profile=="production":profile="formal"
     if grant:
         profile = "fresh-"+profile
-    if grant or profile in ("candidate","formal"):
+    if not grant and fresh.multi_study():
+        c.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("m2:figure-budget/" + str(rid),))
+        used=c.execute("SELECT count(*) AS n FROM input_batches WHERE kind='M2_ALIGNMENT_FIGURE' AND research_id=%s",(rid,)).fetchone()["n"]
+        checked(used<256,"M2_FRAME_FIGURE_BUDGET_EXHAUSTED")
+    elif grant or profile in ("candidate","formal"):
         c.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",("m2:figure-budget",))
         n=c.execute("SELECT count(*) AS n FROM input_batches WHERE kind='M2_ALIGNMENT_FIGURE' AND metadata->>'profile'=%s",(profile,)).fetchone()["n"]
         checked(n<2,"M2_FRAME_FIGURE_BUDGET_EXHAUSTED")

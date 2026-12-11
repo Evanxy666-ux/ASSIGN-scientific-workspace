@@ -18,8 +18,8 @@ VERSION = "assign.native-method-task.v1"
 
 def select(conn, rid, run_ids, pose_ids=None, reference_id=None, requested=None):
     ids = sorted(str(i) for i in run_ids)
-    if len(ids) != len(set(ids)) or not 1 <= len(ids) <= 2:
-        raise HTTPException(422, "SELECT_ONE_OR_TWO_NATIVE_RUNS")
+    if len(ids) != len(set(ids)) or not 1 <= len(ids) <= 4:
+        raise HTTPException(422, "SELECT_ONE_TO_FOUR_NATIVE_RUNS")
     runs = [owned(conn, rid, UUID(i), predictions.RUN) for i in ids]
     if any(r["adapter"] != "BOLTZ_NATIVE_V1" for r in runs):
         raise HTTPException(422, "STANDARD_NATIVE_RUN_REQUIRED")
@@ -33,7 +33,7 @@ def select(conn, rid, run_ids, pose_ids=None, reference_id=None, requested=None)
         selected = sorted(links)
     else:
         selected = sorted(str(p) for p in pose_ids)
-    if not 1 <= len(selected) <= 2 or len(set(selected)) != len(selected) or not set(selected) <= links.keys():
+    if not 1 <= len(selected) <= 4 or len(set(selected)) != len(selected) or not set(selected) <= links.keys():
         raise HTTPException(422, "REGISTERED_NATIVE_SAMPLE_REQUIRED")
     if {links[p] for p in selected} != set(ids):
         raise HTTPException(422, "NATIVE_RUN_SAMPLE_SELECTION_MISMATCH")
@@ -48,7 +48,7 @@ def select(conn, rid, run_ids, pose_ids=None, reference_id=None, requested=None)
     reference = str(reference_id) if reference_id else None
     if reference:
         other = owned(conn, rid, UUID(reference), legacy.POSE)
-        if len(selected) != 1 or other["source_type"] != "EXPERIMENTAL_COMPLEX" or other["accession"] != poses[0]["accession"]:
+        if len(selected) > 3 or other["source_type"] != "EXPERIMENTAL_COMPLEX" or any(p["accession"] != other["accession"] for p in poses):
             raise HTTPException(422, "SAME_TARGET_EXPERIMENTAL_REFERENCE_REQUIRED")
         if not any(legacy.records(conn, rid, legacy.REVIEW, "pose_id", reference)):
             raise HTTPException(422, "REVIEWED_EXPERIMENTAL_REFERENCE_REQUIRED")
@@ -131,7 +131,7 @@ def execute(db, rid, job, poses, lineage):
                 stages.append({"method": method, "pose": pose["id"], "status": "RESTRICTED", "reason": jobs.failure(exc)})
         # Stage 6 authorizes native PLIP alone. The experimental side has reviewed
         # limitations and contributes distance data only, even if the UI chose it as reference.
-        g = fresh.active()
+        g = fresh.for_study(rid)
         reference_allowed = not (g and g["phase"] == fresh.ANALYSIS_PHASE and method == methods.PLIP)
         if job.get("reference_pose_id") and reference_allowed:
             try:
@@ -142,7 +142,7 @@ def execute(db, rid, job, poses, lineage):
                                "result": result["id"], "result_sha256": result["result_sha256"]})
             except issues as exc:
                 stages.append({"method": method, "pose": job["reference_pose_id"], "status": "RESTRICTED", "reason": jobs.failure(exc)})
-        if len(results) == 2:
+        if len(results) >= 2:
             try:
                 pairs, _ = jobs.compare_outputs(db, rid, job, results, method, lineage)
                 stages.append({"method": method, "pairs": pairs})

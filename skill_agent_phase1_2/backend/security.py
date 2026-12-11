@@ -78,13 +78,13 @@ class LocalBoundary(BaseHTTPMiddleware):
                                              '/api/v1/providers/deepseek/clear', '/api/v1/capabilities/refresh'} or re.fullmatch(
                             r'/api/v1/researches/[0-9a-f-]{36}/cpu/'
                             r'(?:binding-predictions/(?:uploads(?:/[0-9a-f-]{36}/(?:parts|cancel))?|imports/[0-9a-f-]{36}/(?:validate|commit)|analysis-jobs(?:/[0-9a-f-]{36}/(?:resume|cancel))?|packages|reviewed-source|alignments(?:/[0-9a-f-]{36}/figures)?|outputs(?:/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/render-recovery)?)|'
-                            r'sources|upload-screen|screenings|selection|demo|reports|edits|admet-results|admet-predictions(?:/batch)?|'
+                            r'sources|upload-screen|screenings|selection|demo|reports|nominations|manuscript-reports|edits|admet-results|admet-predictions(?:/batch)?|'
                             r'syncraft/generations(?:/[0-9a-f-]{36}/(?:resume-local|proposals/[0-9a-f-]{36}/(?:candidate|admet|reports)))?|'
                             r'evidence/discoveries(?:/[0-9a-f-]{36}/(?:cancel|updates|resume|recover-references))?|'
                             r'references/[A-Za-z0-9_.:-]{1,128}/roles|molecule-imports|'
                             r'molecules/[A-Za-z0-9_.:-]{1,160}/identity-recoveries|molecular-comparisons(?:/batches)?|'
                             r'public-structures(?:/[0-9a-f-]{36}/(?:imports|structural-reference)|/tasks/[0-9a-f-]{36}/(?:resume|cancel))?|'
-                            r'poses/[0-9a-f-]{36}/analyses|contact-comparisons|context|literature/searches(?:/[0-9a-f-]{36}/cancel)?|poses/compare|contacts(?:/compare)?|fishing/handoffs(?:/[0-9a-f-]{36}/returns)?)',
+                            r'poses/[0-9a-f-]{36}/(?:analyses|report-figure)|contact-comparisons|context|literature/searches(?:/[0-9a-f-]{36}/cancel)?|poses/compare|contacts(?:/compare)?|fishing/handoffs(?:/[0-9a-f-]{36}/returns)?)',
                             request.url.path
                         )
                     )
@@ -99,7 +99,7 @@ class LocalBoundary(BaseHTTPMiddleware):
                                 re.fullmatch(r"/api/v1/m3/cloud-profiles(?:/[0-9a-f-]{36}/"
                                              r"(?:trust|reset-trust|probe|bootstrap|clear-credential))?", path)
                                 or re.fullmatch(r"/api/v1/researches/[0-9a-f-]{36}/cpu/m3/"
-                                                r"(?:plans(?:/[0-9a-f-]{36}/(?:approve|cancel))?|windows|msa)", path)
+                                                r"(?:plans(?:/[0-9a-f-]{36}/(?:approve|cancel|retry))?|windows|msa|constructs/full-length)", path)
                             )
                         elif request.method == "DELETE":
                             allowed = allowed or bool(re.fullmatch(r"/api/v1/m3/cloud-profiles/[0-9a-f-]{36}", path))

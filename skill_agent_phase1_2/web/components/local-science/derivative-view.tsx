@@ -4,7 +4,8 @@ import type {ReactNode} from 'react';
 import {metric} from './science-types';
 import type {Derivative,Translate} from './science-types';
 
-const changes:Record<string,[number,number,string]>={TERMINAL_F_TO_CL:[9,17,'F → Cl'],TERMINAL_CL_TO_F:[17,9,'Cl → F'],ALCOHOL_OH_TO_F:[8,9,'OH → F']};
+const changes:Record<string,[number,number,string]>={TERMINAL_F_TO_CL:[9,17,'F → Cl'],TERMINAL_CL_TO_F:[17,9,'Cl → F'],ALCOHOL_OH_TO_F:[8,9,'OH → F'],
+  TERMINAL_F_TO_BR:[9,35,"F → Br"], TERMINAL_CL_TO_BR:[17,35,"Cl → Br"], TERMINAL_BR_TO_CL:[35,17,"Br → Cl"], TERMINAL_BR_TO_F:[35,9,"Br → F"], TERMINAL_F_TO_OH:[9,8,"F → OH"], TERMINAL_CL_TO_OH:[17,8,"Cl → OH"], AROMATIC_CH_TO_N:[6,7,"Aryl CH → N"]};
 const properties=[['Formula','Formula',''],['MW','MW','Da'],['cLogP','cLogP',''],['TPSA','TPSA','Å²'],['HBD','HBD',''],['HBA','HBA','']] as const;
 function depiction(svg:string|undefined,index:number){
   if(!svg||svg.length>500000||!Number.isInteger(index)||index<0||/<!DOCTYPE|<!ENTITY/i.test(svg))return null;

@@ -26,7 +26,8 @@ const descriptorFields=[
   ['HBA','HBA',''],['RotatableBonds','Rotatable bonds',''],['QED','QED',''],['FormalCharge','Formal charge','e'],['HeavyAtomCount','Heavy atoms','']
 ] as const;
 function formula(c:Candidate){return metric(c.descriptors.Formula??c.identity.molecular_formula??c.identity.formula??c.descriptors.MolecularFormula);}
-const rules:Record<string,string>={TERMINAL_F_TO_CL:'F → Cl',TERMINAL_CL_TO_F:'Cl → F',ALCOHOL_OH_TO_F:'OH → F'};
+const rules:Record<string,string>={TERMINAL_F_TO_CL:'F → Cl',TERMINAL_CL_TO_F:'Cl → F',ALCOHOL_OH_TO_F:'OH → F',
+  TERMINAL_F_TO_BR:"F → Br", TERMINAL_CL_TO_BR:"Cl → Br", TERMINAL_BR_TO_CL:"Br → Cl", TERMINAL_BR_TO_F:"Br → F", TERMINAL_F_TO_OH:"F → OH", TERMINAL_CL_TO_OH:"Cl → OH", AROMATIC_CH_TO_N:"Aryl CH → N"};
 export function Chemistry({view,fixedParent,base,admetAvailable,admetResults,version,selections,derivatives,submit,busy,t}:{view:string;fixedParent?:Candidate;base:string;admetAvailable:boolean;admetResults:AdmetResult[];version:Version;selections:Selection[];derivatives:Derivative[];submit:Submit;busy:boolean;t:Translate}){
 
   const router=useRouter();
@@ -94,7 +95,7 @@ export function Chemistry({view,fixedParent,base,admetAvailable,admetResults,ver
       <button disabled={busy} onClick={()=>void next('/fishing/handoffs','target-fishing',{version_id:version.id,identity_hash:c.identity_hash})}>{t('生成靶点反钓查询包','Generate target-fishing query package')}</button>
       <Link href={destination('research-agent',study,newScope(c))}>{t('发起云端 Boltz-2 预测','Plan a cloud Boltz-2 prediction')}</Link>
       <button disabled={busy} onClick={()=>void next('/reports','reports',{version_id:version.id})}>{t('一键生成双语科研报告','Generate bilingual reports')}</button>
-    </nav>}<BatchAdmet version={version} results={admetResults} available={admetAvailable} submit={submit} busy={busy} t={t}/></>}
+    </nav>}<BatchAdmet base={base} version={version} results={admetResults} available={admetAvailable} submit={submit} busy={busy} t={t}/></>}
     {admet&&<Admet key={version.id+c.identity_hash} localAvailable={admetAvailable} base={base} version={version.id} candidate={c} results={admetResults} submit={submit} busy={busy} t={t}/>}
     {editing&&<section><h3>{t('确定性化学编辑','Deterministic chemical editing')}</h3>
       {!chosen?<p>{t('该分子缺少适用于当前规则的位点。','No eligible site for the available rules.')}</p>:<form onSubmit={e=>{e.preventDefault();void submit('/edits',{version_id:version.id,identity_hash:c.identity_hash,origin,rule:chosen.rule,atom_index:chosen.atom_index},t('衍生物及母子关系已登记。','Derivative and lineage saved.'));}}>

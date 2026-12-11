@@ -47,6 +47,7 @@ class BatchPrediction(StrictModel):
     version_id: UUID
     identity_hashes: list[Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]] | None = Field(default=None, min_length=1, max_length=20)
     include_uncomputed: bool = Field(default=False, strict=True)
+    include_derivatives: bool = Field(default=False, strict=True)
 
     @model_validator(mode="after")
     def validate_selection(self):
@@ -172,6 +173,15 @@ def predict_batch(conn, rid, body):
     version = str(body.version_id)
     screen = owned(conn, rid, body.version_id, "CPU_SCREEN")
     candidates = {m["identity_hash"]: m for m in screen["candidates"]}
+    if getattr(body,"include_derivatives",False) or any(uid not in candidates for uid in (body.identity_hashes or [])):
+        from .cpu_molecule_library import catalog
+        for entry in catalog(conn,rid).values():
+            if entry["role"] != "DERIVATIVE" or entry.get("version_id") != version:
+                continue
+            child=owned(conn,rid,UUID(entry["id"]),"CPU_DERIVATIVE")
+            candidates.setdefault(entry["identity_hash"],{"identity":child["identity"],"identity_hash":entry["identity_hash"],
+                "smiles":entry["smiles"],"mol_id":entry["name"],"lineage":{"role":"derivative",
+                "registered_child_id":entry["id"],"parent_identity_hash":entry["parent_identity_hash"]}})
     selected = body.identity_hashes or list(candidates)
     if any(uid not in candidates for uid in selected):
         reject("IDENTITY_OUTSIDE_SCREENING")
@@ -203,7 +213,7 @@ def predict_batch(conn, rid, body):
         for uid, doc in zip(pending, docs, strict=True):
             if not same_contract(doc.get("provenance", {}), response["provenance"]):
                 reject("RUNTIME_CONTRACT_CHANGED")
-            results[uid] = persist_result(conn, rid, candidates[uid], version, {"role":"screened_candidate"},
+            results[uid] = persist_result(conn, rid, candidates[uid], version, candidates[uid].get("lineage",{"role":"screened_candidate"}),
                                           doc, response["provenance"])
     skipped = len(results) - len(pending)
     returned = pending if body.include_uncomputed else selected

@@ -298,9 +298,11 @@ def create_app(settings=None):
 
     def capabilities(request: Request, *, refresh=False):
         items = list(tool_cache.get(refresh=refresh))
-        configured = vault.status(request.cookies.get(COOKIE))["configured"]
+        credential = vault.status(request.cookies.get(COOKIE))
+        configured = credential["configured"]
         items.append({"id":"ai", "status":"AVAILABLE" if configured else "NOT_CONFIGURED", "version":None,
-                      "reason":"BYOK_SESSION_CONFIGURED" if configured else "BYOK_KEY_REQUIRED", "verified":False})
+                      "reason":credential.get("storage_mode", "SESSION_MEMORY") if configured else "BYOK_KEY_REQUIRED",
+                      "storage_mode":credential.get("storage_mode") if configured else None, "verified":False})
         items.append({"id":"external_data", "status":"AVAILABLE", "verified":False,
                       "version":"1", "reason":"PUBLIC_ACCESSION_QUERY_OR_SAVED_EVIDENCE"})
         count = ready_servers.get() if app.state.m3_cloud else 0
@@ -391,6 +393,10 @@ def create_app(settings=None):
         return await mutate(request, create_scoped)
 
     from . import cpu_research, cpu_reports, cpu_admet, cpu_contacts, cpu_fishing
+    from . import cpu_nominations
+    from . import cpu_manuscript_report
+    app.include_router(cpu_manuscript_report.router(db,mutate))
+    app.include_router(cpu_nominations.router(db,mutate))
     app.include_router(cpu_fishing.router(db,mutate))
     from . import cpu_context, cpu_references, cpu_pose_evidence
     app.include_router(cpu_context.router(db, mutate))
