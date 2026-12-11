@@ -24,7 +24,7 @@ export function BatchAdmet({base,version,results,available,submit,busy,t}:{base:
   const endpoints=measured[0]?.r.endpoints??[];
   async function run(selection?:string[]){
     setRunning(true);
-    try{const done=await submit('/admet-predictions/batch',{version_id:version.id,...(selection?{identity_hashes:selection}:{include_uncomputed:true,include_derivatives:true})},t('批量预测已登记。','Batch predictions saved.')) as Summary|undefined;
+    try{const done=await submit('/admet-predictions/batch',{version_id:version.id,...(selection?{identity_hashes:selection,include_derivatives:true}:{include_uncomputed:true,include_derivatives:true})},t('批量预测已登记。','Batch predictions saved.')) as Summary|undefined;
       if(done){setSummary(done);setOpen(true);}
     }finally{setRunning(false);}
   }

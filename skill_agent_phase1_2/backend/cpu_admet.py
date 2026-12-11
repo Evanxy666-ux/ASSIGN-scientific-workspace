@@ -173,7 +173,7 @@ def predict_batch(conn, rid, body):
     version = str(body.version_id)
     screen = owned(conn, rid, body.version_id, "CPU_SCREEN")
     candidates = {m["identity_hash"]: m for m in screen["candidates"]}
-    if getattr(body,"include_derivatives",False) or any(uid not in candidates for uid in (body.identity_hashes or [])):
+    if getattr(body,"include_derivatives",False):
         from .cpu_molecule_library import catalog
         for entry in catalog(conn,rid).values():
             if entry["role"] != "DERIVATIVE" or entry.get("version_id") != version:

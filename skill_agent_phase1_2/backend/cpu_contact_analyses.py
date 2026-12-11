@@ -376,16 +376,8 @@ def find_comparisons(conn, rid, body):
     return {"comparison": current, "sensitivity": sensitivity}
 
 
-def router(db, mutate):
+def capture_router(db,mutate):
     api=APIRouter(prefix="/api/v1/researches/{rid}/cpu")
-
-    @api.get("/poses/{pid}/analyses")
-    def list_analyses(rid:UUID,pid:UUID):
-        with db.transaction() as conn:
-            owned(conn,rid,pid,POSE)
-            return {"qualifications":records(conn,rid,REVIEW,"pose_id",pid),
-                    "analyses":records(conn,rid,ANALYSIS,"pose_id",pid)}
-
     @api.post("/poses/{pid}/report-figure")
     async def pose_figure(rid:UUID,pid:UUID,body:PoseCapture,request:Request):
         def save(conn):
@@ -402,6 +394,19 @@ def router(db, mutate):
             put_blob(png)
             return ticket(conn,rid,"CPU_NATIVE_POSE_FIGURE",digest(doc),doc)[0]
         return await mutate(request,save)
+
+    return api
+
+
+def router(db, mutate):
+    api=APIRouter(prefix="/api/v1/researches/{rid}/cpu")
+
+    @api.get("/poses/{pid}/analyses")
+    def list_analyses(rid:UUID,pid:UUID):
+        with db.transaction() as conn:
+            owned(conn,rid,pid,POSE)
+            return {"qualifications":records(conn,rid,REVIEW,"pose_id",pid),
+                    "analyses":records(conn,rid,ANALYSIS,"pose_id",pid)}
 
     @api.post("/poses/{pid}/analyses")
     async def analyze(rid:UUID,pid:UUID,body:Method,request:Request):

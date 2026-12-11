@@ -715,8 +715,8 @@
     },
     {
       "path": "skill_agent_phase1_2/backend/cpu_admet.py",
-      "bytes": 14050,
-      "sha256": "8f3b61b0eb81e7a6d6f983f4bbf28edbeabba626b5373e0882aeff2c81a189b4"
+      "bytes": 13980,
+      "sha256": "839b9022b6e5548ff97f4608f00a878dce4b17cabed0fa3e558dcc4dbfe654a8"
     },
     {
       "path": "skill_agent_phase1_2/backend/cpu_admet_comparison.py",
@@ -725,8 +725,8 @@
     },
     {
       "path": "skill_agent_phase1_2/backend/cpu_app.py",
-      "bytes": 22601,
-      "sha256": "8ad72c0408dbb94d838ee78aadcf22d62ce5b3a3f79facde9e7b16e6e4bdd071"
+      "bytes": 22672,
+      "sha256": "8fdc097cef48bfc4aa5a4d66ef625ffcc0ecc1bd3a5ca6074779e06e1bb9c57e"
     },
     {
       "path": "skill_agent_phase1_2/backend/cpu_byok.py",
@@ -735,8 +735,8 @@
     },
     {
       "path": "skill_agent_phase1_2/backend/cpu_contact_analyses.py",
-      "bytes": 24482,
-      "sha256": "44561435d1c80b773d115f58c462a6a6938657f22038aea0887839b71475d9ae"
+      "bytes": 24587,
+      "sha256": "5db15969ff7b583fa0599c14abb3f7d1ac741919e25f88657c3a460a14661ee0"
     },
     {
       "path": "skill_agent_phase1_2/backend/cpu_contacts.py",
@@ -2410,8 +2410,8 @@
     },
     {
       "path": "skill_agent_phase1_2/tests/scientific/test_m1_chemistry.py",
-      "bytes": 5624,
-      "sha256": "6ef7806b000f0863ccdf58bcc112565d429cf50005a6555929d1d612d12fbe60"
+      "bytes": 5765,
+      "sha256": "cafdc83fe277e0db735d2317f815d74abfbb9ef45152d18d5cbe68ea9f5ee67b"
     },
     {
       "path": "skill_agent_phase1_2/tests/scientific/test_m1_local_admet.py",
@@ -2980,8 +2980,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/batch-admet.tsx",
-      "bytes": 5627,
-      "sha256": "e5a0ae7e8edd8130409134e470dbbd98a5acce248b84689f59f8be27a372a7b3"
+      "bytes": 5652,
+      "sha256": "1be8189307b6d98356d9a2bc01f8cb5ab8680f450f44db1d234288f84f80c0b9"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/binding-contacts.tsx",
@@ -3050,8 +3050,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/chemistry-view.tsx",
-      "bytes": 13932,
-      "sha256": "1bc2425eddc678581260d511a91060f2f2460339510f9dca11490e4b6c356524"
+      "bytes": 14126,
+      "sha256": "6576439be2a4eca7ce9450b82c85f375c508b06833468acf5ba43a872f4071af"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/cloud-boltz-plan-card.tsx",
@@ -3130,8 +3130,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/figure-lightbox.tsx",
-      "bytes": 7951,
-      "sha256": "c86e4b4951ab3520984ecae743d44d9de7478da8d8d0d0a97485efdf622f8c48"
+      "bytes": 7966,
+      "sha256": "88884c758481725fdfc39df8aea7d971db30d79769fb252b428ba4cd6d523dcb"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/fishing-view.tsx",

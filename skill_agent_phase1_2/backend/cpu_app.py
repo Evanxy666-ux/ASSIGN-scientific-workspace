@@ -416,6 +416,7 @@ def create_app(settings=None):
     app.include_router(m2_packages.router(db, mutate))
     app.include_router(m2_intake.router(db, mutate))
     app.include_router(cpu_contact_analyses.router(db, mutate))
+    app.include_router(cpu_contact_analyses.capture_router(db,mutate))
     app.include_router(cpu_pose_evidence.router(db, mutate))
     app.include_router(cpu_research.router(db,mutate))
     app.include_router(cpu_reports.router(db,mutate))

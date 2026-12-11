@@ -48,7 +48,7 @@ export function FigureLightbox(){
       const el=clicked?.dataset.figureTrigger?clicked.previousElementSibling as HTMLElement:clicked;
       if(!el)return;
       event.preventDefault();
-      const group=el.closest('[data-figure-gallery],section,article,main')||document.body;
+      const group=el.closest('[data-figure-gallery]')||el.closest('section,article,main')||document.body;
       const elements=Array.from(group.querySelectorAll('[data-figure-open]'));
       const visible=elements.map(node=>({node,item:source(node)})).filter(entry=>entry.item!==null);
       const at=visible.findIndex(entry=>entry.node===el);
