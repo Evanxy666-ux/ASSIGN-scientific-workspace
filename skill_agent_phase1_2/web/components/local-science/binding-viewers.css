@@ -1,6 +1,6 @@
 /* Scientific viewports are sized in CSS pixels. Keep legacy M1 viewer sizing outside this workspace. */
 .bp-structure,.bp-contacts{min-width:0;max-width:100%}
-.bp-structure{container-type:inline-size}
+.bp-structure{min-width:0}
 .research-shell main .bp-stage-tools,.research-shell main .bp-contact-tools{display:flex;align-items:end;flex-wrap:wrap;gap:.5rem 1rem;margin:0 0 .65rem}
 .research-shell main :is(.bp-stage-tools,.bp-contact-tools,.bp-control-fields,.bp-side-head) label{margin:0;font-size:.82rem;font-weight:600}
 .research-shell main :is(.bp-stage-tools,.bp-contact-tools,.bp-control-fields,.bp-side-head) select,.research-shell main .bp-contact-tools input{width:auto;max-width:100%;min-height:32px;padding:.25rem .45rem;margin:.15rem 0 0}
@@ -33,6 +33,10 @@
 .bp-structure:fullscreen{background:#fff;width:100%;height:100%;padding:.65rem;overflow:auto;box-sizing:border-box}
 .research-shell main .bp-structure:fullscreen .mol-viewport{height:calc(100dvh - 145px)}
 .research-shell main .bp-structure:fullscreen .bp-independent .mol-viewport{height:calc(100dvh - 185px)}
+/* Expand the canvas inside the viewer that actually entered fullscreen. */
+.research-shell main .bp-structure-display .mol-pane:is(:fullscreen,.mol-immersive)>.mol-viewport,
+.research-shell main .bp-independent.mol-immersive .mol-viewport,
+.research-shell main .bp-structure.mol-immersive .mol-viewport{height:calc(100dvh - 11rem);min-height:0}
 .bp-contacts table{width:100%;table-layout:auto}
 .bp-contacts th,.bp-contacts td{padding:.35rem .5rem;vertical-align:middle}
 .bp-members{position:relative}.bp-members>div{position:absolute;z-index:4;top:100%;right:0;min-width:13rem;padding:.6rem;border:1px solid #b8cacc;background:white;box-shadow:0 3px 10px #00232320}

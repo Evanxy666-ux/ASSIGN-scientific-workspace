@@ -3035,8 +3035,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/binding-viewers.css",
-      "bytes": 6989,
-      "sha256": "b50a2c7b36350a64e9904408a8565ec2ea3159beb71b5499de21b9bc726b270d"
+      "bytes": 7320,
+      "sha256": "b76338169d8db71c377ed18f081bcb8468a152b44fe71c9b94a413b19aa40655"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/binding-workspace.tsx",
