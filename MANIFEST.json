@@ -3085,8 +3085,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/derivative-view.tsx",
-      "bytes": 5971,
-      "sha256": "c776df0ce6f816f5b489b99bb951dc2f200e73528d68a768077256d235a44429"
+      "bytes": 6249,
+      "sha256": "1c8250b78adbbe830a7c0dc7908bf878669f26b1e756276bdb859b483e6c9e28"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/discovery-evidence.module.css",
@@ -3135,8 +3135,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/fishing-view.tsx",
-      "bytes": 12835,
-      "sha256": "ab5c9b43741abc83105e086ed0960f66168280342e41c345ccf3c10689e83aaf"
+      "bytes": 12821,
+      "sha256": "d1b1bb297cd51c1f8136865bf63f2d71caeb436a9efe3421b51852a6a414e68b"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/historical-evidence.tsx",
@@ -3215,8 +3215,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/science-types.ts",
-      "bytes": 4088,
-      "sha256": "bb8838cae5117736421def8968a191393799b5540138004905461ad6a5fac9da"
+      "bytes": 4112,
+      "sha256": "fc986a8ac97f12f487ee551f4b306561d57486028f0217287eaf776ed547bfe4"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/science-workspace.tsx",

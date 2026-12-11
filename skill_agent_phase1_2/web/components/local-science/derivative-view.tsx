@@ -30,6 +30,10 @@ function compare(r:Derivative){
      r.child?.identity?.identity_hash!==r.child_identity_hash)return null;
   const childIndex=mapping.find(p=>p.parent_index===r.atom_index)?.child_index;
   if(childIndex===undefined)return null;
+  if(r.parent.highlighted_svg && r.child.highlighted_svg){
+    const image=(svg:string)=>({url:'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg),bond:undefined});
+    return {parent:image(r.parent.highlighted_svg),child:image(r.child.highlighted_svg),childIndex};
+  }
   const parent=depiction(r.parent.svg,r.atom_index),child=depiction(r.child.svg,childIndex);
   if(!parent||!child||!mapping.some(p=>p.parent_index===parent.neighbor&&p.child_index===child.neighbor))return null;
   return {parent,child,childIndex};

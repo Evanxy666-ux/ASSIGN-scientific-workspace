@@ -3,7 +3,7 @@ import {useEffect,useRef,useState} from 'react';
 import Link from 'next/link';
 import {explain,get,getFile,post} from './api-client';
 import {filePayload,metric} from './science-types';
-import {contextToken} from './navigation';
+import {contextToken,destination} from './navigation';
 import type {Translate,Workspace} from './science-types';
 type Returned={id:string;handoff_id:string;version_id:string;source_sha256:string;provenance:string;binding_status:string;row_count:number;records:{source_ordinal:number;source_rank?:string|number|null;model_pocket_identifier:string;score:number;target_accession_hint?:string;accession_status:string}[];issues:string[]};
 type Subject={id:string;name:string;role:'CANDIDATE'|'PARENT'|'DERIVATIVE';version_id:string;identity_hash:string;full_inchikey:string};
@@ -73,7 +73,7 @@ export function Fishing({base,data,versionId,en,t}:{base:string;data:Workspace;v
     <PocketChart result={r} t={t}/><div className="actions"><label>{t('过滤口袋或靶点','Filter pocket or target')}<input type="search" value={filter} onChange={e=>setFilter(e.target.value)}/></label><label>{t('排序','Order')}<select value={order} onChange={e=>setOrder(e.target.value)}><option value="source">{t('原始顺序','Source order')}</option><option value="score">{t('得分降序','Descending score')}</option></select></label></div><div className="table-wrap"><table><thead><tr><th>{t('来源排名','Source rank')}</th><th>{t('原始顺序','Source order')}</th><th>{t('结构或口袋','Structure or pocket')}</th><th>DrugCLIP score</th><th>{t('靶点线索','Target hint')}</th></tr></thead><tbody>{r.records.filter(row=>(row.model_pocket_identifier+' '+(row.target_accession_hint||'')).toLowerCase().includes(filter.trim().toLowerCase())).sort((a,b)=>order==='score'?b.score-a.score||a.source_ordinal-b.source_ordinal:a.source_ordinal-b.source_ordinal).map(row=><tr key={row.source_ordinal}><td>{metric(row.source_rank)}</td><td>{row.source_ordinal}</td><td>{row.model_pocket_identifier}</td><td>{metric(row.score)}</td><td>{row.target_accession_hint||'—'}</td></tr>)}</tbody></table></div>
     <button disabled={busy} onClick={()=>void perform(()=>download(endpoint+'/'+active.id+'/returns/'+r.id+'/source',r.source_sha256,'returned.csv',current))}>{t('下载原始返回 CSV','Download original return CSV')}</button></article>)}
     </>}
-    {active?.returns.length?<Link href={'/researches/'+data.research_id+'/candidates?version='+active.version_id+'&candidate='+encodeURIComponent(active.identity_hash)}>{t('已核阅反钓结果 · 前往筛选页选定母体','Review complete · select parent in Candidates')}</Link>:null}
+    {active?.returns.length?<Link href={destination('candidates',data.research_id,{version:active.version_id,candidate:active.identity_hash})}>{t('已核阅反钓结果 · 前往筛选页选定母体','Review complete · select parent in Candidates')}</Link>:null}
     <p>{t('靶点反查提供待验证的靶点线索。','Target fishing produces target hypotheses for follow-up.')}</p>
   </section>;
 }
