@@ -291,6 +291,10 @@ def test_offline_cache_resolution_and_prediction_arguments(tmp_path, monkeypatch
         for name in names:
             (directory / name).write_bytes(b"fixture")
         assert remote.resolve_boltz_cache() == directory.resolve()
+    (node / "mols").mkdir()
+    assert remote.resolve_boltz_cache() == node.resolve()
+    (override / "ccd.pkl").touch()
+    assert remote.resolve_boltz_cache() == override.resolve()
     (override / names[1]).unlink()
     (local / ".boltz" / names[0]).unlink()
     assert remote.resolve_boltz_cache() == node.resolve()
@@ -321,7 +325,8 @@ def test_completed_runner_packages_actual_version_and_seed(tmp_path, monkeypatch
         manifest = json.loads(archive.read("m3-result-manifest.json"))
     assert (manifest["job_id"], manifest["attempt_id"], manifest["boltz_version"], manifest["executed_seed"]) == (job.name, attempt, "2.2.1", 71)
 
-def test_cloud_result_to_local_analysis_and_reuse(monkeypatch):
+@pytest.mark.parametrize("retry_large_msa", [False, True], ids=["native", "large-msa-retry"])
+def test_cloud_result_to_local_analysis_and_reuse(monkeypatch, retry_large_msa):
     """Exercise actual intake, geometry and reuse in a disposable PostgreSQL database."""
     from contextlib import asynccontextmanager
     from uuid import UUID
@@ -360,7 +365,12 @@ def test_cloud_result_to_local_analysis_and_reuse(monkeypatch):
             (id,name,host,port,username,auth_kind,secret_ref,remote_work_dir,remote_python_hint,host_key_fingerprint,last_probe_json)
             VALUES (%s,%s,'fixture.invalid',22,'fixture','PASSWORD',%s,'/fixture/work','/fixture/python','fixture-pin',%s)""",
             (profile_id, "Fixture " + str(profile_id), str(profile_id), jobs.json_value({"status":"READY"})))
-        scope = jobs.PlanInput(profile_id=profile_id, construct_id=cid, molecule_ids=[str(mol)], seeds=[71], msa_mode="SINGLE_SEQUENCE")
+        if retry_large_msa:
+            raw = b"key,sequence\n0,AL\n" + (b"-1,A" + b"a" * 1000 + b"L\n") * 3980
+            assert 4_000_000 < len(raw) <= 16 * 1024**2
+            frozen = jobs.m3_msa_vault.freeze(conn, rid, "TESTAL", "AL", raw, "USER_UPLOADED")
+        scope = jobs.PlanInput(profile_id=profile_id, construct_id=cid, molecule_ids=[str(mol)], seeds=[71],
+                               msa_mode="FROZEN_REUSE" if retry_large_msa else "SINGLE_SEQUENCE")
         plan = jobs.create_plan(conn, rid, scope)
         jobs.approve_plan(conn,rid,plan["id"],plan["plan_sha256"])
 
@@ -388,6 +398,9 @@ def test_cloud_result_to_local_analysis_and_reuse(monkeypatch):
         def __init__(self, connection, profile):
             assert connection is None
         async def upload(self, job_id, members):
+            if retry_large_msa:
+                assert str(job_id) == retry_remote_id
+                assert any(value == raw for value in members.values())
             package.update(members)
         async def command(self, action, job_id, **kwargs):
             if action == "status":
@@ -399,7 +412,8 @@ def test_cloud_result_to_local_analysis_and_reuse(monkeypatch):
             return {"status":"PACKED"}
         async def result(self, job_id, evidence):
             with db.transaction() as conn:
-                job = conn.execute("SELECT * FROM m3_cloud_boltz_job WHERE id=%s", (job_id,)).fetchone()
+                job = conn.execute("SELECT * FROM m3_cloud_boltz_job WHERE plan_id=%s", (plan["id"],)).fetchone()
+                assert jobs.remote_job_id(job) == str(job_id)
                 # The public native parser sees the same returned bytes without internal SSH custody.
                 inputs = {name:package[name] for name in ("manifest.json","input.yaml","prediction_config.json","residue-mapping.json")}
                 files = {**inputs, **outputs, "prediction-import.json":json.dumps({
@@ -422,6 +436,33 @@ def test_cloud_result_to_local_analysis_and_reuse(monkeypatch):
     monkeypatch.setattr(jobs,"connect",connection_stub)
     monkeypatch.setattr(jobs,"secret_for",lambda profile: None)
     monkeypatch.setattr(jobs,"RunnerTransport",LocalTransport)
+    if retry_large_msa:
+        with monkeypatch.context() as fault:
+            def fail_compile(*args, **kwargs):
+                assert kwargs["msa_bytes"] == raw
+                raise ValueError("unstructured fixture error")
+            fault.setattr(jobs.m2_packages, "compile_registered", fail_compile)
+            asyncio.run(jobs.CloudWorker(db).step())
+        with db.transaction() as conn:
+            before = conn.execute("SELECT * FROM m3_cloud_boltz_job WHERE plan_id=%s", (plan["id"],)).fetchone()
+            assert (before["status"], before["error_code"]) == ("FAILED", "M3_INPUT_PACKAGE_COMPILE_FAILED")
+            renewed = jobs.retry_plan(conn,rid,plan["id"])
+            assert renewed["status"] == "RUNNING" and renewed["frozen_msa_sha256"] == frozen["msa_sha256"]
+            rows = conn.execute("SELECT * FROM m3_cloud_boltz_job WHERE plan_id=%s", (plan["id"],)).fetchall()
+            assert len(rows) == 1 and rows[0]["id"] == before["id"] and rows[0]["status"] == "QUEUED"
+            assert rows[0]["attempt_id"] != before["attempt_id"] and rows[0]["error_code"] is None
+            retry_remote_id = jobs.remote_job_id(rows[0])
+            assert retry_remote_id != jobs.remote_job_id(before)
+        with monkeypatch.context() as fault:
+            @asynccontextmanager
+            async def offline(*args):
+                raise ConnectionResetError("fixture")
+                yield
+            fault.setattr(jobs, "connect", offline)
+            asyncio.run(jobs.CloudWorker(db).step())
+        with db.transaction() as conn:
+            status = conn.execute("SELECT status,error_code FROM m3_cloud_boltz_job WHERE id=%s", (before["id"],)).fetchone()
+            assert status == {"status":"UPLOADING","error_code":"M3_SSH_TRANSIENT_RETRY"}
     asyncio.run(jobs.CloudWorker(db).step())
     with db.transaction() as conn:
         job = conn.execute("SELECT * FROM m3_cloud_boltz_job WHERE plan_id=%s", (plan["id"],)).fetchone()

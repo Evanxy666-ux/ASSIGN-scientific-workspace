@@ -51,10 +51,15 @@ def resolve_boltz_cache() -> Path | None:
     configured = os.environ.get("BOLTZ_CACHE")
     paths = ([Path(configured).expanduser()] if configured else []) + [
         Path.home() / ".boltz", *SYSTEM_CACHES]
+    fallback = None
     for path in paths:
-        if all((path / name).is_file() for name in ("boltz2_conf.ckpt", "boltz2_aff.ckpt")):
+        if not all((path / name).is_file() for name in ("boltz2_conf.ckpt", "boltz2_aff.ckpt")):
+            continue
+        if (path / "mols").is_dir() or any((path / name).is_file() for name in ("mols.tar", "ccd.pkl")):
             return path.resolve()
-    return None
+        if fallback is None:
+            fallback = path.resolve()
+    return fallback
 
 
 def probe():

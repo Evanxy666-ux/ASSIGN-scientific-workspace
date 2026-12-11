@@ -197,7 +197,8 @@ def switch_release(mode, candidate_path, lease, state_path=None):
         backup = read(proof / "protection.json")
         require(hash_file(proof / "artifact-manifest.json") == backup["artifact_manifest_sha256"], "artifact index changed")
         db = proof / "databases/20872/assign_unified"
-        require(hash_file(db / "tables.json") == backup["database"]["table_digest"]
+        require(hash_file(db / "row-hashes.json") == backup["database"]["row_digest"]
+                and hash_file(db / "tables.json") == backup["database"]["table_digest"]
                 and hash_file(db / "database.dump") == backup["database"]["dumps"]["database.dump"]["sha256"],
                 "protected database backup changed")
         web = HOST / "releases" / sha / "skill_agent_phase1_2/web"

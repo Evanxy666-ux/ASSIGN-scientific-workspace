@@ -107,7 +107,27 @@ async function change<T>(method:'POST'|'DELETE',path:string,body:unknown,key:str
   invalidate(path);
   return result;
 }
+const cloudErrors:Record<string,[string,string]>={
+  M3_INPUT_PACKAGE_COMPILE_FAILED:['输入打包失败，请检查冻结 MSA 与登记输入。','Input packaging failed. Check the frozen alignment and registered inputs.'],
+  M3_SSH_TRANSIENT_RETRY:['网络连接波动，后台正在自动重连云服务器。','Connection interrupted. The worker is reconnecting.'],
+  M3_REMOTE_JOB_MISSING_AFTER_SUBMIT:['云端找不到已提交的任务，请核对该次提交。','The submitted remote job is missing. Check that attempt.'],
+  M3_APPROVED_SCOPE_CHANGED:['登记输入或服务器指纹已变更，请核对审批范围。','The registered inputs or server fingerprint changed. Review the approved scope.'],
+  M3_NO_RETRYABLE_TASKS:['此方案没有可重试的失败任务。','This plan has no retryable jobs.'],
+  M3_CONFIRMED_CLOUD_HOST_REQUIRED:['请先确认云服务器指纹并探测环境。','Confirm the server fingerprint and probe its environment.'],
+  M3_REMOTE_ATTEMPT_CONFLICT:['远端任务与当前执行编号不匹配。','The remote attempt does not match the current attempt.'],
+  M3_FROZEN_MSA_DRIFT:['冻结 MSA 的内容校验失败。','Frozen MSA checksum verification failed.'],
+  M3_FROZEN_MSA_REQUIRED:['请先冻结当前窗口的 MSA。','Freeze an alignment for this window first.'],
+  M3_PLAN_RUNTIME_LIMIT:['方案已达到批准的运行时限。','The plan reached its approved runtime limit.'],
+  M3_USER_CANCELLED:['任务已按用户要求停止。','The job was stopped at the user’s request.'],
+  PREDICTION_FILE_SIZE_LIMIT:['输入文件超过 16 MiB 上限。','An input file exceeds the 16 MiB limit.'],
+  MSA_QUERY_SEQUENCE_CONFLICT:['MSA 查询序列与构建体不一致。','The MSA query sequence does not match the construct.']
+};
+export function cloudError(code:string,en:boolean) {
+  return cloudErrors[code]?.[en?1:0] ?? (en?'The cloud job needs attention. Check its error code.':'云端任务需要处理，请核对错误码。');
+}
+
 export function explain(error:unknown, en:boolean) {
+  if(error instanceof ApiError && cloudErrors[error.code])return cloudError(error.code,en);
   if (error instanceof ApiError) {
     const help=guidedText(error.guidance,en);if(help)return help;
     if (error.status===401) return en?'The local session has expired. Refresh this page.':'本机会话已过期，请刷新页面。';

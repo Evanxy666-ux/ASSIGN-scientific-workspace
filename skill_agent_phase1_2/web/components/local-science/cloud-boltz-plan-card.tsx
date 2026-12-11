@@ -1,8 +1,9 @@
 'use client';
 
 import Link from 'next/link';
-import {FormEvent, useCallback, useEffect, useState} from 'react';
-import {explain, get, post} from './api-client';
+import {FormEvent, useCallback, useEffect, useRef, useState} from 'react';
+import {activePlans, cloudProgress, duration, type CloudJob} from './cloud-progress';
+import {cloudError, explain, get, post} from './api-client';
 import {profileEndpoint, type CloudProfile} from './cloud-server-panel';
 import styles from './m3-cloud.module.css';
 
@@ -11,7 +12,7 @@ type Options = {target_accession:string;molecules:{id:string;name:string}[];
 type Plan = {id:string;status:string;plan_sha256:string;seeds_json:number[];molecule_ids_json:string[];
   max_job_runtime_sec:number;max_plan_runtime_sec:number;protocol:string;msa_mode:string;external_msa_disclosed:boolean;
   cancel_requested_at:string|null;frozen_msa_sha256:string|null;construct_window_json:{target_accession:string;canonical_start:number;canonical_end:number};
-  jobs?:{id:string;status:string;seed:number;job_kind:string;imported_prediction_run_id?:string;error_code?:string}[]};
+  approved_at:string|null;updated_at:string;jobs?:CloudJob[]};
 
 export function CloudBoltzPlanCard({study,en,compact=false}:{study:string;en:boolean;compact?:boolean}) {
   const t = (zh:string, eng:string) => en ? eng : zh;
@@ -30,26 +31,62 @@ export function CloudBoltzPlanCard({study,en,compact=false}:{study:string;en:boo
   const requiresConsent=active?.msa_mode==='STAGE0_FREEZE_EXTERNAL'&&!active.frozen_msa_sha256;
   const mayStop=active&&!active.cancel_requested_at&&['PROPOSED','APPROVED','MSA_FREEZING','RUNNING'].includes(active.status);
   const base = '/researches/'+encodeURIComponent(study)+'/cpu/m3';
-  const refresh = useCallback(async () => setPlans(await get<Plan[]>(base+'/plans')), [base]);
+  const generation = useRef(0);
+  const [now,setNow] = useState(Date.now);
+  const refresh = useCallback(async () => {
+    const version = generation.current;
+    const list = await get<Plan[]>(base+'/plans');
+    if(version !== generation.current) return;
+    setPlans(list);
+    setActive(previous => previous ?? list.find(plan=>activePlans.has(plan.status)) ?? list[0] ?? null);
+  }, [base]);
 
-  useEffect(() => {void refresh().catch(err=>setError(explain(err,en)));}, [refresh,en]);
+  useEffect(() => {
+    let alive = true;
+    generation.current++; setPlans([]); setActive(null); setOptions(null); setConfirmedPlan(null);
+    void refresh().catch(err=>{if(alive)setError(explain(err,en));});
+    void get<Options>(base+'/options').then(value=>{if(alive)setOptions(value);})
+      .catch(err=>{if(alive)setError(explain(err,en));});
+    return ()=>{alive=false;generation.current++;};
+  }, [base,refresh,en]);
   useEffect(() => {
     if(!show || compact) return;
-    void Promise.all([get<CloudProfile[]>(profileEndpoint),get<Options>(base+'/options')])
-      .then(([servers,inputs])=>{setProfiles(servers.filter(p=>p.last_probe_json?.status==='READY'));setOptions(inputs);})
+    void get<CloudProfile[]>(profileEndpoint)
+      .then(servers=>setProfiles(servers.filter(p=>p.last_probe_json?.status==='READY')))
       .catch(err=>setError(explain(err,en)));
   }, [show,compact,base,en]);
 
   const activeId=active?.id;
+  const progress=active ? cloudProgress(active) : null;
+  const settled=progress?.settled;
+  const ticking=!!active?.approved_at && !!active && activePlans.has(active.status);
   useEffect(() => {
-    if(!activeId) return;
+    if(!ticking) return;
+    setNow(Date.now());
+    const timer=window.setInterval(()=>setNow(Date.now()),1000);
+    return ()=>window.clearInterval(timer);
+  },[ticking,activeId]);
+  useEffect(() => {
+    if(!activeId || settled || busy) return;
     let disposed=false;
-    const update=()=>void get<Plan>(base+'/plans/'+activeId).then(plan=>{if(!disposed)setActive(plan);})
-      .catch(error=>{if(!disposed)setError(explain(error,en));});
-    update();
-    const timer=window.setInterval(update,3500);
-    return ()=>{disposed=true;window.clearInterval(timer);};
-  },[activeId,base,en]);
+    let timer:number;
+    async function update() {
+      try {
+        const plan=await get<Plan>(base+'/plans/'+activeId);
+        if(disposed) return;
+        setActive(plan);
+        setPlans(list=>list.map(item=>item.id===plan.id?{...item,status:plan.status}:item));
+        if(cloudProgress(plan).settled) return;
+      } catch(err) {if(!disposed)setError(explain(err,en));}
+      if(!disposed)timer=window.setTimeout(update,3500);
+    }
+    void update();
+    return ()=>{disposed=true;window.clearTimeout(timer);};
+  },[activeId,base,en,settled,busy]);
+  const end = active && !activePlans.has(active.status) ? Date.parse(active.updated_at) : now;
+  const elapsed = active?.approved_at ? Math.max(0,(end-Date.parse(active.approved_at))/1000) : 0;
+  const stages=[t('输入打包','Package inputs'),t('上传云端','Upload'),t('窗口 MSA','Window MSA'),
+    t('云端 GPU 推理','GPU prediction'),t('结果回传','Retrieve results'),t('入库与 4.0 Å 分析','Register and analyze at 4.0 Å')];
 
   async function submit(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();setBusy(true);setError('');setReused(false);
@@ -78,7 +115,7 @@ export function CloudBoltzPlanCard({study,en,compact=false}:{study:string;en:boo
         setOptions(await get<Options>(base+'/options'));
       } else {
         const file=form.get('alignment');
-        if(!(file instanceof File)||file.size<1||file.size>2_200_000) throw Error('M3_ALIGNMENT_FILE_INVALID');
+        if(!(file instanceof File)||file.size<1||file.size>16*1024*1024) throw Error('M3_ALIGNMENT_FILE_INVALID');
         const data=new Uint8Array(await file.arrayBuffer());
         let bytes='';
         for(let i=0;i<data.length;i+=16384) bytes+=String.fromCharCode(...data.subarray(i,i+16384));
@@ -98,6 +135,16 @@ export function CloudBoltzPlanCard({study,en,compact=false}:{study:string;en:boo
       setConfirmedPlan(null);
       await refresh();
     } catch (err) {setError(explain(err,en));}
+    finally {setBusy(false);}
+  }
+
+  async function retry() {
+    if(!active || busy) return;
+    setBusy(true); setError('');
+    try {
+      setActive(await post<Plan>(base+'/plans/'+active.id+'/retry',{},crypto.randomUUID()));
+      await refresh();
+    } catch(err) {setError(explain(err,en));}
     finally {setBusy(false);}
   }
 
@@ -168,6 +215,22 @@ export function CloudBoltzPlanCard({study,en,compact=false}:{study:string;en:boo
     {active&&<article className="panel">
       <h3>{active.protocol} · {active.status}</h3>
       <p>{active.construct_window_json.target_accession} {active.construct_window_json.canonical_start}–{active.construct_window_json.canonical_end} · Seed {active.seeds_json.join(', ')}</p>
+      {progress&&<>
+        <div className={styles.track} role="progressbar" aria-label={t('云端方案进度','Cloud plan progress')}
+          aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.percent}>
+          <span style={{width:progress.percent+'%'}}/>
+        </div>
+        <ol className={styles.steps}>{stages.map((name,i)=><li key={name} data-state={progress.steps[i]}
+          aria-current={progress.steps[i]==='active'?'step':undefined}>
+          <b aria-hidden>{progress.steps[i]==='done'?'✓':progress.steps[i]==='failed'?'!':i+1}</b> {name}
+          {i===2&&active.msa_mode==='SINGLE_SEQUENCE'&&<small>{t('已跳过','Skipped')}</small>}
+          {i===2&&active.frozen_msa_sha256&&<small>{t('已冻结','Frozen')}</small>}
+          {i===3&&<small>{t('已完成','Completed')} {progress.count} / {progress.total}</small>}
+        </li>)}</ol>
+        {active.approved_at&&<p>{t(ticking?'已用时长':'总耗时',ticking?'Elapsed':'Total time')} {duration(elapsed)} ·
+          {' '}{t('单任务上限','Job limit')} {duration(active.max_job_runtime_sec)} ·
+          {' '}{t('整卡剩余','Plan time remaining')} {duration(active.max_plan_runtime_sec-elapsed,true)}</p>}
+      </>}
       <dl className="assistant-budget">
         <div><dt>{t('DeepSeek 模型费','DeepSeek model charges')}</dt><dd>{t('助手使用 ¥100 项目账本。批准、轮询和回收不发起模型调用。','Assistant calls use the ¥100 ledger. Approval, polling and retrieval send no model calls.')}</dd></div>
         <div><dt>{t('云端 GPU','Cloud GPU')}</dt><dd>{t('任务数上限','At most')} {active.molecule_ids_json.length*active.seeds_json.length} · {t('单任务秒数','seconds per job')} {active.max_job_runtime_sec} · {t('整卡秒数','seconds per plan')} {active.max_plan_runtime_sec}</dd></div>
@@ -184,13 +247,28 @@ export function CloudBoltzPlanCard({study,en,compact=false}:{study:string;en:boo
       <div className={styles.planActions}>
         {active.status==='PROPOSED'&&<button type="button" disabled={busy||(requiresConsent&&confirmedPlan!==active.id)}
           className="primary" onClick={()=>void approve()}>{t('按此范围批准一次','Approve this exact scope once')}</button>}
+        {progress?.retryable&&!active.cancel_requested_at&&<button type="button" className="primary" disabled={busy}
+          onClick={()=>void retry()}>{t('重试失败任务','Retry failed jobs')}</button>}
         {mayStop&&<button type="button" disabled={busy} onClick={()=>void stop()}>{active.status==='PROPOSED'?
           t('取消草案','Cancel draft'):t('停止云端任务','Stop cloud tasks')}</button>}
       </div>
       {active.cancel_requested_at&&['APPROVED','MSA_FREEZING','RUNNING'].includes(active.status)&&
         <p role="status">{t('正在确认远端任务已停止。','Waiting for confirmation that the remote task stopped.')}</p>}
-      {active.jobs?.map(job=><p key={job.id}><code>{job.id.slice(0,8)}</code> · {job.job_kind} · Seed {job.seed} · {job.status}{job.error_code&&' · '+job.error_code}
-        {job.imported_prediction_run_id&&<> · <Link href={'/binding-predictions?study='+encodeURIComponent(study)}>{t('打开登记结果','Open registered result')}</Link></>}</p>)}
+      {active.jobs?.map(job=><div key={job.id}>
+        <p><code>{job.id.slice(0,8)}</code> · {job.job_kind==='MSA_FREEZE'?t('窗口 MSA','Window MSA'):
+          (options?.molecules.find(m=>m.id===job.molecule_id)?.name || t('预测','Prediction'))+' · Seed '+job.seed} · {job.status}</p>
+        {job.error_code&&<p className={job.error_code==='M3_SSH_TRANSIENT_RETRY'?styles.reconnect:styles.failure}
+          role={job.error_code==='M3_SSH_TRANSIENT_RETRY'?'status':'alert'}>{cloudError(job.error_code,en)} <code>{job.error_code}</code></p>}
+      </div>)}
+      {progress?.analysisFailed&&<p className={styles.failure}>{t('预测已入库，4.0 Å 接触分析尚缺完整回执。','Prediction registered. The 4.0 Å contact receipt is incomplete.')}</p>}
+      {progress?.complete&&<div className={styles.complete} role="status">
+        <p>✓ {t('预测结果与 4.0 Å 接触分析已入库。暂不继续计算时，请到云平台控制台手动关机，避免持续计费。',
+          'Predictions and 4.0 Å contacts are registered. Shut down the rented instance when finished to stop billing.')}</p>
+        <Link href={'/binding-predictions?study='+encodeURIComponent(study)+'&bpTab=overview'}>{t('查看结合预测结果','View binding predictions')}</Link>
+        {active.jobs?.filter(job=>job.analysis_job_id).map(job=><Link key={job.id} href={'/binding-predictions?study='+encodeURIComponent(study)
+          +'&bpTab=residues&bpMethod=HEAVY_ATOM_DISTANCE&bpThreshold=4&bpScope=pair&bpContactJob='+encodeURIComponent(job.analysis_job_id!)}>
+          {t('查看 4.0 Å 接触残基','View 4.0 Å contact residues')} · Seed {job.seed}</Link>)}
+      </div>}
     </article>}
     {error&&<p role="alert">{error}</p>}
   </section>;

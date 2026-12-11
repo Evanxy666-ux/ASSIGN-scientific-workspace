@@ -6,11 +6,15 @@ import hashlib
 from io import BytesIO
 import json
 import logging
-from pathlib import PurePosixPath
+import os
+from pathlib import Path, PurePosixPath
+import re
 from typing import Literal
 from uuid import UUID, uuid4
 from zipfile import ZipFile
 
+import asyncssh
+import psycopg
 from fastapi import APIRouter, HTTPException
 from pydantic import Field, StrictBool, StrictInt
 
@@ -49,7 +53,7 @@ class WindowRequest(StrictModel):
 
 class AlignmentRequest(StrictModel):
     construct_id: UUID
-    data_b64: str = Field(min_length=4, max_length=3_000_000)
+    data_b64: str = Field(min_length=4, max_length=24_000_000)
 
 
 class Approval(StrictModel):
@@ -224,6 +228,37 @@ def approve_plan(conn, rid, plan_id, sha, *, confirm_external_msa=False):
     return serializable(plan_by_id(conn, rid, plan_id))
 
 
+def retry_plan(conn, rid, plan_id):
+    plan = plan_by_id(conn, rid, plan_id, lock=True)
+    if (plan["cancel_requested_at"] or not plan["approved_at"]
+            or plan["status"] not in (*ACTIVE_PLANS, "FAILED", "PARTIAL")):
+        reject("M3_NO_RETRYABLE_TASKS", 409)
+    lock_profile(conn, plan["server_profile_id"])
+    profile, _ = verify_scope(conn, plan)
+    if (profile.get("last_probe_json") or {}).get("status") != "READY":
+        reject("M3_CONFIRMED_CLOUD_HOST_REQUIRED", 409)
+    if conn.execute("""SELECT 1 FROM m3_cloud_boltz_plan WHERE server_profile_id=%s
+                       AND id<>%s AND status=ANY(%s)""",
+                    (profile["id"], plan_id, list(ACTIVE_PLANS))).fetchone():
+        reject("M3_CLOUD_SERVER_BUSY", 409)
+    failed = conn.execute("""SELECT id,job_kind FROM m3_cloud_boltz_job WHERE plan_id=%s
+                             AND status IN ('FAILED','RECONCILE') ORDER BY id FOR UPDATE""",
+                          (plan_id,)).fetchall()
+    if not failed:
+        reject("M3_NO_RETRYABLE_TASKS", 409)
+    for job in failed:
+        attempt = uuid4()
+        remote_dir = profile["remote_work_dir"].rstrip("/") + "/assign_m3/jobs/" + str(uuid4())
+        conn.execute("""UPDATE m3_cloud_boltz_job SET status='QUEUED',error_code=NULL,
+                        remote_pid=NULL,remote_boot_id=NULL,attempt_id=%s,idempotency_token=%s,
+                        remote_job_dir=%s,updated_at=now() WHERE id=%s""",
+                     (attempt, digest([str(job["id"]), str(attempt)]), remote_dir, job["id"]))
+    state = "MSA_FREEZING" if any(job["job_kind"] == "MSA_FREEZE" for job in failed) else "RUNNING"
+    conn.execute("""UPDATE m3_cloud_boltz_plan SET status=%s,approved_at=now(),updated_at=now()
+                    WHERE id=%s""", (state, plan_id))
+    return serializable(plan_by_id(conn, rid, plan_id))
+
+
 def cancel_plan(conn, rid, plan_id):
     plan = plan_by_id(conn, rid, plan_id, lock=True)
     if plan["status"] == "PROPOSED":
@@ -256,9 +291,8 @@ def input_files(conn, job, plan, construct):
                 raise ValueError("M3_FROZEN_MSA_DRIFT")
             options = m2_packages.Package(
                 molecule_id=job["molecule_id"], construct_id=plan["construct_id"], seed=job["seed"],
-                msa_data=base64.b64encode(msa).decode("ascii") if msa else None,
             )
-            registered = m2_packages.compile_registered(conn, job["study_id"], options)
+            registered = m2_packages.compile_registered(conn, job["study_id"], options, msa_bytes=msa)
             job["package_sha256"] = registered["package_sha256"]
             conn.execute("UPDATE m3_cloud_boltz_job SET package_id=%s,package_sha256=%s WHERE id=%s",
                          (registered["id"], registered["package_sha256"], job["id"]))
@@ -269,13 +303,27 @@ def input_files(conn, job, plan, construct):
     return members
 
 
+def remote_job_id(job):
+    if not job.get("remote_job_dir"):
+        return str(job["id"])
+    name = PurePosixPath(job["remote_job_dir"]).name
+    if str(UUID(name)) != name:
+        raise ValueError("M3_INVALID_REMOTE_JOB_DIRECTORY")
+    return name
+
+
+def safe_error(error, fallback):
+    detail = error.detail if isinstance(error, HTTPException) else str(error)
+    return detail if isinstance(detail, str) and re.fullmatch(r"[A-Z0-9_]{3,90}", detail) else fallback
+
+
 def unpack(raw, job):
     with ZipFile(BytesIO(raw)) as archive:
         names = archive.namelist()
         if len(set(names)) != len(names) or sum(item.file_size for item in archive.infolist()) > MAX_BUNDLE:
             raise ValueError("M3_RESULT_ARCHIVE_INVALID")
         manifest = json.loads(archive.read("m3-result-manifest.json"))
-        if manifest["attempt_id"] != str(job["attempt_id"]) or manifest["job_id"] != str(job["id"]):
+        if manifest["attempt_id"] != str(job["attempt_id"]) or manifest["job_id"] != remote_job_id(job):
             raise ValueError("M3_RESULT_ATTEMPT_MISMATCH")
         if "boltz_version" in manifest or "executed_seed" in manifest:
             if (job.get("job_kind") != "PREDICTION" or manifest.get("boltz_version") != "2.2.1"
@@ -375,12 +423,16 @@ class CloudWorker:
             except asyncio.CancelledError:
                 raise
             except Exception:
-                # Individual job transitions preserve the retry state. A database
-                # outage here leaves the durable records available on restart.
-                pass
+                logging.getLogger(__name__).warning("M3_WORKER_STEP_FAILED")
             await asyncio.sleep(3)
 
     async def step(self):
+        cutover = os.environ.get("ASSIGN_CUTOVER_LOCK")
+        if cutover and Path(cutover).is_file():
+            from scripts.assign_supervisor import file_lock
+            with file_lock(Path(cutover)) as idle:
+                if not idle:
+                    return
         with self.db.transaction() as conn:
             job = conn.execute(
                 """SELECT j.* FROM m3_cloud_boltz_job j JOIN m3_cloud_boltz_plan p ON p.id=j.plan_id
@@ -410,33 +462,47 @@ class CloudWorker:
                 return
             payload = None
             if job["status"] in {"QUEUED", "UPLOADING"}:
-                payload = input_files(conn, job, plan, construct)
-                set_job(conn, job["id"], "UPLOADING")
+                try:
+                    with conn.transaction():
+                        payload = input_files(conn, job, plan, construct)
+                except psycopg.OperationalError:
+                    raise
+                except Exception as error:
+                    code = safe_error(error, "M3_INPUT_PACKAGE_COMPILE_FAILED")
+                    set_job(conn, job["id"], "FAILED", error=code)
+                    finish_plan(conn, plan["id"])
+                    logging.getLogger(__name__).warning("Cloud input failed for %s: %s", job["id"], code)
+                    return
+                conn.execute("UPDATE m3_cloud_boltz_job SET status='UPLOADING' WHERE id=%s", (job["id"],))
             conn.execute("UPDATE m3_cloud_boltz_job SET updated_at=now() WHERE id=%s", (job["id"],))
 
         analysis_job_id = None
         try:
             async with connect(profile, secret_for(profile)) as session:
                 transport = RunnerTransport(session, profile)
+                remote_id = remote_job_id(job)
                 if payload:
-                    await transport.upload(job["id"], payload)
+                    await transport.upload(remote_id, payload)
                     with self.db.transaction() as conn:
                         set_job(conn, job["id"], "SUBMITTING_IN_FLIGHT")
-                remote = await transport.command("status", job["id"])
+                remote = await transport.command("status", remote_id)
                 remaining = int(plan["max_plan_runtime_sec"] - (utcnow() - plan["approved_at"]).total_seconds())
                 if remote["status"] == "NOT_SUBMITTED" and remaining > 0 and not stopping:
                     # Serialize the final launch against a concurrent cancellation.
                     with self.db.transaction() as conn:
                         locked = plan_by_id(conn, job["study_id"], plan["id"], lock=True)
+                        current = conn.execute("SELECT attempt_id,status FROM m3_cloud_boltz_job WHERE id=%s FOR UPDATE", (job["id"],)).fetchone()
+                        if current["attempt_id"] != job["attempt_id"] or current["status"] not in ACTIVE_JOBS:
+                            return
                         stopping = bool(locked["cancel_requested_at"])
                         if not stopping:
                             if not payload and job["status"] != "SUBMITTING_IN_FLIGHT":
                                 set_job(conn, job["id"], "RECONCILE", error="M3_REMOTE_JOB_MISSING_AFTER_SUBMIT")
                                 return
-                            remote = await transport.command("submit", job["id"], attempt_id=job["attempt_id"],
+                            remote = await transport.command("submit", remote_id, attempt_id=job["attempt_id"],
                                                              timeout=min(remaining, plan["max_job_runtime_sec"]))
                 if (stopping or remaining <= 0) and remote["status"] not in {"COMPLETED", "CANCELLED", "FAILED", "NOT_SUBMITTED"}:
-                    remote = await transport.command("cancel", job["id"])
+                    remote = await transport.command("cancel", remote_id)
                 if remote.get("attempt_id") not in (None, str(job["attempt_id"])):
                     raise ValueError("M3_REMOTE_ATTEMPT_CONFLICT")
                 state = remote["status"]
@@ -444,12 +510,16 @@ class CloudWorker:
                     raise ValueError("M3_REMOTE_STATE_INVALID")
                 if state == "COMPLETED":
                     with self.db.transaction() as conn:
-                        set_job(conn, job["id"], "COLLECTING")
-                    packed = await transport.command("pack", job["id"])
-                    raw = await transport.result(job["id"], packed)
+                        current = conn.execute("""UPDATE m3_cloud_boltz_job SET status='COLLECTING',
+                            error_code=NULL,updated_at=now() WHERE id=%s AND attempt_id=%s AND status=ANY(%s)
+                            RETURNING id""", (job["id"], job["attempt_id"], list(ACTIVE_JOBS))).fetchone()
+                        if not current:
+                            return
+                    packed = await transport.command("pack", remote_id)
+                    raw = await transport.result(remote_id, packed)
                     with self.db.transaction() as conn:
                         state_row = conn.execute("SELECT * FROM m3_cloud_boltz_job WHERE id=%s FOR UPDATE", (job["id"],)).fetchone()
-                        if state_row["status"] != "COMPLETED":
+                        if state_row["attempt_id"] == job["attempt_id"] and state_row["status"] in ACTIVE_JOBS:
                             artifact = put_blob(raw)
                             conn.execute("""UPDATE m3_cloud_boltz_job SET status='COMMITTING',result_bundle_sha256=%s
                                            WHERE id=%s""", (artifact, job["id"]))
@@ -462,19 +532,22 @@ class CloudWorker:
                     with self.db.transaction() as conn:
                         conn.execute(
                             """UPDATE m3_cloud_boltz_job SET status=%s,remote_pid=%s,remote_boot_id=%s,
-                             error_code=%s,updated_at=now() WHERE id=%s AND status <> 'COMPLETED'""",
+                             error_code=%s,updated_at=now() WHERE id=%s AND attempt_id=%s AND status=ANY(%s)""",
                             (state, remote.get("pid"), remote.get("host_boot_id"),
-                             remote.get("error_code") or ("M3_USER_CANCELLED" if stopping and state == "CANCELLED" else None), job["id"]),
+                             remote.get("error_code") or ("M3_USER_CANCELLED" if stopping and state == "CANCELLED" else None), job["id"], job["attempt_id"], list(ACTIVE_JOBS)),
                         )
                         finish_plan(conn, plan["id"])
-        except (OSError, TimeoutError, ConnectionError):
-            return
-        except Exception as error:
-            code = str(error)
-            code = code if code.startswith("M3_") and code.replace("_", "").isalnum() else "M3_JOB_RECONCILE_REQUIRED"
+        except (OSError, asyncssh.Error):
             with self.db.transaction() as conn:
-                conn.execute("""UPDATE m3_cloud_boltz_job SET error_code=%s,updated_at=now() WHERE id=%s
-                              AND status <> 'COMPLETED'""", (code, job["id"]))
+                conn.execute("""UPDATE m3_cloud_boltz_job SET error_code='M3_SSH_TRANSIENT_RETRY',updated_at=now()
+                                WHERE id=%s AND attempt_id=%s AND status=ANY(%s)""",
+                             (job["id"], job["attempt_id"], list(ACTIVE_JOBS)))
+        except Exception as error:
+            code = safe_error(error, "M3_JOB_RECONCILE_REQUIRED")
+            with self.db.transaction() as conn:
+                conn.execute("""UPDATE m3_cloud_boltz_job SET status='RECONCILE',error_code=%s,updated_at=now()
+                                WHERE id=%s AND attempt_id=%s AND status=ANY(%s)""",
+                             (code, job["id"], job["attempt_id"], list(ACTIVE_JOBS)))
 
 
         if analysis_job_id:
@@ -531,6 +604,19 @@ def router(db):
         with db.transaction() as conn:
             row = plan_by_id(conn, rid, plan_id)
             jobs = conn.execute("SELECT * FROM m3_cloud_boltz_job WHERE plan_id=%s ORDER BY created_at", (plan_id,)).fetchall()
+            for job in jobs:
+                if job["analysis_job_id"]:
+                    event = m2_analysis_jobs.latest_event(conn, rid, {"id": job["analysis_job_id"]},
+                                                          (m2_analysis_jobs.END, m2_analysis_jobs.STOP))
+                    metadata = event.get("metadata", {})
+                    status = metadata.get("status", "PENDING")
+                    if event.get("kind") == m2_analysis_jobs.STOP:
+                        status = "CANCELLED"
+                    if status == "COMPLETED" and not any(
+                            stage.get("method") == "HEAVY_ATOM_DISTANCE" and stage.get("result")
+                            for stage in metadata.get("stages", [])):
+                        status = "PARTIAL"
+                    job["analysis_status"] = status
             return serializable({**row, "jobs": jobs})
 
     @api.post("/plans/{plan_id}/approve")
@@ -538,6 +624,11 @@ def router(db):
         with db.transaction() as conn:
             return approve_plan(conn, rid, plan_id, body.plan_sha256,
                                 confirm_external_msa=body.confirm_external_msa)
+
+    @api.post("/plans/{plan_id}/retry")
+    def retry(rid: UUID, plan_id: UUID):
+        with db.transaction() as conn:
+            return retry_plan(conn, rid, plan_id)
 
     @api.post("/plans/{plan_id}/cancel")
     def cancel(rid: UUID, plan_id: UUID):

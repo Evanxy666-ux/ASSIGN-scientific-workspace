@@ -1,7 +1,7 @@
 {
   "format": "ASSIGN-unified-source-v1",
-  "status": "PHASE_B streamlined scientific workflow",
-  "source_base": "cf046b5f11963084d6ebed04f325c20236fb518c",
+  "status": "PHASE_PROGRESS cloud progress and live run",
+  "source_base": "fe41ac48a6318b07b51deb5aa3d40300aa18692c",
   "files": [
     {
       "path": ".env.example",
@@ -325,8 +325,8 @@
     },
     {
       "path": "scripts/assign_handoff.py",
-      "bytes": 2397,
-      "sha256": "c6a8bc85e533e316ed189db0579b71f053d8958c93dff250f3d16369b8b2174e"
+      "bytes": 2401,
+      "sha256": "7460d44db7c153338683453a182a5f4c2f4d627eaf58d044b7a0e345e3232885"
     },
     {
       "path": "scripts/assign_supervisor.py",
@@ -360,8 +360,8 @@
     },
     {
       "path": "scripts/m3_unified_release.py",
-      "bytes": 14703,
-      "sha256": "4c52aae7d1a4f8f36d2056575a9c0478197d7578df52805f5b0917e71a5fa6b3"
+      "bytes": 14793,
+      "sha256": "0bbd626f63eceb222f27b2375b3f1f1feeb8d474518218ce89fa2dd11d08037c"
     },
     {
       "path": "scripts/migrate-m23-provenance-and-runs.py",
@@ -480,8 +480,8 @@
     },
     {
       "path": "scripts/unified-open.ps1",
-      "bytes": 9473,
-      "sha256": "b480eded38577039c49ec374d3eea0d7c6fbc6ea9ec08a1196df1c25cbebdf59"
+      "bytes": 9578,
+      "sha256": "63796d71bf69bbdb331f1bbf92c98fa971f8b6c3aae121a7a66dcdff847e2908"
     },
     {
       "path": "scripts/unified-postgres-recovery.ps1",
@@ -1020,8 +1020,8 @@
     },
     {
       "path": "skill_agent_phase1_2/backend/m2_packages.py",
-      "bytes": 16338,
-      "sha256": "b877200f11befcd5601e021ba8b8a53c96c7976ab4acb293d3e0accd53d24567"
+      "bytes": 16431,
+      "sha256": "15c5de03295913ef26324ee886193f9554be45965a3ee64e532a7029787373cc"
     },
     {
       "path": "skill_agent_phase1_2/backend/m2_plip.py",
@@ -1060,8 +1060,8 @@
     },
     {
       "path": "skill_agent_phase1_2/backend/m3_cloud_jobs.py",
-      "bytes": 29299,
-      "sha256": "1b9d4803784914c642b1cd86ac633a4216f406bb1bd4688468527681f7fc48f6"
+      "bytes": 34444,
+      "sha256": "42420555b1a053f45ce08f90c4e7ff97639492ab16e2e966f1e40aea2a5b45a0"
     },
     {
       "path": "skill_agent_phase1_2/backend/m3_cloud_profiles.py",
@@ -1075,8 +1075,8 @@
     },
     {
       "path": "skill_agent_phase1_2/backend/m3_msa_vault.py",
-      "bytes": 1731,
-      "sha256": "872f4bdb11bb407b419e4ef9467c56cb449e1c1837620d5d8781305d5536a1af"
+      "bytes": 1827,
+      "sha256": "43c1fb194947ba2e04b1838a4527b622a090fd600cbecc493cdb689751dd6eb6"
     },
     {
       "path": "skill_agent_phase1_2/backend/m3_ssh_client.py",
@@ -2065,8 +2065,8 @@
     },
     {
       "path": "skill_agent_phase1_2/scientific/m3_remote_boltz_runner.py",
-      "bytes": 17444,
-      "sha256": "9e961d45b101842f24afbfad4dd623c03d46defea09692665c4d95fd1883c5f9"
+      "bytes": 17665,
+      "sha256": "8592d41c47967b00360d7593b974eac369cb090a7f25276fd355e0bad8843c97"
     },
     {
       "path": "skill_agent_phase1_2/scientific/molecule_library.py",
@@ -2635,8 +2635,8 @@
     },
     {
       "path": "skill_agent_phase1_2/tests/test_m3_cloud.py",
-      "bytes": 25118,
-      "sha256": "b86b2a32a8d66d1f432248d5b1fefcce872d210abc309cb936052a87dfd0c04b"
+      "bytes": 27749,
+      "sha256": "bf18501fc86cb20ee78fe4eb37b60fd84ce6fee52559c8f38492024e945ae459"
     },
     {
       "path": "skill_agent_phase1_2/tests/test_m4_capabilities.py",
@@ -2950,8 +2950,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/api-client.ts",
-      "bytes": 7395,
-      "sha256": "13ddd8cf5e01e495367cc8f52a14ddbcf99dbd6934186f049f480e1f4b82eb59"
+      "bytes": 9486,
+      "sha256": "87c2a1a5259b37950fc928c947fa6f79dc1fc119d93605180253ca9429c00ee7"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/assistant-budget.tsx",
@@ -3035,8 +3035,13 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/cloud-boltz-plan-card.tsx",
-      "bytes": 13892,
-      "sha256": "98e7b3c199e8d62c72005105ae0760a4b74f7c211710ccf3b8014c757590e6fe"
+      "bytes": 18653,
+      "sha256": "cca1cdc59fab102e44a103e5d6f1d399c40464ef91ffdfc0bd33d9986843c65e"
+    },
+    {
+      "path": "skill_agent_phase1_2/web/components/local-science/cloud-progress.ts",
+      "bytes": 3482,
+      "sha256": "1282a9771399d236f3fcc2e7901ead39efef54673e4f2a8388dd3cd78c4d016e"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/cloud-server-panel.tsx",
@@ -3120,8 +3125,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/m3-cloud.module.css",
-      "bytes": 603,
-      "sha256": "234b9bbdbf8c861c136e3d53fdffc48fee7c6dbd2939362d031eb0c68c6696ee"
+      "bytes": 1700,
+      "sha256": "21386d33127737adb40d326e9c85f0f4b5383da253432eb455d4225649f0f68d"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/mol-runtime.ts",
@@ -3337,6 +3342,11 @@
       "path": "skill_agent_phase1_2/web/render-comparison.cjs",
       "bytes": 581,
       "sha256": "bdc962a17bb4d47820d0ced39de9c1dc901153f901b9e2f45b15d685fa61bdb6"
+    },
+    {
+      "path": "skill_agent_phase1_2/web/tests/cloud-progress.test.mjs",
+      "bytes": 2344,
+      "sha256": "0b53ab34c4cb1cecdf026795542c4213ca22c641889ff96f082fb8b9cc0383ae"
     },
     {
       "path": "skill_agent_phase1_2/web/tests/evidence-deeplink.test.mjs",

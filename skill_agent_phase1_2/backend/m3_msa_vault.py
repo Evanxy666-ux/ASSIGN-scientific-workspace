@@ -31,6 +31,8 @@ def freeze(conn, research_id, accession, sequence, raw, source):
     if source not in {"USER_UPLOADED", "STAGE0_FREEZE_EXTERNAL", "STAGE0_FREEZE_LOCAL_MMSEQS"}:
         raise ValueError("M3_INVALID_MSA_SOURCE")
     key = identity(research_id, accession, sequence)
+    if not 0 < len(raw) <= 16 * 1024**2:
+        raise ValueError("PREDICTION_FILE_SIZE_LIMIT")
     extension = validate_msa(raw, sequence)
     msa_hash = put_blob(raw)
     record, _ = ticket(conn, research_id, KIND, key, {

@@ -52,8 +52,8 @@ class Package(StrictModel):
     pocket_distance: float=Field(default=6,ge=1,le=20,allow_inf_nan=False)
     template_threshold: float=Field(default=2,gt=0,le=20,allow_inf_nan=False)
     template_chain: str=Field(default="",max_length=8,pattern=r"^[A-Za-z0-9]*$")
-    msa_data: str|None=Field(default=None,max_length=3200000)
-    processed_msa_data: str|None=Field(default=None,max_length=3200000)
+    msa_data: str|None=Field(default=None,max_length=24_000_000)
+    processed_msa_data: str|None=Field(default=None,max_length=24_000_000)
     template_data: str|None=Field(default=None,max_length=3200000)
 
 def decode_file(s):
@@ -140,7 +140,7 @@ def registered_standard_input(conn, rid, input_sha256, *, package_sha256=None, m
     return matches[0] if matches else None
 
 
-def compile_registered(c,rid,body):
+def compile_registered(c,rid,body,*,msa_bytes: bytes | None = None):
     s,options,constructs=available(c,rid)
     m=options.get(body.molecule_id)
     if m is None:
@@ -163,7 +163,7 @@ def compile_registered(c,rid,body):
         construct=next((x for x in constructs if x["id"]==str(body.construct_id)),None)
         if construct is None:
             raise HTTPException(404,"CONSTRUCT_NOT_IN_STUDY")
-    msa = decode_file(body.msa_data)
+    msa = builder.unzip_text(msa_bytes) if msa_bytes is not None else decode_file(body.msa_data)
     grant = fresh.input_package(c, rid, m, construct, body, msa)
     if not s.get("species"):
         raise HTTPException(422,"RESEARCH_SPECIES_REQUIRED")
@@ -174,7 +174,7 @@ def compile_registered(c,rid,body):
     config=body.model_dump(exclude={"custom_construct","molecule_id","construct_id","msa_data","template_data","processed_msa_data"})
     d2_inputs=None
     if body.processed_msa_data is not None:
-        if body.protocol!="D2" or not body.msa_data:
+        if body.protocol!="D2" or msa is None:
             raise HTTPException(422,"D2_RAW_AND_PROCESSED_MSA_REQUIRED")
         provider=input_provider()
         if provider is None:
