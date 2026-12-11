@@ -90,6 +90,9 @@ def figure(s,n,locale,sid):
     elif n==2:
         panel(out,24,68,605,501,t("A   结合构象与配体邻域","A   Bound pose and ligand neighborhood"))
         if s["capture"]:
+            capture_label = t("母体单构象", "Single parent pose") if s.get("capture_kind") == "NATIVE_POSE" else t("已保存的叠合视图", "Saved alignment")
+            caption += " · " + capture_label
+            out.append(text(40,558,capture_label,14))
             image=base64.b64encode(get_blob(s["capture"])).decode();out.append(f'<image x="36" y="111" width="579" height="435" xlink:href="data:image/png;base64,{image}"/>')
         elif s["projection"]:
             p=s["projection"];both=p["ligand"]+p["receptor_ca"];xs=[v[0] for v in both];ys=[v[1] for v in both]
@@ -125,8 +128,22 @@ def figure(s,n,locale,sid):
             out.extend([rect(24,644,1012,49,"#f0d8aa"),text(40,676,MARK,22,"#41341c",650)])
     else:
         panel(out,24,68,1012,270,t("A   母体与衍生物的化学结构","A   Parent and derivative structures"))
-        selected=(parents[:1]+children[:3])
-        for i,m in enumerate(selected):molcard(out,m,45+i*244,106,220,202)
+        by_id = {m.get("id"): m for m in parents}
+        pairs = [(by_id[child.get("parent_id")], child) for child in children if child.get("parent_id") in by_id][:2]
+        selected = []
+        for i, (parent, child) in enumerate(pairs):
+            x = 43 + i*502
+            molcard(out, {**parent, "edit_svg":child.get("parent_edit_svg")}, x, 108, 215, 190)
+            molcard(out, child, x+236, 108, 215, 190)
+            status = t("核验改构位点", "Verified edit sites") if child.get("edit_svg") and child.get("parent_edit_svg") else t("改构位点图缺失", "Site highlights unavailable")
+            out.append(text(x,320,status,13))
+            if parent not in selected:
+                selected.append(parent)
+            selected.append(child)
+        if not pairs:
+            selected = (parents[:1] + children[:3])
+            for i, m in enumerate(selected):
+                molcard(out,m,45+i*244,106,220,202)
         panel(out,24,350,500,340,t("B   二轮预测与母体接触保留率","B   Prediction and parent contact retention"))
         for i,m in enumerate(selected):
             y=410+i*54;co=m["contacts"].get("HEAVY_ATOM_DISTANCE",{});ret=num(co.get("parent_retention"));ic=(m.get("prediction") or {}).get("predicted_ic50_like_nm")

@@ -52,7 +52,8 @@ def workspace(c,rid):
         if r and record.get("artifact_hash")==r["evidence_sha256"]["identity"]:
             child=record.get("child") or {}
             r.update(properties=child.get("descriptors") or {},svg=child.get("svg"))
-            r["edit_svg"]=record.get("highlight_svg") or child.get("highlight_svg") or r["svg"]
+            r["edit_svg"] = child.get("highlighted_svg")
+            r["parent_edit_svg"] = (record.get("parent") or {}).get("highlighted_svg")
     admet={}
     for v in records(c,rid,cpu_admet.KIND):
         if v.get("provenance")=="REAL_COMPUTED" and v.get("execution_origin")=="LOCAL_CPU_INFERENCE":

@@ -785,8 +785,8 @@
     },
     {
       "path": "skill_agent_phase1_2/backend/cpu_manuscript_report.py",
-      "bytes": 18116,
-      "sha256": "13b9fafe34c9e8e5d6cefd75ae0615362afb6b0993a4bc40f60969b04655fb6e"
+      "bytes": 18714,
+      "sha256": "82a897e7179b4652a65ea60d0ed60f50f32835cd3fdf49380d4f18d7594073c1"
     },
     {
       "path": "skill_agent_phase1_2/backend/cpu_molecule_library.py",
@@ -795,8 +795,8 @@
     },
     {
       "path": "skill_agent_phase1_2/backend/cpu_nominations.py",
-      "bytes": 7827,
-      "sha256": "192cf5219960ea5ba0cd936b808fe0fe9d9a1a05eab23d271f2e680b2e42bd61"
+      "bytes": 7875,
+      "sha256": "da2d651ef9e9ef36ec5b7c0b19e756c13845907c519938a308fd33d0463559e5"
     },
     {
       "path": "skill_agent_phase1_2/backend/cpu_pose_evidence.py",
@@ -1095,8 +1095,8 @@
     },
     {
       "path": "skill_agent_phase1_2/backend/manuscript_figures.py",
-      "bytes": 10022,
-      "sha256": "9ac8a577badb9d4e0509e708b6dde53549483d97ce5f82ab64af9a5ea4beef20"
+      "bytes": 11109,
+      "sha256": "f77b7fe3dadec392c1dec4ee8083b6ca8df68bd275417522af29cb145d0f0ee2"
     },
     {
       "path": "skill_agent_phase1_2/backend/migrations/0008_scientific_dag.sql",
@@ -1930,8 +1930,8 @@
     },
     {
       "path": "skill_agent_phase1_2/scientific/m1_chemistry.py",
-      "bytes": 10549,
-      "sha256": "f5898e976c42ec382c838b5d99b57f82bf5f9ab70fa47911ea6398ad0adaeba4"
+      "bytes": 10853,
+      "sha256": "642c6181e31c1dd589605497ff0a6b3579c6cc3fed95b0638fdc4287ec41efa1"
     },
     {
       "path": "skill_agent_phase1_2/scientific/m1_plip.py",
@@ -3050,8 +3050,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/chemistry-view.tsx",
-      "bytes": 14126,
-      "sha256": "6576439be2a4eca7ce9450b82c85f375c508b06833468acf5ba43a872f4071af"
+      "bytes": 13978,
+      "sha256": "ca9931ef445f74cdee91c5915fb95f76262f47568bf8a9e155de8d4fffd0724a"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/cloud-boltz-plan-card.tsx",

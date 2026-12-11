@@ -94,6 +94,17 @@ def snapshot(c,rid,nomination_id):
     ref_poses={p["id"] for p in poses if p.get("source_type")=="EXPERIMENTAL_COMPLEX"}
     related=[c for c in captures if set(c.get("pose_ids",[]))&parent_poses and set(c.get("pose_ids",[]))<=parent_poses|ref_poses]
     capture=related[0]["png_sha256"] if related else None
+    capture_kind = "ALIGNMENT" if capture else None
+    if not capture:
+        for image in records(c, rid, "CPU_NATIVE_POSE_FIGURE"):
+            pose_id = image.get("pose_id")
+            coordinate = image.get("coordinate_sha256")
+            if (pose_id in parent_poses and coordinate and image.get("png_sha256")
+                    and formats[pose_id].get("artifacts", {}).get("coordinates") == coordinate):
+                capture = image["png_sha256"]
+                capture_kind = "NATIVE_POSE"
+                originals.add(coordinate)
+                break
     projection=None
     if capture:originals.add(capture)
     else:
@@ -125,7 +136,7 @@ def snapshot(c,rid,nomination_id):
             if isinstance(h,str) and re.fullmatch(r"[a-f0-9]{64}",h):originals.add(h)
     return {"schema":SCHEMA,"research_id":str(rid),"target":study["target_accession"],"species":study.get("species"),
         "title":study.get("name") or study["target_accession"],"molecules":molecules,"screens":screening,"contacts":rows,
-        "capture":capture,"projection":projection,"queries":query,"fishing":returns,"figure_fishing":selected_fishing,
+        "capture":capture,"capture_kind":capture_kind,"projection":projection,"queries":query,"fishing":returns,"figure_fishing":selected_fishing,
         "first_round_poses":sorted(focus),
         "nomination":nomination,"original_sha256":sorted(originals)}
 

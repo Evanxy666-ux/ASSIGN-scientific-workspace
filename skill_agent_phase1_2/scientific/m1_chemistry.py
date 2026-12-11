@@ -196,6 +196,10 @@ def edit(req):
                 or neighbors != {n.GetIdx() for n in b.GetNeighbors()}):
             fail("ATOM_MAPPING_FAILED")
     parent, child = profile(smiles, mol), profile(child_smiles, parsed)
+    from .byok_qualification import depiction
+    for structure, index, side in ((mol, site, parent), (parsed, permutation[site], child)):
+        edges = [(index, n.GetIdx()) for n in structure.GetAtomWithIdx(index).GetNeighbors()]
+        side["highlighted_svg"] = depiction(structure, [index], edges)
     parent_hash, child_hash = (p["identity"]["identity_hash"] for p in (parent, child))
     if parent_hash == child_hash:
         fail("EDIT_PRODUCED_NO_CHANGE")
