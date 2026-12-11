@@ -392,7 +392,7 @@ def persist_result(conn, job, plan, construct, profile, raw):
     from . import m22_fresh_grant as fresh
     grant = fresh.current(conn, job["study_id"], result=True)
     fresh.result_members(grant, files)
-    preview = m2_prediction_results.validate(conn, job["study_id"], files, "boltz_native")
+    preview = m2_prediction_results.validate(conn, job["study_id"], files, "boltz_native", managed_pre_affinity=True)
     fresh.reviewed_summary(conn, job["study_id"], grant, preview)
     outcome = m2_prediction_results.commit(conn, job["study_id"], files, "boltz_native", preview,
                                            cloud_job_id=job["id"])

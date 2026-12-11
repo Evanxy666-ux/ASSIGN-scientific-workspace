@@ -67,7 +67,35 @@ def affinity(raw, version):
     return out
 
 
-def read_arrays(raw, remaining, retain=()):
+def opaque_item_size(descr):
+    """Measure fixed-width records without loading object payloads."""
+    if isinstance(descr, str):
+        if re.fullmatch(r"[|<>=]O(?:[48])?", descr):
+            return None
+        match = re.fullmatch(r"[|<>=]([biufcSUV])(\d{1,8})", descr)
+        require(match is not None, "UNSUPPORTED_ARRAY_DTYPE")
+        kind, length = match.groups()
+        return int(length) * (4 if kind == "U" else 1)
+    require(isinstance(descr, list) and 0 < len(descr) <= 128, "UNSUPPORTED_ARRAY_DTYPE")
+    size = 0
+    objects = False
+    names = set()
+    for field in descr:
+        require(isinstance(field, tuple) and len(field) in (2, 3)
+                and isinstance(field[0], str) and (not field[0] or field[0] not in names), "UNSUPPORTED_ARRAY_DTYPE")
+        names.add(field[0])
+        dims = field[2] if len(field) == 3 else ()
+        require(isinstance(dims, tuple) and len(dims) <= 7 and all(type(n) is int and 0 < n <= 2_000_000 for n in dims),
+                "INVALID_ARRAY_SHAPE")
+        width = opaque_item_size(field[1])
+        if width is None:
+            objects = True
+        else:
+            size += width * math.prod(dims)
+    return None if objects else size
+
+
+def read_arrays(raw, remaining, retain=(), *, allow_opaque=False):
     """Check NPY headers, exact numeric storage, finiteness and cumulative expanded size."""
     out = {}
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
@@ -86,8 +114,14 @@ def read_arrays(raw, remaining, retain=()):
             h = ast.literal_eval(data[8+n:start].decode("ascii"))
             require(isinstance(h, dict) and set(h) == {"descr", "fortran_order", "shape"} and h["fortran_order"] is False, "UNSUPPORTED_ARRAY_HEADER")
             shape = h["shape"]
-            require(isinstance(shape, tuple) and len(shape) <= 7 and all(type(k) is int and 0 < k <= 2000000 for k in shape), "INVALID_ARRAY_SHAPE")
+            require(isinstance(shape, tuple) and len(shape) <= 7 and all(type(k) is int and (0 if allow_opaque else 1) <= k <= 2000000 for k in shape), "INVALID_ARRAY_SHAPE")
             dtype = h["descr"]
+            if allow_opaque and (isinstance(dtype, list) or isinstance(dtype, str) and re.fullmatch(r"[|<>=]O(?:[48])?", dtype)):
+                width = opaque_item_size(dtype)
+                require(start <= len(data) and (start < len(data) if width is None else
+                        start + math.prod(shape) * width == len(data)), "ARRAY_LENGTH_MISMATCH")
+                out[i.filename[:-4]] = (shape, "RAW_ONLY", None)
+                continue
             require(isinstance(dtype, str) and re.fullmatch(r"[<|]([iu][1248]|f[248]|b1)", dtype), "NON_NUMERIC_OR_UNSUPPORTED_ARRAY")
             size = int(dtype[-1])
             require(start + math.prod(shape)*size == len(data), "ARRAY_LENGTH_MISMATCH")
@@ -189,7 +223,7 @@ def native_device_and_chemistry(files, context, evidence):
                     device_process_log_sha256=observed["process_log_sha256"])
 
 
-def parse_native(files, context, budget, *, research_id=None, reviewed_receipts=()):
+def parse_native(files, context, budget, *, research_id=None, reviewed_receipts=(), managed_pre_affinity=False):
     docs = context.get("source_records", {})
     job = context.get("job_id")
     yaml_names = [k for k in files if k.lower().endswith((".yaml",".yml"))]
@@ -221,6 +255,7 @@ def parse_native(files, context, budget, *, research_id=None, reviewed_receipts=
         require(j["input_yaml_sha256"]==sha(files[yaml_names[0]]) and seq_hash==j["fragment_sequence_sha256"] and p["ligand_smiles"]==yaml["smiles"] and s["organism"]==species, "NATIVE_INPUT_SCOPE_MISMATCH")
         key,requested_version=p["ligand_inchikey"],j["requested_boltz_version"]
     models, scores, arrays = {},{},{}
+    raw_only = {}
     raw_affinity={}
     hashes={}
     for name,blob in files.items():
@@ -260,7 +295,13 @@ def parse_native(files, context, budget, *, research_id=None, reviewed_receipts=
                 a=read_arrays(blob,budget)
                 arrays[f"{label}_{idx}"]={k:{"shape":list(z[0]),"dtype":z[1]} for k,z in a.items()}
         elif base=="pre_affinity_"+job+".npz":
-            read_arrays(blob,budget);hashes["pre_affinity"]=sha(blob)
+            require("pre_affinity" not in hashes, "DUPLICATE_NATIVE_OUTPUT")
+            managed = managed_pre_affinity and PurePosixPath(name).parts[-3:] == ("predictions", job, base)
+            metadata = read_arrays(blob, budget, allow_opaque=managed)
+            hashes["pre_affinity"] = sha(blob)
+            if any(dtype == "RAW_ONLY" for _, dtype, _ in metadata.values()):
+                raw_only[name] = {"sha256": hashes["pre_affinity"], "bytes": len(blob),
+                                  "qualification": "RAW_ONLY", "reason": "NON_NUMERIC_OR_UNSUPPORTED_ARRAY"}
         elif base.endswith((".cif",".npz")) or (base.startswith(("affinity_","confidence_")) and base.endswith(".json")):
             raise ValueError("UNBOUND_NATIVE_RESULT_MEMBER")
     from .m22_native_geometry import bound_sdfs
@@ -281,6 +322,7 @@ def parse_native(files, context, budget, *, research_id=None, reviewed_receipts=
              "verified_result_seed":evidence["verified_result_seed"],"execution_evidence":evidence,
              "affinity":affinity(raw_affinity,version),"confidence":{str(k):v for k,v in scores.items()},"confidence_scope":"STRUCTURE_STAGE_SAMPLE","array_schema":arrays,
              "poses":[dict(v,layer="STRUCTURE_STAGE",affinity_association="RUN_ONLY") for _,v in sorted(models.items())],
+             **({"raw_only_attachments": raw_only} if raw_only else {}),
              "artifacts":hashes,"provenance":"ORIGINAL_INPUT_VERIFIED" if yaml and docs else "PARTIAL_RUN_PROVENANCE",
              "comparison_protocol":sha(json.dumps(["NATIVE",job,version,seq_hash],sort_keys=True).encode()),
              "limitations":([] if evidence.get("execution_device") == "GPU" else ["GPU_EXECUTION_NOT_TESTED"])

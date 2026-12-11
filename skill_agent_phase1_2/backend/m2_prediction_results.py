@@ -241,7 +241,7 @@ def _native_specification(conn, rid, run, files, context, selected):
     return specification
 
 
-def prepare(conn,rid,files,kind):
+def prepare(conn,rid,files,kind,*,managed_pre_affinity=False):
     study=research_management.lookup(conn,rid)
     context=json_doc(files["prediction-import.json"]) if "prediction-import.json" in files else {}
     require(isinstance(context,dict) and context.get("kind",kind)==kind,"PREDICTION_IMPORT_KIND_MISMATCH")
@@ -264,7 +264,7 @@ def prepare(conn,rid,files,kind):
                         "NATIVE_PACKAGE_MEMBER_MISMATCH")
                 native_files = {name:raw for name,raw in files.items() if name != "template.cif"}
             runs=parse_native(native_files, context, [512*1024**2], research_id=rid,
-                              reviewed_receipts=trusted_receipt_hashes())
+                              reviewed_receipts=trusted_receipt_hashes(), managed_pre_affinity=managed_pre_affinity)
         structures=sorted({r["smiles"] for r in runs if r.get("smiles")})
         chem=cpu_molecule_library.worker({"op":"inspect","smiles":structures},45)["profiles"] if structures else {}
         for r in runs:
@@ -279,8 +279,8 @@ def prepare(conn,rid,files,kind):
         raise ValueError("PREDICTION_SOURCE_FORMAT_INVALID") from exc
 
 
-def validate(conn,rid,files,kind):
-    runs,_=prepare(conn,rid,files,kind)
+def validate(conn,rid,files,kind,*,managed_pre_affinity=False):
+    runs,_=prepare(conn,rid,files,kind,managed_pre_affinity=managed_pre_affinity)
     return {"kind":kind,"research_id":str(rid),"run_count":len(runs),"runs":runs,
             "summaries":summarizes(runs),"source_hashes":{name:sha(raw) for name,raw in files.items()}}
 

@@ -1,5 +1,6 @@
 """Stage and switch consecutive M3 releases using the active 20770 baseline."""
 import argparse
+from contextlib import contextmanager
 import hashlib
 from importlib import import_module
 import json
@@ -181,7 +182,20 @@ def apply_m3_extension(connection, release):
                 del sys.modules[name]
 
 
+@contextmanager
+def cutover_locks():
+    recovery_lock = HOST / "runtime/service/supervisor-recovery.lock"
+    with file_lock(recovery_lock) as idle, file_lock(CUTOVER_LOCK) as acquired:
+        require(idle and acquired, "another managed recovery or cutover is active")
+        yield
+
+
 def switch_release(mode, candidate_path, lease, state_path=None):
+    with cutover_locks():
+        switch_locked(mode, candidate_path, lease, state_path)
+
+
+def switch_locked(mode, candidate_path, lease, state_path=None):
     candidate = candidate_lock(candidate_path, lease, mode, state_path)
     directory = candidate_path.parent / "formal"
     staged = directory / "RELEASE_STAGED.json"
@@ -237,24 +251,25 @@ def switch_release(mode, candidate_path, lease, state_path=None):
                 env=settings, check=True, timeout=190, stdout=subprocess.DEVNULL,
             )
 
-    recovery_lock = HOST / "runtime/service/supervisor-recovery.lock"
-    with file_lock(recovery_lock) as idle, file_lock(CUTOVER_LOCK) as acquired:
-        require(idle and acquired, "another managed recovery or cutover is active")
-        switch.operation(mode, staged, prepare=verify, restart=restart,
-                         after_drain=(lambda connection: apply_m3_extension(connection, HOST / "releases" / sha))
-                         if (HOST / "releases" / sha / "skill_agent_phase1_2/backend/extension_migrations.py").is_file() else None)
+    switch.operation(mode, staged, prepare=verify, restart=restart,
+                     after_drain=(lambda connection: apply_m3_extension(connection, HOST / "releases" / sha))
+                     if (HOST / "releases" / sha / "skill_agent_phase1_2/backend/extension_migrations.py").is_file() else None)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("stage", "publish", "switch", "rollback"))
+    parser.add_argument("operation", choices=("stage", "publish", "switch", "rollback", "stage-and-switch"))
     parser.add_argument("--candidate-manifest", required=True, type=Path)
     parser.add_argument("--lease-id", required=True)
     parser.add_argument("--handoff-state", type=Path)
     args = parser.parse_args()
     candidate_path = args.candidate_manifest.resolve()
     require(candidate_path.is_relative_to((HOST / "qa").resolve()), "formal release evidence must be in ASSIGN QA")
-    if args.operation == "stage":
+    if args.operation == "stage-and-switch":
+        with cutover_locks():
+            stage(candidate_path, args.lease_id, args.handoff_state)
+            switch_locked("publish", candidate_path, args.lease_id, args.handoff_state)
+    elif args.operation == "stage":
         stage(candidate_path, args.lease_id, args.handoff_state)
     else:
         switch_release("publish" if args.operation == "switch" else args.operation,

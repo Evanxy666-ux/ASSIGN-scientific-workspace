@@ -360,8 +360,8 @@
     },
     {
       "path": "scripts/m3_unified_release.py",
-      "bytes": 14793,
-      "sha256": "0bbd626f63eceb222f27b2375b3f1f1feeb8d474518218ce89fa2dd11d08037c"
+      "bytes": 15282,
+      "sha256": "987bb9d7017f7ff20a3dd68f5e5446f53f9f6f4410a29311f1dd4507d696f16c"
     },
     {
       "path": "scripts/migrate-m23-provenance-and-runs.py",
@@ -1030,8 +1030,8 @@
     },
     {
       "path": "skill_agent_phase1_2/backend/m2_prediction_results.py",
-      "bytes": 28358,
-      "sha256": "c8a271e7f8bd20a862a95f3aa19a320405742139f9c26e4934f088cbe0cc20f0"
+      "bytes": 28501,
+      "sha256": "cefd0e997d16bff48e0709444413fd9cf02f09e768f226a2ee966fc33f35ed6e"
     },
     {
       "path": "skill_agent_phase1_2/backend/m2_visual_documents.py",
@@ -1060,8 +1060,8 @@
     },
     {
       "path": "skill_agent_phase1_2/backend/m3_cloud_jobs.py",
-      "bytes": 34444,
-      "sha256": "42420555b1a053f45ce08f90c4e7ff97639492ab16e2e966f1e40aea2a5b45a0"
+      "bytes": 34471,
+      "sha256": "3c7ce936ff39fe3ae2d31ab321e2be7f34673963b05605bd7fcf176b26f55d20"
     },
     {
       "path": "skill_agent_phase1_2/backend/m3_cloud_profiles.py",
@@ -2050,8 +2050,8 @@
     },
     {
       "path": "skill_agent_phase1_2/scientific/m2_prediction_results.py",
-      "bytes": 16685,
-      "sha256": "0428c91989b7f410d4112c5c5598bdc329e4779752a2d9789a40b2e835e5b369"
+      "bytes": 19026,
+      "sha256": "1522b8703829f55356f816cc2541781820ce3015662a7a7b4b157ba1661a8a65"
     },
     {
       "path": "skill_agent_phase1_2/scientific/m2_sdf_binding.py",
@@ -2635,8 +2635,8 @@
     },
     {
       "path": "skill_agent_phase1_2/tests/test_m3_cloud.py",
-      "bytes": 27749,
-      "sha256": "bf18501fc86cb20ee78fe4eb37b60fd84ce6fee52559c8f38492024e945ae459"
+      "bytes": 31110,
+      "sha256": "5da5c5807cafa2eca5f2d9a633bc4e9ce8581af2a4ead5e7ebcb1e7337972172"
     },
     {
       "path": "skill_agent_phase1_2/tests/test_m4_capabilities.py",

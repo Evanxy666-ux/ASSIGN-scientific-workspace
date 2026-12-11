@@ -325,8 +325,34 @@ def test_completed_runner_packages_actual_version_and_seed(tmp_path, monkeypatch
         manifest = json.loads(archive.read("m3-result-manifest.json"))
     assert (manifest["job_id"], manifest["attempt_id"], manifest["boltz_version"], manifest["executed_seed"]) == (job.name, attempt, "2.2.1", 71)
 
-@pytest.mark.parametrize("retry_large_msa", [False, True], ids=["native", "large-msa-retry"])
-def test_cloud_result_to_local_analysis_and_reuse(monkeypatch, retry_large_msa):
+def pre_affinity_fixture(extra=None):
+    def npy(descr, shape, data):
+        header = (repr({"descr":descr,"fortran_order":False,"shape":shape}) + "\n").encode("ascii")
+        return b"\x93NUMPY\x01\x00" + len(header).to_bytes(2,"little") + header + data
+    output = io.BytesIO()
+    with ZipFile(output,"w") as archive:
+        archive.writestr("atoms.npy",npy([("coordinates","<f4",(3,)),("element","<U2")],(1,),bytes(20)))
+        archive.writestr("chains.npy",npy("|O",(1,),b"opaque fixture bytes"))
+        archive.writestr("empty.npy",npy([("index","<i4")],(0,),b""))
+        if extra:
+            archive.writestr("last.npy",npy(*extra))
+    return output.getvalue()
+
+
+def test_opaque_pre_affinity_keeps_strict_validation_for_other_members():
+    from skill_agent_phase1_2.scientific.m2_prediction_results import read_arrays
+    limit = 128 * 1024**2
+    assert read_arrays(pre_affinity_fixture(),[limit],allow_opaque=True)["chains"][1] == "RAW_ONLY"
+    with pytest.raises(ValueError,match="NON_NUMERIC_OR_UNSUPPORTED_ARRAY"):
+        read_arrays(pre_affinity_fixture(),[limit])
+    with pytest.raises(ValueError,match="ARRAY_LENGTH_MISMATCH"):
+        read_arrays(pre_affinity_fixture(("<f4",(2,),bytes(4))),[limit],allow_opaque=True)
+    with pytest.raises(ValueError,match="ARRAY_LENGTH_MISMATCH"):
+        read_arrays(pre_affinity_fixture(([("count","<i4")],(2,),bytes(4))),[limit],allow_opaque=True)
+
+
+@pytest.mark.parametrize("scenario", ["native", "large-msa-retry", "pre-affinity-reconcile"])
+def test_cloud_result_to_local_analysis_and_reuse(monkeypatch, scenario):
     """Exercise actual intake, geometry and reuse in a disposable PostgreSQL database."""
     from contextlib import asynccontextmanager
     from uuid import UUID
@@ -337,6 +363,8 @@ def test_cloud_result_to_local_analysis_and_reuse(monkeypatch, retry_large_msa):
     from skill_agent_phase1_2.backend.db import Database
     from skill_agent_phase1_2.backend.models import ResearchCreate
 
+    retry_large_msa = scenario == "large-msa-retry"
+    reconcile = scenario == "pre-affinity-reconcile"
     test_dsn = os.environ.get("ASSIGN_V041_TEST_PG_DSN")
     if not test_dsn:
         pytest.skip("Requires a disposable M3 cloud integration database")
@@ -387,7 +415,11 @@ def test_cloud_result_to_local_analysis_and_reuse(monkeypatch, retry_large_msa):
     outputs = {folder + "input_model_0.cif": coordinates,
                folder + "confidence_input_model_0.json": b'{"confidence_score":0.8}',
                folder + "affinity_input.json": b'{"affinity_pred_value":-1.0,"affinity_probability_binary":0.7}'}
+    optional_name = folder + "pre_affinity_input.npz"
+    if reconcile:
+        outputs[optional_name] = pre_affinity_fixture()
     submitted = []
+    uploads = []
     package = {}
     @asynccontextmanager
     async def connection_stub(profile, unused):
@@ -398,12 +430,15 @@ def test_cloud_result_to_local_analysis_and_reuse(monkeypatch, retry_large_msa):
         def __init__(self, connection, profile):
             assert connection is None
         async def upload(self, job_id, members):
+            uploads.append(str(job_id))
             if retry_large_msa:
                 assert str(job_id) == retry_remote_id
                 assert any(value == raw for value in members.values())
             package.update(members)
         async def command(self, action, job_id, **kwargs):
             if action == "status":
+                if submitted:
+                    return {"status":"COMPLETED", "attempt_id":str(submitted[-1])}
                 return {"status":"NOT_SUBMITTED"}
             if action == "submit":
                 submitted.append(kwargs["attempt_id"])
@@ -418,6 +453,10 @@ def test_cloud_result_to_local_analysis_and_reuse(monkeypatch, retry_large_msa):
                 inputs = {name:package[name] for name in ("manifest.json","input.yaml","prediction_config.json","residue-mapping.json")}
                 files = {**inputs, **outputs, "prediction-import.json":json.dumps({
                     "kind":"boltz_native", "registered_package_sha256":job["package_sha256"]}).encode()}
+                if reconcile:
+                    with pytest.raises(ValueError, match="NON_NUMERIC_OR_UNSUPPORTED_ARRAY"):
+                        jobs.m2_prediction_results.validate(conn,rid,files,"boltz_native")
+                    files = {key:value for key,value in files.items() if key != optional_name}
                 preview = jobs.m2_prediction_results.validate(conn,rid,files,"boltz_native")
                 ordinary = preview["runs"][0]
                 assert ordinary["result_binding"] == "INPUT_ONLY_OUTPUT_PROVENANCE_REQUIRED"
@@ -463,6 +502,15 @@ def test_cloud_result_to_local_analysis_and_reuse(monkeypatch, retry_large_msa):
         with db.transaction() as conn:
             status = conn.execute("SELECT status,error_code FROM m3_cloud_boltz_job WHERE id=%s", (before["id"],)).fetchone()
             assert status == {"status":"UPLOADING","error_code":"M3_SSH_TRANSIENT_RETRY"}
+    if reconcile:
+        with monkeypatch.context() as fault:
+            strict_validate = jobs.m2_prediction_results.validate
+            fault.setattr(jobs.m2_prediction_results, "validate", lambda *args, **kwargs: strict_validate(*args))
+            asyncio.run(jobs.CloudWorker(db).step())
+        with db.transaction() as conn:
+            first = conn.execute("SELECT * FROM m3_cloud_boltz_job WHERE plan_id=%s", (plan["id"],)).fetchone()
+            assert (first["status"], first["error_code"]) == ("RECONCILE","NON_NUMERIC_OR_UNSUPPORTED_ARRAY")
+        assert len(uploads) == len(submitted) == 1
     asyncio.run(jobs.CloudWorker(db).step())
     with db.transaction() as conn:
         job = conn.execute("SELECT * FROM m3_cloud_boltz_job WHERE plan_id=%s", (plan["id"],)).fetchone()
@@ -470,6 +518,14 @@ def test_cloud_result_to_local_analysis_and_reuse(monkeypatch, retry_large_msa):
         rows = jobs.m2_prediction_results.results(conn,rid)["runs"]
         assert len(rows) == 1
         result = rows[0]
+        if reconcile:
+            assert (job["id"],job["attempt_id"],job["remote_job_dir"]) == (first["id"],first["attempt_id"],first["remote_job_dir"])
+            assert len(uploads) == len(submitted) == 1
+            assert result["raw_only_attachments"][optional_name] == {
+                "sha256":hashlib.sha256(outputs[optional_name]).hexdigest(), "bytes":len(outputs[optional_name]),
+                "qualification":"RAW_ONLY", "reason":"NON_NUMERIC_OR_UNSUPPORTED_ARRAY"}
+            files = jobs.unpack(jobs.get_blob(job["result_bundle_sha256"]),job)
+            assert files[optional_name] == outputs[optional_name]
         assert result["result_binding"] == "M3_CLOUD_TRANSPORT_BOUND_OUTPUT"
         assert result["version_evidence"] == "M3_PINNED_RUNNER_CUSTODY"
         assert result["model_version"] == "2.2.1" and result["executed_seed"] == 71
