@@ -360,8 +360,8 @@
     },
     {
       "path": "scripts/m3_unified_release.py",
-      "bytes": 15282,
-      "sha256": "987bb9d7017f7ff20a3dd68f5e5446f53f9f6f4410a29311f1dd4507d696f16c"
+      "bytes": 15532,
+      "sha256": "9a709e4993170e8b21756bcd7501d011f0d30038b26903c92c2a9fb708184ca2"
     },
     {
       "path": "scripts/migrate-m23-provenance-and-runs.py",
@@ -382,6 +382,11 @@
       "path": "scripts/reference_snapshot_handoff.py",
       "bytes": 6517,
       "sha256": "3efe8ec163dfe081c48645c931ab8ccb1b250ac60d2cc7b998debd79ee84408b"
+    },
+    {
+      "path": "scripts/release_quiescence.py",
+      "bytes": 5027,
+      "sha256": "4131f1b324d628c8b4fceab20b62a1211df13f281c6fc3460da9cde21e428cb2"
     },
     {
       "path": "scripts/rollback-20770-to-m22.ps1",
@@ -430,8 +435,8 @@
     },
     {
       "path": "scripts/switch_unified_release.py",
-      "bytes": 10405,
-      "sha256": "3dead54354dba4e7e5806b11bf830403e013f01f8fc9d760b6491b6ca488b216"
+      "bytes": 10457,
+      "sha256": "292430b49a602ac32f5c8ba521a9b0b71fef885ab9c27b3c54a63013ac4c206f"
     },
     {
       "path": "scripts/test-unified-paths.ps1",
@@ -462,6 +467,11 @@
       "path": "scripts/test_pre_push_hygiene_audit.py",
       "bytes": 10376,
       "sha256": "6c74e87022d5ec8c1fa0a2c20f2105c31f2ed3b9a52d844a55860c494242ad03"
+    },
+    {
+      "path": "scripts/test_release_quiescence.py",
+      "bytes": 4042,
+      "sha256": "079c7e66329bee94160fc016125ce99e939ed9ef3f3ff587489ceea7d4267629"
     },
     {
       "path": "scripts/test_unified_navigation.py",

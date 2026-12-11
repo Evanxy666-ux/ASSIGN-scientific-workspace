@@ -16,6 +16,7 @@ from assign_handoff import DEFAULT_STATE, approved, handoff_path, valid_phase
 from assign_supervisor import file_lock
 from stage_unified_release import git, immutable, launcher_for_release, stage_d2_provider, verify_web_api_binding
 import switch_unified_release as switch
+from release_quiescence import for_release
 from unified_ops_protection import copy_source, dump, hash_file, load, now, put, read, require
 
 
@@ -90,7 +91,7 @@ def candidate_lock(candidate_path, lease, operation, state_path=None):
 
 def protected_snapshot(directory, active):
     directory.mkdir()
-    observer = load("m3_formal_observer", OBSERVER)
+    observer = for_release(load("m3_formal_observer", OBSERVER))
     before = observer.snapshot()
     require(before["status"] == "PASS", "formal operations are not quiescent")
     backup = dump(directory, 20872, "assign_unified", None)
@@ -101,6 +102,7 @@ def protected_snapshot(directory, active):
     put(directory / "artifact-manifest.json", artifacts)
     put(directory / "protection.json", {
         "database": backup, "formal_sha": active["sha"], "observed_at": now(),
+        "quiescence_sha256": before["second_digest"], "stationary_workflow_fixtures": before.get("stationary_workflow_fixtures", []),
         "artifact_manifest_sha256": hash_file(directory / "artifact-manifest.json"),
     })
 
@@ -251,7 +253,7 @@ def switch_locked(mode, candidate_path, lease, state_path=None):
                 env=settings, check=True, timeout=190, stdout=subprocess.DEVNULL,
             )
 
-    switch.operation(mode, staged, prepare=verify, restart=restart,
+    switch.operation(mode, staged, prepare=verify, restart=restart, observer=for_release(load("m3_formal_observer", OBSERVER)),
                      after_drain=(lambda connection: apply_m3_extension(connection, HOST / "releases" / sha))
                      if (HOST / "releases" / sha / "skill_agent_phase1_2/backend/extension_migrations.py").is_file() else None)
 

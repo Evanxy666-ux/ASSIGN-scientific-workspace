@@ -68,7 +68,7 @@ def install_route(route, restart, check_target):
     check_target(target)
     return {"pointer_switch_ms": pointer_switch_ms, "ready_probe_ms": ms(start)}
 
-def operation(mode,staged,*,prepare=prepare_evidence,restart=launch,after_drain=None):
+def operation(mode,staged,*,prepare=prepare_evidence,restart=launch,after_drain=None,observer=None):
     s=read(staged);proof=prepare(s,staged)
     route=choose_route(mode,staged.parent,s,POINTER)
     src,dst,origin,end,_target=route
@@ -87,7 +87,7 @@ def operation(mode,staged,*,prepare=prepare_evidence,restart=launch,after_drain=
     sys.path.insert(0,str(D/"releases"/s[src]))
     os.environ.update(ASSIGN_INSTANCE_DATA_ROOT=str(D/"runtime/artifacts"),ASSIGN_INSTANCE_MODE="local-review",ASSIGN_DISCOVERY_RECOVER_ON_START="0")
     from skill_agent_phase1_2.backend import app_drain
-    obs=load("formal_observer",QA/"m22/formal-registration-42447e39/registration-observer.py")
+    obs=observer if observer is not None else load("formal_observer",QA/"m22/formal-registration-42447e39/registration-observer.py")
     op=staged.parent/(mode+"-"+datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ"));op.mkdir()
     report=dict(operation=mode,source=s[src],target=s[dst],began=now(),status="IN_PROGRESS")
     try:
