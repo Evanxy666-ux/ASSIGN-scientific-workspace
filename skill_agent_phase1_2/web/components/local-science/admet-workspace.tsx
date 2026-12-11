@@ -14,12 +14,17 @@ type Profile={key:string;name:string;records:{model:string;version:string;proven
 const csv=(x:unknown)=>{const s=String(x??'');return '"'+(/^[=+@\t\r]/.test(s)?"'":'')+s.replace(/"/g,'""')+'"';};
 export function AdmetWorkspace({base,study,version,results,edits,search,available,submit,busy,t}:{base:string;study:string;version:Version;results:AdmetResult[];edits:NonNullable<Workspace['ai_derivatives']>;search:URLSearchParams;available:boolean;submit:Submit;busy:boolean;t:Translate}){
   const catalog=useRecord<{groups:Record<string,string>}>(base+'/admet-endpoints',0);
+  const subjects=useRecord<{name:string;role:string;identity_hash:string;version_id:string;parent_identity_hash?:string}[]>(base+'/fishing/handoffs/subjects',results.length);
+  const lineage=(subjects.data||[]).filter(s=>s.role==='DERIVATIVE'&&s.version_id===version.id);
   const [group,setGroup]=useState('');
   const refs=useRecord<{items:Reference[]}>(base+'/references?version_id='+encodeURIComponent(version.id),0);
   const [filter,setFilter]=useState(''),[sort,setSort]=useState('endpoint'),[compare,setCompare]=useState(false);
   const identity=search.get('derivative')||search.get('candidate')||version.candidates[0]?.identity_hash;
   const candidate=version.candidates.find(c=>c.identity_hash===identity),edit=edits.find(e=>e.child_identity_hash===identity);
-  const profiles:Profile[]=[...version.candidates.map(c=>({key:c.identity_hash,name:c.mol_id})),...edits.map(e=>({key:e.child_identity_hash,name:e.child?.identity?.full_inchikey||e.child_identity_hash}))].map(p=>({...p,records:results.filter(r=>r.identity_hash===p.key).map(r=>({model:r.model,version:r.model_version,provenance:r.provenance,endpoints:r.endpoints}))}));
+  const names=new Map(version.candidates.map(c=>[c.identity_hash,c.mol_id]));
+  for(const e of edits) names.set(e.child_identity_hash,e.child?.identity?.full_inchikey||e.child_identity_hash);
+  for(const child of lineage) names.set(child.identity_hash,child.name);
+  const profiles:Profile[]=Array.from(names,([key,name])=>({key,name,records:results.filter(r=>r.identity_hash===key).map(r=>({model:r.model,version:r.model_version,provenance:r.provenance,endpoints:r.endpoints}))}));
   const refProfiles:Profile[]=(refs.data?.items||[]).filter(r=>r.admet).map(r=>({key:r.id,name:r.name,records:[{model:r.admet!.model||'ADMET',version:r.admet!.model_version||'',provenance:r.admet!.provenance||t('来源记录','Source record'),endpoints:r.admet!.endpoints}]}));
   const ref=refProfiles.find(r=>r.key===search.get('reference'));
   const shown=compare?[...profiles.filter(p=>p.records.length),...refProfiles]:[...profiles.filter(p=>p.key===identity),...(ref?[ref]:[])];
@@ -30,7 +35,8 @@ export function AdmetWorkspace({base,study,version,results,edits,search,availabl
     .sort((a,b)=>sort==='molecule'?a.molecule.localeCompare(b.molecule)||a.endpoint_id.localeCompare(b.endpoint_id):a.endpoint_id.localeCompare(b.endpoint_id)||a.molecule.localeCompare(b.molecule));
   const selection=(id:string)=>{
     const d=edits.find(e=>e.child_identity_hash===id);
-    updateLocation({source:version.source_id,version:version.id,derivative:d?id:null,candidate:d?null:id,parent:d?.parent_identity_hash??null,generation:d?.generation_id??null,proposal:d?.proposal_id??null,pose:null,construct:null});
+    const child=lineage.find(s=>s.identity_hash===id);
+    updateLocation({source:version.source_id,version:version.id,derivative:d||child?id:null,candidate:d||child?null:id,parent:d?.parent_identity_hash??child?.parent_identity_hash??null,generation:d?.generation_id??null,proposal:d?.proposal_id??null,pose:null,construct:null});
   };
   function download(){
     const fields=['endpoint_id','group','molecule','value','units','task_type','status','model','provenance'] as const;

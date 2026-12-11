@@ -186,8 +186,8 @@ export default function ScienceWorkspace({study,en,admetAvailable,view,children}
     {view==='syncraft'&&version&&<SynCraft key={version.id} base={base} edits={aiEdits} version={version} selections={selections} derivatives={derivatives} admetResults={models} admetAvailable={admetAvailable} submit={submit} busy={busy} t={t} en={en}/>}
     {view==='literature'&&version&&<details className="panel"><summary>{t('历史筛选版本证据','Historical screening evidence')}</summary><LiteratureWorkspace key={version.id} base={base} study={study} version={version} edits={aiEdits} search={query} t={t}/></details>}
     {view==='syncraft'&&<ExperimentalNominationPanel {...{base,study,en,t}}/>}
-    {view==='admet'&&version&&<BatchAdmet key={version.id} base={base} version={version} results={models} available={admetAvailable} submit={submit} busy={busy} t={t}/>}
-    {view==='admet'&&version&&<AdmetWorkspace key={version.id} base={base} study={study} version={version} edits={aiEdits} search={query} results={models} available={admetAvailable} submit={submit} busy={busy} t={t}/>}
+    {view==='admet'&&version&&<BatchAdmet key={'batch-'+version.id} base={base} version={version} results={models} available={admetAvailable} submit={submit} busy={busy} t={t}/>}
+    {view==='admet'&&version&&<AdmetWorkspace key={'workspace-'+version.id} base={base} study={study} version={version} edits={aiEdits} search={query} results={models} available={admetAvailable} submit={submit} busy={busy} t={t}/>}
     {chemistry&&view!=='syncraft'&&view!=='admet'&&version&&<section className="panel"><h2>{intake?t('筛选结果','Screening results'):label(view,t)}</h2>
       {intake&&<dl className="metrics">{[[t('原始行','Source rows'),version.row_count],[t('阈值命中','Threshold hits'),version.hit_count],[t('合格身份','Qualified identities'),version.unique_count],[t('异常行','Invalid rows'),version.error_count]].map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>}
       <Chemistry view={view} key={version.id} admetAvailable={admetAvailable} base={base} admetResults={models} version={version} selections={selections} derivatives={derivatives} submit={submit} busy={busy} t={t}/>

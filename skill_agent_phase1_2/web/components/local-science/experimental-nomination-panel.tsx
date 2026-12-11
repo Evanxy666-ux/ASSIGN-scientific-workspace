@@ -2,6 +2,7 @@
 import Link from 'next/link';
 import {useEffect,useState} from 'react';
 import {get,post,explain} from './api-client';
+import {destination} from './navigation';
 import type {Translate} from './science-types';
 
 export type MolecularRow={id:string;name:string;role:string;full_inchikey:string;readonly:boolean;svg:string|null;
@@ -37,6 +38,6 @@ export function ExperimentalNominationPanel({base,study,en,t}:{base:string;study
     <label>{t('优先验证分子（可选）','Primary candidate (optional)')}<select value={primary} onChange={e=>setPrimary(e.target.value)}><option value="">—</option>{rows.filter(r=>ids.includes(r.id)).map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
     <label>{t('实验遴选依据','Experimental nomination rationale')}<textarea maxLength={4000} value={reason} onChange={e=>setReason(e.target.value)}/></label>
     <button disabled={busy||!ids.length||!reason.trim()} onClick={()=>void save()}>{t('保存实验候选提名清单','Save experimental candidate nomination')}</button>
-    {error&&<p role="alert">{error}</p>}{history[0]&&<p role="status">{t('已锁定实验候选清单','Experimental nomination saved')} · SHA-256 {history[0].nomination_sha256} <Link href={'/researches/'+encodeURIComponent(study)+'/reports?nomination='+history[0].id}>{t('生成类论文全流程图文报告','Generate manuscript-style report')}</Link></p>}
+    {error&&<p role="alert">{error}</p>}{history[0]&&<p role="status">{t('已锁定实验候选清单','Experimental nomination saved')} · SHA-256 {history[0].nomination_sha256} <Link href={destination('reports',study,{nomination:history[0].id})}>{t('生成类论文全流程图文报告','Generate manuscript-style report')}</Link></p>}
     </section>;
 }

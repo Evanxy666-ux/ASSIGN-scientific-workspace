@@ -2960,8 +2960,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/admet-workspace.tsx",
-      "bytes": 7467,
-      "sha256": "e2dc5df7f0f00e34ce35171c6268cd272c609ac43b76ee55c4671ead479e8045"
+      "bytes": 7950,
+      "sha256": "1794cd4576b3587fa396a60053732255d0825eafaa1a00dcf73ed0cc64fbc83b"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/ai-editing.tsx",
@@ -3120,8 +3120,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/experimental-nomination-panel.tsx",
-      "bytes": 5813,
-      "sha256": "05e68cb56d2ff6d57bf9785d807d46f449ce9a49fa64689ad615b240d0d59a14"
+      "bytes": 5833,
+      "sha256": "784c07a243fcebb20f0d097cb7ca1739580143e744921d27440413bc80fde8a0"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/figure-lightbox.module.css",
@@ -3220,8 +3220,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/science-workspace.tsx",
-      "bytes": 26557,
-      "sha256": "66e0890c9fd8d2fede0a1a57522fe5382cbd6123e6a9137c76cf5fd969a8ff40"
+      "bytes": 26579,
+      "sha256": "96e5147c4c1aed31b2517f674e650e1a3db0f93bd84d5ab9dc94064f0cb9f9f9"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/structure-view.tsx",
