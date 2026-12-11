@@ -6,7 +6,7 @@ from uuid import UUID
 from fastapi import HTTPException
 
 from . import cpu_contact_analyses as legacy, m2_prediction_results as predictions
-from . import m22_fresh_grant as fresh
+from . import m22_fresh_grant as fresh, m3_processed_plip as processed
 from .cpu_research import owned, ticket
 from .cpu_storage import get_blob
 from ..scientific import m2_contact_methods as methods, geometry_contacts
@@ -38,11 +38,24 @@ def select(conn, rid, run_ids, pose_ids=None, reference_id=None, requested=None)
     if {links[p] for p in selected} != set(ids):
         raise HTTPException(422, "NATIVE_RUN_SAMPLE_SELECTION_MISMATCH")
     poses = [predictions.pose(conn, rid, pid) for pid in selected]
+    sources = {}
+    source_errors = {}
+    if methods.PLIP in task_methods:
+        by_id = {r["id"]: r for r in runs}
+        for pose in poses:
+            if pose.get("geometry_qualification") == "QUALIFIED":
+                try:
+                    source = processed.admitted(conn, rid, by_id[links[pose["id"]]], pose)
+                except (KeyError, TypeError, ValueError) as error:
+                    source_errors[pose["id"]] = str(error) if isinstance(error, ValueError) else "M3_CUSTODY_INCOMPLETE"
+                    continue
+                if source:
+                    sources[pose["id"]] = source
     permitted = [p for p in poses if p.get("geometry_qualification") == "QUALIFIED"
-                 and (methods.DISTANCE in task_methods or p.get("qualifications", {}).get("plip") == "REQUIRES_STRICT_REVIEW")]
+                 and (methods.DISTANCE in task_methods or p["id"] in sources or p.get("qualifications", {}).get("plip") == "REQUIRES_STRICT_REVIEW")]
     if len(permitted) != len(poses):
         restrictions = [{"pose_id": p["id"], "reason": p.get("geometry_qualification", "NATIVE_MAPPING_REVIEW_REQUIRED")
-                         if p.get("geometry_qualification") != "QUALIFIED" else p.get("qualifications", {}).get("plip", "POSED_SDF_REQUIRED")}
+                         if p.get("geometry_qualification") != "QUALIFIED" else source_errors.get(p["id"], p.get("qualifications", {}).get("plip", "POSED_SDF_REQUIRED"))}
                         for p in poses if p not in permitted]
         return {"status": "NOT_APPLICABLE", "reason": restrictions[0]["reason"], "restrictions": restrictions}
     reference = str(reference_id) if reference_id else None
@@ -55,6 +68,8 @@ def select(conn, rid, run_ids, pose_ids=None, reference_id=None, requested=None)
     fresh.select_job(conn, rid, ids, selected, reference, task_methods)
     doc = {"research_id": str(rid), "run_ids": ids, "pose_ids": selected, "reference_pose_id": reference,
            "methods": task_methods, "seed": None, "workflow_version": VERSION}
+    if sources:
+        doc["processed_plip_sources"] = sources
     return ticket(conn, rid, KIND, digest(doc), {**doc, "status": "QUEUED", "pose_labels": {
                       **{p["id"]: p["label"] for p in poses},
                       **({reference: other.get("label") or other.get("ligand_name") or reference} if reference else {})}})[0]
@@ -98,7 +113,12 @@ def plip_result(conn, rid, job, pose, stored):
     from . import m2_analysis_jobs as jobs
     row = owned(conn, rid, UUID(stored), jobs.RESULT)
     raw = json.loads(get_blob(row["artifact_hash"]))
-    if raw["pose_id"] != pose["id"] or raw["research_id"] != str(rid) or raw["input_hashes"] != pose["artifacts"]:
+    if raw["pose_id"] != pose["id"] or raw["research_id"] != str(rid):
+        raise ValueError("PLIP_RESULT_SCOPE_MISMATCH")
+    source = job.get("processed_plip_sources", {}).get(pose["id"])
+    if source:
+        processed.verify_result(pose, source, raw)
+    elif raw.get("processed_pose_proof_sha256") or raw["input_hashes"] != pose["artifacts"]:
         raise ValueError("PLIP_RESULT_SCOPE_MISMATCH")
     return {**raw, "id": stored, "result_sha256": row["artifact_hash"], "method": methods.PLIP,
             "source_type": pose["source_type"], "role": pose["role"], "accession": pose["accession"],

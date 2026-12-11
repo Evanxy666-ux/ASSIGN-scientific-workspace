@@ -7,7 +7,7 @@ import type {BindingRunSource} from './binding-overlay';
 import './binding-viewers.css';
 
 type Entry={id:string;job_id:string;method:string;pose_id:string;left_pose:string;right_pose:string;pose_ids:string[];
-  threshold:number|null;workflow_version?:string;pose_labels?:Record<string,string>;layer?:string;source_selected_pose_id?:string;status:string};
+  threshold:number|null;workflow_version?:string;pose_labels?:Record<string,string>;layer?:string;source_selected_pose_id?:string;processed_pose_proof_sha256?:string;posed_sdf_sha256?:string;result_bundle_sha256?:string;status:string};
 type Catalog={jobs:Entry[];pairs:Entry[];groups:Entry[];analyses:Entry[]};
 type Change={parent:string;derivative:string;ratio:number|null;lost:number[];gained:number[]};
 type Side={pose_id:string;label:string;only:number[];retention_ratio:number|null};
@@ -179,6 +179,12 @@ function ContactPanel({base,names,runs,t,en,revision,study}:{study:string}&Props
       <div className="bp-fingerprint-scroll" tabIndex={0}><table><thead><tr><th>{t('标准编号','Canonical position')}</th>{labels.map(id=><th key={id}>{name(id)}</th>)}<th>{t('限制','Limitation')}</th></tr></thead><tbody>{visible.slice(index*perPage,index*perPage+perPage).map(r=><tr key={r.n}><th scope="row">{r.n}</th>{r.states.map((v,i)=><td key={labels[i]}><Mark value={v} t={t}/></td>)}<td>{r.why||'—'}</td></tr>)}</tbody></table></div>
       <div className="bp-pagination"><button disabled={!index} onClick={()=>setPage(index-1)}>{t('上一页','Previous')}</button><span>{index+1} / {pages} · {visible.length} {t('个位点','positions')}</span><button disabled={index+1>=pages} onClick={()=>setPage(index+1)}>{t('下一页','Next')}</button></div>
     </section>}
-    {!!newPlip.length&&<details><summary>{t('已执行的 PLIP 相互作用','Executed PLIP interactions')}</summary>{newPlip.map(r=><div key={r.id}><button onClick={()=>setXmlChoice(r.id)}>{name(r.source_selected_pose_id||r.pose_id)} · {r.layer==='STRUCTURE_STAGE_MODEL_0'?t('结构阶段','Structure stage'):t('登记构象','Registered pose')}</button> <a download href={'/api/v1'+root+'/analyses/'+r.id+'/interaction-xml'}>{t('原始 XML','Original XML')}</a></div>)}{currentXml&&currentXml.id===xmlChoice&&<div className="bp-fingerprint-scroll"><table><tbody>{currentXml.contacts.map((c,i)=><tr key={i}><td>{c.canonical_position}</td><td>{c.interaction_type}</td></tr>)}</tbody></table></div>}</details>}
+    {!!newPlip.length&&<details><summary>{t('已执行的 PLIP 相互作用','Executed PLIP interactions')}</summary>{newPlip.map(r=><div key={r.id}><button onClick={()=>setXmlChoice(r.id)}>{name(r.source_selected_pose_id||r.pose_id)} · {r.layer==='STRUCTURE_STAGE_MODEL_0'?t('结构阶段','Structure stage'):t('登记构象','Registered pose')}</button> <a download href={'/api/v1'+root+'/analyses/'+r.id+'/interaction-xml'}>{t('原始 XML','Original XML')}</a>
+      {r.processed_pose_proof_sha256&&<details><summary>{t('结构阶段配体来源','Structure-stage ligand source')}</summary>
+        <p>{t('由原预测包的化学图和所选构象的坐标重建。','Reconstructed from the original prediction graph and the selected model coordinates.')}</p>
+        <dl><dt>{t('原预测包 SHA-256','Original bundle SHA-256')}</dt><dd><code>{r.result_bundle_sha256}</code></dd>
+          <dt>{t('派生 SDF SHA-256','Derived SDF SHA-256')}</dt><dd><code>{r.posed_sdf_sha256}</code></dd>
+          <dt>{t('原子映射凭据 SHA-256','Atom-mapping proof SHA-256')}</dt><dd><code>{r.processed_pose_proof_sha256}</code></dd></dl></details>}
+      </div>)}{currentXml&&currentXml.id===xmlChoice&&<div className="bp-fingerprint-scroll"><table><tbody>{currentXml.contacts.map((c,i)=><tr key={i}><td>{c.canonical_position}</td><td>{c.interaction_type}</td></tr>)}</tbody></table></div>}</details>}
   </section>;
 }

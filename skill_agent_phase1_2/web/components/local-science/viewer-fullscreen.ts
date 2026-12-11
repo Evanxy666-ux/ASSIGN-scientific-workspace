@@ -32,6 +32,25 @@ export function useViewerFullscreen(resize?:()=>void){
     const frame=requestAnimationFrame(()=>{update.current?.();window.dispatchEvent(new Event('resize'));});
     return ()=>cancelAnimationFrame(frame);
   },[active,fallback]);
+  useEffect(()=>{
+    const target=node.current;
+    if(!fallback || !target)return;
+    const viewport=window.visualViewport;
+    const fit=()=>{
+      target.style.setProperty('--immersive-width', (viewport?.width ?? document.documentElement.clientWidth)+'px');
+      target.style.setProperty('--immersive-height', (viewport?.height ?? document.documentElement.clientHeight)+'px');
+      update.current?.();
+    };
+    fit();
+    viewport?.addEventListener('resize',fit);
+    window.addEventListener('resize',fit);
+    return ()=>{
+      viewport?.removeEventListener('resize',fit);
+      window.removeEventListener('resize',fit);
+      target.style.removeProperty('--immersive-width');
+      target.style.removeProperty('--immersive-height');
+    };
+  },[fallback]);
   async function toggle(){
     const target=node.current;
     if(!target)return;

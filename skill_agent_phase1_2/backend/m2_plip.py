@@ -9,6 +9,7 @@ from uuid import UUID
 from fastapi import HTTPException
 
 from . import m2_historical_assets as history, m2_prediction_results as predictions
+from . import m3_processed_plip as processed
 from .config import PLATFORM_ROOT
 from .cpu_research import owned, ticket
 from .cpu_storage import get_blob, put_blob
@@ -67,6 +68,8 @@ def verify_output(pose, local_map, preflight, directory, raw):
     artifacts={name:put_blob((directory/name).read_bytes()) for name in
                ("input.json","bound.pdb","report.xml","plip-evidence.json")}
     linkage={k:pose.get(k) for k in ("source_run_id","parent_run_id","source_selected_pose_id","affinity_association","technical_validation")}
+    if pose.get("processed_pose_proof_sha256"):
+        linkage["processed_pose_proof_sha256"] = pose["processed_pose_proof_sha256"]
     return {**linkage,"status":"COMPUTED","provenance":"REAL_COMPUTED","method":METHOD,"method_version":m1_plip.METHOD,
             "research_id":pose["research_id"],"pose_id":pose["id"],"molecule_id":pose["molecule_id"],
             "pose_label":pose["label"],"ligand_instance":pose["ligand_instance"],"full_inchikey":pose["ligand_inchikey"],
@@ -106,10 +109,16 @@ def run_one(db, rid, job, poses):
         pose={**pose,"source_run_id":parent_run,"parent_run_id":parent_run}
         level=stage.LAYER if structure_stage else pose["layer"]
         key=operation_key(rid, pose, level if structure_stage else None)
+        source = registered_job.get("processed_plip_sources", {}).get(pose["id"]) if native else None
         with db.transaction() as c:
+            if source:
+                strict.require(processed.admitted(c, rid, runs[pose["id"]], pose) == source, "M3_PLIP_JOB_SOURCE_CHANGED")
+                key = digest([key, source])
             hit=jobs.cached(c,rid,jobs.RESULT,key)
             if hit:
                 doc=json.loads(get_blob(hit["artifact_hash"]))
+                if source:
+                    processed.verify_result(original, source, doc)
                 strict.require((doc.get("layer")==level and doc.get("source_selected_pose_id")==pose["id"] if structure_stage else doc["pose_id"]==pose["id"]) and strict.sha(get_blob(doc["xml_sha256"]))==doc["xml_sha256"],
                                "PLIP_CACHE_BINDING_FAILED")
                 return {**base,"status":"CACHE_HIT","execution_verified":True,"pose":doc["pose_id"],"pose_id":doc["pose_id"],"source_run_id":parent_run,"parent_run_id":parent_run,
@@ -125,8 +134,6 @@ def run_one(db, rid, job, poses):
         started=False
         try:
             molecule=identities.get(pose["molecule_id"],{})
-            if native:
-                strict.require(pose.get("qualifications", {}).get("plip") == "REQUIRES_STRICT_REVIEW", "POSED_SDF_REQUIRED")
             strict.resource_preflight(PLATFORM_ROOT)
             derived_sdf=None
             if structure_stage:
@@ -135,11 +142,13 @@ def run_one(db, rid, job, poses):
             else:
                 if native:
                     from .cpu_molecule_library import catalog
-                    strict.require(pose.get("qualifications", {}).get("plip") == "REQUIRES_STRICT_REVIEW",
-                                   "POSED_SDF_REQUIRED")
                     with db.transaction() as conn:
                         item = catalog(conn, rid).get(pose["molecule_id"], {})
                     molecule = {**item, "canonical_isomeric_smiles": item.get("smiles")}
+                    if source:
+                        pose = processed.effective_pose(runs[pose["id"]], pose, molecule, source)
+                    strict.require(pose.get("qualifications", {}).get("plip") == "REQUIRES_STRICT_REVIEW",
+                                   "POSED_SDF_REQUIRED")
                 coords = pose["artifacts"]["coordinates" if native else "structure"]
                 payload,positions=strict.prepare(pose,molecule,get_blob(coords),get_blob(pose["artifacts"]["ligand"]))
             raw=json.dumps(payload,ensure_ascii=False).encode()
@@ -180,7 +189,10 @@ def run_one(db, rid, job, poses):
                     result=jobs.store_json(c,rid,jobs.RESULT,key,doc,method=METHOD,pose_id=pose["id"],job_id=job["id"],
                                            provenance="REAL_COMPUTED",source_run_id=parent_run,parent_run_id=parent_run,
                                            source_selected_pose_id=original["id"] if structure_stage else None,
-                                           layer=level,affinity_association=pose.get("affinity_association"))
+                                           layer=level,affinity_association=pose.get("affinity_association"),
+                                           **({"processed_pose_proof_sha256": pose["processed_pose_proof_sha256"],
+                                               "posed_sdf_sha256": pose["artifacts"]["ligand"],
+                                               "result_bundle_sha256": source["result_bundle_sha256"]} if source else {}))
             return {"method":METHOD,"status":"REAL_COMPUTED","result":result["id"],"pose":pose["id"],
                     "pose_id":pose["id"],"source_run_id":parent_run,"parent_run_id":parent_run,"layer":level,
                     "source_selected_pose_id":original["id"] if structure_stage else None,"affinity_association":pose.get("affinity_association"),
