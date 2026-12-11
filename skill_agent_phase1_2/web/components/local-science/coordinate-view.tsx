@@ -1,7 +1,7 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
 import {useViewerFullscreen} from './viewer-fullscreen';
-import {getFile} from './api-client';
+import {getFile,post} from './api-client';
 import type {Translate} from './science-types';
 import type {Mode,MolRuntime,NativeViewScope,View} from './mol-runtime';
 import viewerPackage from 'molstar/package.json';
@@ -63,13 +63,23 @@ function BoundViewer({cameraKey,nativeScope,externalDownload,path,expected,t,lin
   useEffect(()=>{if(run)command(r=>r.contacts(show?JSON.parse(lines):[]));},[run,show,lines]);
   useEffect(()=>{if(run){const s=selection?JSON.parse(selection):undefined;const serial=active===null?undefined:(JSON.parse(lines) as ContactLine[]).find(l=>l.canonical_position===active)?.protein_serial;command(r=>r.select(s,serial));if(s||serial)setView('residue');}},[run,selection,active,lines]);
   const focus=(v:View)=>{if(run){run.focus(v);setView(v);setChain('');}};
-  async function capture(){
+  const canSave=nativeScope && evidence?.pose && evidence.research && path==='/researches/'+evidence.research+'/cpu/poses/'+evidence.pose+'/coordinates';
+  async function capture(saveToReport=false){
     if(!run||busy)return;setBusy(true);setProblem('');setReceipt(null);
     try{
       await queue.current;
       const {uri,width,height,camera}=await run.png(),raw=atob(uri.split(',')[1]),bytes=Uint8Array.from(raw,c=>c.charCodeAt(0)),sha=await digestHex(bytes.buffer);
       if(current.current!==run||captureScopeRef.current!==captureScope)return;
       const meta={...evidence,resource:path,structure_sha256:cifSha||expected,scope_sha256:expected,ligand_instance:run.ligandIdentity,model:nativeScope?.model??1,renderer:'Mol* '+viewerPackage.version,secondary_structure_source:run.secondarySource,view,representation:mode,surface,show_protein:showProtein,show_ligand:showLigand,contact_lines:show?links:[],selected_residue:selected||null,canonical_position:active??selected?.canonical_position??null,camera,width,height,png_sha256:sha,utc:new Date().toISOString(),alignment:'none'};
+      if(saveToReport){
+        if(!canSave || view==='interactions')return;
+        const saved=await post<{id:string}>(path.replace(/\/coordinates$/,'/report-figure'),{
+          coordinate_sha256:expected,png_base64:uri.split(',')[1],png_sha256:sha,camera,view,representation:mode,surface,
+          receptor:showProtein,ligand:showLigand
+        },crypto.randomUUID());
+        if(current.current===run && captureScopeRef.current===captureScope)setReceipt({...meta,figure_id:saved.id});
+        return;
+      }
       setReceipt(meta);downloadFile(new Blob([bytes],{type:'image/png'}),'ASSIGN-'+(evidence?.molecule||'complex')+'-'+view+'-'+sha.slice(0,10)+'.png');
     }catch(e){if(current.current===run)setProblem(e instanceof Error?e.message:'Export failed');}
     finally{if(current.current===run)setBusy(false);}
@@ -93,10 +103,11 @@ function BoundViewer({cameraKey,nativeScope,externalDownload,path,expected,t,lin
       <label><input type="checkbox" checked={surface} onChange={e=>setSurface(e.target.checked)}/>{t('表面','Surface')}</label>
       {links.length>0&&<label><input type="checkbox" checked={show} onChange={e=>setShow(e.target.checked)}/>{t('接触线','Contacts')}</label>}
       <button aria-pressed={fullscreen.active} onClick={()=>void fullscreen.toggle()}>{fullscreen.active?t('退出全屏','Exit fullscreen'):t('全屏查看','Fullscreen view')}</button>
-      <button type="button" onClick={()=>void capture()}>{t('导出 PNG','Export PNG')}</button>
+      <button type="button" onClick={()=>void capture()}>{busy?t('正在处理图件…','Preparing figure…'):t('导出 PNG','Export PNG')}</button>
+      {canSave && view!=='interactions' && <button type="button" onClick={()=>void capture(true)}>{t('保存为报告图件','Save figure for report')}</button>}
     </fieldset>
     {!externalDownload&&error&&path.startsWith('/researches/')&&<a download href={'/api/v1'+(cifPath||path)}>{t('下载结构','Download structure')}</a>}
-    {receipt&&<p role="status" className="mol-receipt">PNG · {String(receipt.png_sha256).slice(0,12)}</p>}
+    {receipt&&<p role="status" className="mol-receipt">PNG · {String(receipt.png_sha256).slice(0,12)}{receipt.figure_id?' · '+String(receipt.figure_id).slice(0,8):''}</p>}
     {receipt&&<button type="button" onClick={()=>downloadJson(receipt,'ASSIGN-figure-'+String(receipt.png_sha256).slice(0,12)+'.json')}>{t('下载图件来源','Download figure manifest')}</button>}
     {problem&&<p role="alert">{problem}</p>}</>}
   </section>;

@@ -5,8 +5,8 @@ import styles from './figure-lightbox.module.css';
 type Figure={src:string;title:string};
 const selector='main img[src^="data:image/"],main img[data-research-figure],main figure img,main figure svg,main svg[data-research-figure],main [data-figure-gallery] img,article img[data-research-figure]';
 function source(node:Element):Figure|null{
-  if(node instanceof HTMLImageElement && node.currentSrc){
-    return {src:node.currentSrc,title:node.alt||node.closest('figure')?.querySelector('figcaption')?.textContent||'Figure'};
+  if(node instanceof HTMLImageElement && (node.currentSrc || node.getAttribute('src'))){
+    return {src:node.currentSrc || node.src,title:node.alt||node.closest('figure')?.querySelector('figcaption')?.textContent||'Figure'};
   }
   if(node instanceof SVGSVGElement){
     const clone=node.cloneNode(true) as SVGSVGElement;

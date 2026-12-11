@@ -3080,8 +3080,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/coordinate-view.tsx",
-      "bytes": 10414,
-      "sha256": "474f4a0127dedc6ad35a71452556087cf450cb80c9f1e77e3caf4b2101acaeaf"
+      "bytes": 11388,
+      "sha256": "668cd1e3f8b90f734923ffae09f2d0a6698df37eabe8fe22f316f29f237c7f5c"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/derivative-view.tsx",
@@ -3130,8 +3130,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/figure-lightbox.tsx",
-      "bytes": 7966,
-      "sha256": "88884c758481725fdfc39df8aea7d971db30d79769fb252b428ba4cd6d523dcb"
+      "bytes": 8008,
+      "sha256": "a591ad150ef6f1e23b1cb62b9d62158c0d96687cd73135664bdfd5bc434cd9ec"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/fishing-view.tsx",
