@@ -50,7 +50,7 @@ export function LegacyArchive({base,rows,en,t}:{base:string;rows:Workspace['repo
     return ()=>c.abort();
   },[base]);
   if(!rows.length&&!early.length&&!binding.length)return failed?<p role="alert">{t('早期归档未能全部读取。','Some archives were unavailable.')}</p>:null;
-  return <details className="panel legacy-archive-drawer" id="legacy-reports"><summary>{t('早期报告快照 · 只读归档','Early snapshots · Read-only archive')}</summary>
+  return <details className="panel legacy-archive-drawer" id="legacy-reports"><summary>{t('早期历史快照归档（只读 · '+(rows.length+early.length+binding.length)+' 份）','Early snapshots · Read-only archive ('+(rows.length+early.length+binding.length)+')')}</summary>
     {rows.map(row=><ReportDownload key={row.snapshot_id} {...{row,base,t,en}}/>)}
     {early.map((r,i)=><p className="actions" key={r.snapshot_id}>{t('研究快照','Research snapshot')} {i+1}
       {['zh','en'].flatMap(lang=>['summary.pdf','summary.html','archive.zip'].map(file=><a key={lang+file} download href={'/api/v1'+base+'/evidence/reports/'+r.snapshot_id+'/'+lang+'/'+file}>{lang.toUpperCase()} {file}</a>))}</p>)}

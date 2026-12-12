@@ -48,6 +48,10 @@ export function ExperimentalNominationPanel({base,study,en,t}:{base:string;study
       window.dispatchEvent(new CustomEvent('assign-nomination-saved',{detail:{study,id:item.id}}));}
     catch(e){setError(explain(e,en));}finally{setBusy(false);}}
   return <section className="panel" id="experimental-candidates" data-testid="experimental-nomination"><h2>{t('选择实验化合物候选','Experimental candidate nomination')}</h2>
+    {history[0]&&<div className="locked-nomination"><h3>{t('已锁定实验候选清单','Experimental nomination saved')}</h3>
+      <ul>{rows.filter(r=>history[0].nominated_molecule_ids.includes(r.id)).map(r=><li key={r.id}><b>{r.name}</b> · {r.id===history[0].primary_lead_id?t('优先验证','Primary'):t('已提名','Nominated')}</li>)}</ul>
+      <p>{history[0].rationale}</p></div>}
+    <details key={history[0]?.id||'new'} open={!history[0]}><summary>{history[0]?t('展开修改提名','Edit nomination'):t('选择与比较化合物','Compare and choose compounds')}</summary>
     <label>{t('排序指标','Sort by')}<select value={sort} onChange={e=>setSort(e.target.value)}><option value="ic50">Predicted IC50-like (nM)</option><option value="retention">{t('母体接触保留率','Parent contact retention')}</option><option value="jaccard">{t('参考结构 Jaccard','Reference Jaccard')}</option><option>QED</option></select></label>
     <div className="table-wrap"><table><thead><tr>{[t('提名','Nominate'),t('分子','Molecule'),'InChIKey','Vina / DrugCLIP','Predicted IC50-like (nM)','P(binder)','4.0 Å Jaccard',t('母体保留率','Parent retention'),'QED','ADMET','Target Fishing'].map(k=><th key={k}>{k}</th>)}</tr></thead>
     <tbody>{ordered.map(r=><tr key={r.id}><td>{r.readonly?t('参考','Reference'):<input type="checkbox" aria-label={r.name} disabled={busy||!ids.includes(r.id)&&ids.length>=12} checked={ids.includes(r.id)} onChange={e=>{if(!e.target.checked&&primary===r.id)setPrimary('');setIds(s=>e.target.checked?[...s,r.id]:s.filter(x=>x!==r.id));}}/>}</td>
@@ -58,7 +62,8 @@ export function ExperimentalNominationPanel({base,study,en,t}:{base:string;study
     <label>{t('优先验证分子（可选）','Primary candidate (optional)')}<select value={primary} onChange={e=>setPrimary(e.target.value)}><option value="">—</option>{rows.filter(r=>ids.includes(r.id)).map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
     <label>{t('实验遴选依据','Experimental nomination rationale')}<textarea maxLength={4000} value={reason} onChange={e=>setReason(e.target.value)}/></label>
     <button disabled={busy||!ids.length||!reason.trim()} onClick={()=>void save()}>{t('保存实验候选提名清单','Save experimental candidate nomination')}</button>
-    {error&&<p role="alert">{error}</p>} {history[0]&&<p role="status">{t('已锁定实验候选清单','Experimental nomination saved')} · {rows.filter(r=>history[0].nominated_molecule_ids.includes(r.id)).map(r=>r.name).join(' · ')}</p>}
+    </details>
+    {error&&<p role="alert">{error}</p>}
       {history[0]&&<details className="provenance-drawer"><summary>{t('数据溯源与校验哈希（点击展开）','Provenance and checksums')}</summary>{history[0].nomination_sha256}</details>}
   </section>;
 }

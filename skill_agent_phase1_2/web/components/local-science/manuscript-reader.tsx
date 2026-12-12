@@ -36,7 +36,7 @@ export function ManuscriptReader({base,study,en,t,children}:{base:string;study:s
     return ()=>{ctl.abort();window.removeEventListener('assign-nomination-saved',updated);};
   },[load,study]);
   const format=(value?:string)=>value?new Date(value).toLocaleString(en?'en-GB':'zh-CN',{hour12:false}):'—';
-  const modeName=(value:Mode)=>value==='ai_polished'?t('DeepSeek 学术润色','DeepSeek polish'):t('本地确定性','Local deterministic');
+  const modeName=(value:Mode)=>value==='ai_polished'?t('DeepSeek 学术论文润色 · 数据已锁','DeepSeek polish'):t('本地确定性学术成文','Local deterministic');
   const selection=noms.find(n=>n.id===nom);
   async function generate(){
     if(busy||!ready)return;

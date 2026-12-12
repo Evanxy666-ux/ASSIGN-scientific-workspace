@@ -259,31 +259,38 @@ def appendix(s):
     for j,v in enumerate(s.get("plip_pairs",[]),1):add(v["json_sha256"],"PLIP Jaccard","Pair "+str(j))
     for q in s.get("queries",[]):add(q.get("sdf_sha256"),"SDF",q.get("mol_id") or "Query")
     add((s.get("nomination") or {}).get("nomination_sha256"),"Nomination","Decision")
-    return [{"name":name,"type":kind,"sha256":h} for h,(kind,name) in sorted(labels.items())]
+    entries=[{"name":name,"type":kind,"sha256":h} for h,(kind,name) in sorted(labels.items())]
+    for m in s["molecules"]:
+        if m.get("full_inchikey"):
+            entries.append({"name":m["name"]+" · "+m["full_inchikey"],"type":"InChIKey",
+                            "sha256":sha(m["full_inchikey"].encode())})
+    return entries
 
 
 def table(s,locale="en"):
     nom=s["nomination"] or {}
     ids=nom.get("nominated_molecule_ids",[])
     selected=[m for m in s["molecules"] if m["role"] in {"PARENT","REFERENCE"} or m["id"] in ids]
-    header=["Molecule","InChIKey","Origin","Vina","DrugCLIP","Predicted IC50-like (nM)","4.0 Å Jaccard","Parent retention (%)",
-            "QED","MW","cLogP","Solubility","HIA_Hou","hERG","DILI","CYP3A4_Veith","Priority"]
+    header=["Compound","Source / role","Vina (kcal/mol)","DrugCLIP","Predicted IC50-like (nM)",
+            "P(binder)","Reference 4.0 Å Jaccard","Parent retention (%)","PLIP interactions","QED",
+            "MW (Da)","cLogP","Solubility","Intestinal absorption (HIA)","hERG risk","Hepatotoxicity (DILI)","CYP3A4","Priority"]
     if locale=="zh":
-        header=["分子","化学结构标识","来源","对接评分 (kcal/mol)","口袋匹配评分","预测半数抑制浓度样值 (nM)",
-                "4.0 Å 接触重合度","母体接触保留率 (%)","类药性","分子量","脂水分配系数","水溶解度",
-                "肠道吸收","心脏钾通道风险","药物性肝损伤","肝酶 CYP3A4 抑制","提名状态"]
+        header=["化合物","来源/角色","Vina (kcal/mol)","DrugCLIP","预测 IC50-like (nM)","结合概率 P(binder)",
+                "实验参考 4.0 Å Jaccard","母体接触保留率 (%)","PLIP 相互作用数","QED","分子量 (Da)","cLogP",
+                "水溶性","肠道吸收 (HIA)","hERG 风险","肝毒性 (DILI)","CYP3A4","提名等级"]
     values=[]
     for m in selected:
         co=m["contacts"].get("HEAVY_ATOM_DISTANCE",{});props=m["properties"];ad=m["admet"]
-        row=[m["name"],m["full_inchikey"],m["edit_origin"] or m["role"],m["vina"],m["drugclip"],(m["prediction"] or {}).get("predicted_ic50_like_nm"),
-             co.get("reference_jaccard"),100*co["parent_retention"] if co.get("parent_retention") is not None else None,
-             props.get("QED"),props.get("MW"),props.get("cLogP"),
+        pred=m.get("prediction") or {}
+        plip=m.get("plip") or []
+        priority="Primary" if m["id"]==nom.get("primary_lead_id") else "Nominated" if m["id"] in ids else m["role"]
+        row=[m["name"],role_name(m["edit_origin"] or m["role"],locale),m["vina"],m["drugclip"],
+             pred.get("predicted_ic50_like_nm"),pred.get("binder_probability"),co.get("reference_jaccard"),
+             100*co["parent_retention"] if co.get("parent_retention") is not None else None,
+             " / ".join(str(v["total"]) for v in plip) or None,props.get("QED"),props.get("MW"),props.get("cLogP"),
              *[ad.get(k,{}).get("value") for k in ("Solubility_AqSolDB","HIA_Hou","hERG","DILI","CYP3A4_Veith")],
-             "Primary" if m["id"]==nom.get("primary_lead_id") else "Nominated" if m["id"] in ids else m["role"]]
-        row[2]=role_name(row[2],locale)
-        row[-1]=role_name(row[-1],locale)
-        values.append([fmt(v) for i,v in enumerate(row) if i!=1])
-    del header[1]
+             role_name(priority,locale)]
+        values.append([fmt(v) for v in row])
     return {"columns":header,"rows":values}
 
 

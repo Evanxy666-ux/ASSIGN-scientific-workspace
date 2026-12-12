@@ -37,14 +37,16 @@ def test_frozen_manuscript(locale):
     assert article==report.narrative(s,locale) and canonical(s)==raw
     assert report.verify_polished_narrative(s,article,locale)
     assert len(article["sections"])==6 and len(article["highlights"])==3
-    assert len(article["provenance_appendix"])==4
+    assert len(article["provenance_appendix"])==6
     assert s["plip"]["p"]["residues"]["hydrogen_bond"]==[12]
     assert s["plip"]["p"]["counts"]["hydrogen_bond"]==2
     text=" ".join(v["text"] for v in article["sections"])
     assert "PLIP" in text and "12" in text and "19" in text and report.MARK in text and "Example-B" in text
     assert not re.search(r"[0-9a-f]{64}|LOCAL_RULE|AI_PROPOSAL",text)
     assert "InChIKey" not in article["table"]["columns"]
-    if locale=="zh":assert all(re.search("[一-龥]",v) for v in article["table"]["columns"])
+    assert len(article["table"]["columns"])==18
+    assert article["table"]["rows"][0][4:7]==["42.5","0.42","0.375"]
+    if locale=="zh":assert article["table"]["columns"][8]=="PLIP 相互作用数"
     figures=[]
     for i in range(1,5):
         cap,svg=manuscript_figures.figure(s,i,locale,sha(raw))

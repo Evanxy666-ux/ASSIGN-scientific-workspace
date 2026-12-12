@@ -795,8 +795,8 @@
     },
     {
       "path": "skill_agent_phase1_2/backend/cpu_manuscript_report.py",
-      "bytes": 47282,
-      "sha256": "8fe90405fd3726e78e2ae8a2ae36ffe79c37825df76756378d629d4f6ec26332"
+      "bytes": 47674,
+      "sha256": "dbbae6e8d73721925c9086ef67ee6c84e56d94dea579edd7bae9663a3864505f"
     },
     {
       "path": "skill_agent_phase1_2/backend/cpu_molecule_library.py",
@@ -1485,8 +1485,8 @@
     },
     {
       "path": "skill_agent_phase1_2/backend/report_pdf.py",
-      "bytes": 7555,
-      "sha256": "433ad5d024f3741871416dd6c2d643b84bd9cc57c04cdf5206cd0e24cf0a7f9b"
+      "bytes": 7566,
+      "sha256": "c44221294092c699c0dcd295203a5540f6d12bbd3e34d9ecdbe60a9af8d573c7"
     },
     {
       "path": "skill_agent_phase1_2/backend/research_management.py",
@@ -2790,8 +2790,8 @@
     },
     {
       "path": "skill_agent_phase1_2/tests/test_v060_ux_and_nc_report.py",
-      "bytes": 8285,
-      "sha256": "eea6a2a9ff21092334eee0368f8b294e05adb0152f921d9edd2e82c99d9eaf07"
+      "bytes": 8390,
+      "sha256": "867d39df0e8298256dad046726cc1a450ef3b0b2937c02adadd10cb961927435"
     },
     {
       "path": "skill_agent_phase1_2/tests/unified_fixtures.py",
@@ -3070,8 +3070,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/binding-workspace.tsx",
-      "bytes": 17602,
-      "sha256": "d5b58c781f46c7899aa182fa4818d04d16f6ab8c750f547c14f807679daed577"
+      "bytes": 17642,
+      "sha256": "9a0f47524f1ac55eb0629a0861681aababcc7fb1a0376890881d1ea184658951"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/case-browser.tsx",
@@ -3150,8 +3150,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/experimental-nomination-panel.tsx",
-      "bytes": 7072,
-      "sha256": "a7b2fea6e61ef052ae86a3ac2fb9206dd919530739a2f1745e29ee8a3d2a72c8"
+      "bytes": 7473,
+      "sha256": "f6ab59b84c88cb3eb4b18a94e4db86ad7fe9d49b43e7d1ce468b9ba0af052f2e"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/figure-lightbox.module.css",
@@ -3195,8 +3195,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/manuscript-reader.tsx",
-      "bytes": 9578,
-      "sha256": "5fb72f3b4c43280c80f64186a7f55ef476fc13c6ea676a5ab389a1ffd99e37fd"
+      "bytes": 9612,
+      "sha256": "88c84273852b7843a514d8cf4c13c1b871227259ae340a49e2d7acf204fd03b0"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/mol-runtime.ts",
@@ -3305,8 +3305,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/workflow-goal.tsx",
-      "bytes": 4933,
-      "sha256": "235dc97c9d241c45a15ded2adbdd0079bc52431bd3144c97547ebad5315d64a3"
+      "bytes": 5036,
+      "sha256": "7fc40d2a34ad2c0bb8d22ae982fb690ca6f9c0436de93ebc64a26f39e7990433"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/workspace.tsx",

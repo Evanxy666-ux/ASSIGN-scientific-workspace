@@ -12,7 +12,7 @@ def report_pdf(title, note, tables, locale, sid, figures=None, *, snapshot_foote
     from reportlab.pdfbase import pdfmetrics
     from reportlab.pdfbase.ttfonts import TTFont
     from reportlab.pdfgen.canvas import Canvas
-    from reportlab.platypus import Image, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table
+    from reportlab.platypus import Image, KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table
     from reportlab.lib import colors
     font='Helvetica'
     path=Path(os.environ.get('ASSIGN_REPORT_CJK_FONT',str(Path(os.environ.get('WINDIR','C:/Windows'))/'Fonts'/'Deng.ttf')))
@@ -99,8 +99,8 @@ def manuscript_pdf(article,figures,locale,sid):
         if i==5:
             story.append(para('Table 1. Experimental priorities and controls' if en else '表 1 · 实验提名与对照',head))
             data=[article['table']['columns'],*article['table']['rows']]
-            for start in range(1,len(data[0]),8):
-                block=[[row[0],*row[start:start+8]] for row in data]
+            for start in range(1,len(data[0]),6):
+                block=[[row[0],*row[start:start+6]] for row in data]
                 count=len(block[0])-1
                 grid(block,[85]+[425/count]*count)
     story.extend([para(article['boundary']),para('Appendix Table S1. Provenance' if en else '附录表 S1 · 数据溯源清单',head)])

@@ -191,7 +191,7 @@ export function BindingWorkspace({base,study,t,en}:{base:string;study:string;t:T
     {active==='structure'&&<BindingOverlay base={base} study={study} runs={data.predictions.runs} registryRevision={data.predictions.runs.length} t={t} en={en}/>}
     {active==='residues'&&<BindingContacts base={base} study={study} runs={data.predictions.runs} names={names} t={t} en={en} revision={data.predictions.runs.length}/>}
     {active==='optimization'&&<BindingOptimization {...{base,study,t,en}}/>}
-    {requestedTab==='outputs'&&<Link className="primary" href={destination('reports',study,{bpSnapshot:new URLSearchParams(location.search).get('bpSnapshot')})+'#legacy-reports'}>{t('前往报告中心查看历史快照','Open archived snapshots in the report center')}</Link>}
+    {requestedTab==='outputs'&&<Link className="primary" href={destination('reports',study,{bpSnapshot:typeof window==='undefined'?null:new URLSearchParams(window.location.search).get('bpSnapshot')})+'#legacy-reports'}>{t('前往报告中心查看历史快照','Open archived snapshots in the report center')}</Link>}
     </div>
   </div>;
 }
