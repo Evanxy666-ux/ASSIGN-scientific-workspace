@@ -164,15 +164,16 @@ function pane(c:C,img:HTMLImageElement|undefined,name:string,x:number,y:number,w
   if(!img)fallback(c,name,x,y,w,h,t);
   else {
     const whole=name.startsWith('figure')||name==='pose';
-    const zoom=whole?1:1.01+.14*ease(u);
+    const overview=['directory','pipeline','reference','design','prediction','fishing','table','screening'].includes(name);
+    const zoom=whole||overview?1:name==='cases'?1.45+.65*ease(u):1.025+.24*ease(u);
     const iw=img.naturalWidth,ih=img.naturalHeight;
     const sw=Math.min(iw,ih*w/h)/zoom,sh=sw*h/w;
-    const sx=(iw-sw)*(.32+.27*ease(u)),sy=(ih-sh)*(.26+.39*ease(u));
+    const sx=(iw-sw)*(name==='cases'?.34:.55+.28*ease(u)),sy=(ih-sh)*(name==='cases'?.08:.01+.15*ease(u));
     c.imageSmoothingEnabled=true;c.imageSmoothingQuality='high';
     if(whole){
       c.fillStyle='#fff';c.fillRect(x,y-50,w,h+100);
-      const scale=Math.min(w/iw,h/ih)*.99;
-      c.drawImage(img,x+(w-iw*scale)/2,y+(h-ih*scale)/2,iw*scale,ih*scale);
+      const scale=Math.min(w/iw,h/ih)*.99*(name==='pose'?1+1.55*ease(u):1);
+      c.drawImage(img,x+(w-iw*scale)/2,y+(h-ih*scale)/2-(name==='pose'?h*.27*ease(u):0),iw*scale,ih*scale);
     }else{
       const columns=Math.ceil(w/8);
       const sample=(q:number)=>q*(1-tilt*.5)/(1+tilt*.5-tilt*q);
@@ -214,6 +215,30 @@ function workflow(c:C,t:number,act:number,plates:Plates){
       }
     }
     pane(c,plates.get(plate),plate,x,y,w,h,t,u,tilt);
+    if(plate==='pipeline'&&plates.has(plate)){
+      const progress=clamp((elapsed-.12)/2.52);
+      const cell=Math.min(5,Math.floor(progress*6)),left=x+w*(.159+.138*cell);
+      const py=y+h*.087+(1-(.16+cell*.138)*2)*tilt*h*.4;
+      c.save();c.globalAlpha*=.93;
+      box(c,left,py,w*.136,h*.083,6,'#20cfb523','#e0a23a');c.restore();
+    }
+    if(plate==='screening'||plate==='fishing'||plate==='library'||plate==='admet'||plate==='table'||plate==='appendix'){
+      const focus={screening:[.73,.25,.28],fishing:[.50,.20,.4],library:[.48,.2,.49],
+        admet:[.37,.56,.37],table:[.44,.24,.5],appendix:[.60,.25,.48]}[plate];
+      const z=ease((elapsed-.22)/.74)*(1-leave);
+      const img=plates.get(plate);
+      if(z>0&&img){
+        const [cx,cy,f]=focus,fw=w*.67,fh=h*.43;
+        const px=x+w*.295,py=y+h*.49+(1-z)*40;
+        const sw=f*img.width,sh=sw*fh/fw;
+        c.save();c.globalAlpha*=z;
+        c.shadowColor='#03192688';c.shadowBlur=36;c.shadowOffsetY=16;
+        box(c,px-5,py-5,fw+10,fh+10,12,'#ffffff','#26ada6');
+        c.shadowColor='transparent';
+        c.drawImage(img,img.width*cx-sw/2,img.height*cy-sh/2,sw,sh,px,py,fw,fh);
+        c.fillStyle=gold;c.fillRect(px,py-5,fw*.21,4);c.restore();
+      }
+    }
     const extent=(u-.08)*1.5;
     const p=Math.max(0,Math.min(1,extent));
     line(c,x,y+h+h*tilt*.5+11,x+w*p,y+h+h*tilt*(.5-p)+11,gold,3);
@@ -261,7 +286,7 @@ function finale(c:C,t:number){
   c.save();c.globalAlpha=lock;
   const shade=c.createLinearGradient(0,173,0,527);
   shade.addColorStop(0,'#07192000');shade.addColorStop(.45,'#071920df');shade.addColorStop(.6,'#071920df');shade.addColorStop(1,'#07192000');
-  c.fillStyle=shade;c.fillRect(210,173,1500,354);
+  c.fillStyle=shade;c.fillRect(0,173,1920,354);
   wordmark(c,960-176*2.46,411,176,elapsed-1.28);
   title(c,960,572,elapsed-2,37,true);
   c.textAlign='center';
@@ -278,6 +303,9 @@ export function drawShowcase(c:C,ms:number,plates:Plates){
   space(c,t,act===0||act===6);
   if(act===0)opening(c,t);else if(act===6)finale(c,t);else workflow(c,t,act,plates);
   chrome(c,t,act);
+  if(act>=1&&act<=5&&typeof window!=='undefined'&&window.location.port==='46770'){
+    c.textAlign='right';text(c,'隔离演示  /  指标来自已签收案例',1822,1038,20,muted);c.textAlign='left';
+  }
   const flash=Math.max(0,...acts.slice(1).map(([s])=>1-Math.abs(t-s)/.48));
   if(flash){c.globalAlpha=flash**2;glow(c,960,500,1240,'#77ffee52');}
   c.restore();

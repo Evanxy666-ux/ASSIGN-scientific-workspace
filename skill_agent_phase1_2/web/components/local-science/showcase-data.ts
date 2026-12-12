@@ -30,7 +30,7 @@ export const shots=[
   [31.25,'reference','02   /   REFERENCE','实验参考结构','PDB  9J0I',['公开结构锚点','规范残基映射']],
   [34,'wizard','03   /   BOLTZ-2','云端结构预测','1 → 2 → 3',['Paratera-4090','冻结 MSA · 同源复算','复用已保存结果']],
   [37.7,'pose','03   /   POSE','预测结合构象','89380218',['预测 IC50-like: 293.9 nM','Predicted IC50-like','4.0 Å 参考 Jaccard: 0.5517']],
-  [42,'prediction','03   /   CONTACTS','口袋接触图谱','15   PLIP',['15 项已登记 PLIP 相互作用','基于预测结构的几何分析','4.0 Å 参考 Jaccard: 0.5517']],
+  [42,'prediction','03   /   CONTACTS','口袋接触图谱','15   PLIP',['15 项已登记 PLIP 相互作用','基于预测结构的几何分析','9J0I 参考 · 4.0 Å / 0.5517']],
   [46,'fishing','04   /   FISHING','待验证靶点线索','89380218',['Target Hypotheses Only','WORKFLOW_FIXTURE','流程验证示例 · 固定母体']],
   [49.5,'design','05   /   SYNCRAFT','AI 辅助化学改构','89380218-SC1',['89380218 → 89380218-SC1','二轮结构预测与复算']],
   [52.5,'admet','05   /   COMPARISON','多维性质权衡','88.89%',['母体接触保留率','14 项 PLIP 相互作用','41 项 ADMET 预测']],

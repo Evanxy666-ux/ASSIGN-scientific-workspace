@@ -1,0 +1,192 @@
+"""Render the local owner showcase outside the source tree, then validate both streams."""
+import argparse
+import hashlib
+import json
+import math
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import time
+from uuid import uuid4
+
+import imageio_ffmpeg
+from synthesize_showcase_audio import synthesize
+
+FF = imageio_ffmpeg.get_ffmpeg_exe()
+HERE = Path(__file__).resolve().parent
+HOME = Path("D:/ASSIGN")
+QA = HOME / "qa/v070-astral-showcase"
+BOX = HOME / "qa/v070-astral-showcase-handoff"
+FULL = "ASSIGN_v0.7_Showcase_Full_1080p60.mp4"
+INTRO = "ASSIGN_v0.7_Intro_15s_1080p60.mp4"
+POSTER = "ASSIGN_v0.7_Poster_1080p.png"
+SHEET = "contact_sheet_full.png"
+
+
+def check(ok, reason):
+    if not ok:
+        raise RuntimeError(reason)
+
+
+def digest(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def read(p):
+    return json.loads(p.read_bytes())
+
+
+def fence(a):
+    state = read(BOX / "handoff_state.json")
+    if state["active_lease_id"] != a.lease:
+        print("FENCING_TOKEN_EXPIRED", flush=True)
+        raise SystemExit(3)
+    check(state["phase"] == "PHASE_ASTRAL_SHOWCASE_VIDEO" and state["active_owner"] == "CODEX", "No active release")
+    if a.mode == "formal":
+        check(state["gate"] == "FORMAL_CUTOVER" and state["status"] == "CANDIDATE_APPROVED"
+              and state["approved_artifact_lock"]["commit_sha"] == a.sha, "Formal release is locked")
+        root = HOME / "releases" / a.sha
+    else:
+        check(state["gate"] == "CANDIDATE" and state["status"] in ("CODEX_WORKING", "CHANGES_REQUESTED"), "Candidate is locked")
+        root = HOME / "qa/m4-10x-isolated/releases" / a.sha
+    for repo in [HERE.parent, root]:
+        check(subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo).decode().strip() == a.sha,
+              "Unexpected release commit")
+        check(not subprocess.check_output(["git", "status", "--porcelain"], cwd=repo), "Dirty checkout")
+
+
+def capture(a, target):
+    fence(a)
+    subprocess.run(["node", HERE / "capture_showcase_plates.cjs", a.mode, target, a.study, a.model_study or a.study],
+                   check=True, timeout=720)
+    doc = read(target / "capture.json")
+    check(doc["study"] == a.study and doc["mode"] == a.mode and len(doc["plates"]) == 20
+          and not doc["denied"], "Unverified capture")
+    return doc
+
+
+def encode(a, tmp):
+    for seconds in (15, 75):
+        print("Synthesizing", seconds, flush=True)
+        synthesize(tmp / f"{seconds}.wav", seconds)
+    args = [FF, "-hide_banner", "-nostdin", "-loglevel", "error",
+            "-f", "image2pipe", "-framerate", "60", "-c:v", "mjpeg", "-i", "pipe:0",
+            "-i", tmp / "75.wav", "-i", tmp / "15.wav"]
+    for idx, seconds, name in [(1, 75, FULL), (2, 15, INTRO)]:
+        args.extend(["-map", "0:v:0", "-map", f"{idx}:a:0", "-t", str(seconds),
+                     "-vf", "scale=in_range=full:out_range=tv:out_color_matrix=bt709,format=yuv420p",
+                     "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "medium", "-crf", "16",
+                     "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+                     "-r", "60", "-fps_mode", "passthrough", "-c:a", "aac", "-ar", "48000",
+                     "-ac", "2", "-b:a", "192k", "-movflags", "+faststart", tmp / name])
+    fence(a)
+    renderer = subprocess.Popen(["node", HERE / "render_showcase_frames.cjs", a.mode, tmp, "4500", str(a.workers)],
+                                stdout=subprocess.PIPE)
+    try:
+        encoder = subprocess.Popen(args, stdin=renderer.stdout)
+        renderer.stdout.close()
+        try:
+            started = time.monotonic()
+            while encoder.poll() is None:
+                try:
+                    encoder.wait(30)
+                except subprocess.TimeoutExpired:
+                    fence(a)
+                    check(time.monotonic()-started < 3600, "Encoding timeout")
+            check(encoder.returncode == 0 and renderer.wait(30) == 0, "Incomplete frame stream")
+        finally:
+            if encoder.poll() is None:
+                encoder.kill()
+                encoder.wait()
+    finally:
+        if renderer.poll() is None:
+            renderer.kill()
+            renderer.wait()
+    result = read(tmp / "clock.json")
+    check(result["frames"] == 4500 and result["last"] == 4499, "Clock did not finish")
+    return result
+
+
+def probe(path, frames):
+    # Decode the complete elementary streams. Exactly one small luminance map per encoded frame.
+    p = subprocess.run([FF, "-hide_banner", "-nostdin", "-xerror", "-i", path, "-an", "-vf",
+                        "scale=96:54,format=gray", "-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"],
+                       capture_output=True, check=True)
+    streams = p.stderr.decode(errors="replace").split("Output #")[0]
+    check(re.search(r"Video: h264.*yuv420p.*1920x1080.*\b60(?:\.00)? fps", streams), "Video format mismatch")
+    check(re.search(r"Audio: aac.*48000 Hz, stereo", streams), "Audio format mismatch")
+    check(("Duration: 00:01:15.00" if frames == 4500 else "Duration: 00:00:15.00") in streams, "Wrong duration")
+    size = 96 * 54
+    check(len(p.stdout) == frames * size, "Wrong decoded frame count")
+    lo, hi, hashes = 255, 0, set()
+    for i in range(0, len(p.stdout), size):
+        frame = p.stdout[i:i + size]
+        mean = sum(frame) / size
+        lo, hi = min(mean, lo), max(mean, hi)
+        hashes.add(hashlib.sha256(frame).digest())
+        check(max(frame) - min(frame) > 50 and 6 < mean < 245, "Blank frame")
+    check(len(hashes) >= frames * .99, "Repeated frames")
+    audio = subprocess.run([FF, "-hide_banner", "-nostdin", "-xerror", "-i", path, "-vn",
+                            "-af", "silencedetect=noise=-58dB:d=0.45,volumedetect", "-f", "null", "-"],
+                           capture_output=True, check=True).stderr.decode(errors="replace")
+    rms, peak = [float(re.search(key + r"_volume: ([-\d.]+) dB", audio)[1]) for key in ("mean", "max")]
+    check(-24 <= rms <= -12 and peak < -.5 and "silence_start:" not in audio, "Audio out of bounds")
+    with path.open("rb") as stream:
+        atoms = []
+        while raw := stream.read(8):
+            length = int.from_bytes(raw[:4], "big")
+            check(length >= 8, "Malformed MP4 container")
+            atoms.append(raw[4:])
+            stream.seek(length - 8, 1)
+    check(atoms.index(b"moov") < atoms.index(b"mdat"), "MP4 is not streamable")
+    return dict(codec="h264", pixel_format="yuv420p", fps=60, frames=frames, duration_seconds=frames/60,
+                width=1920, height=1080, preset="medium", crf=16, faststart=True, audio="aac", target_kbps=192,
+                sample_rate=48000, channels=2, rms_dbfs=rms, peak_dbfs=peak, unique_luma_maps=len(hashes),
+                mean_luma_range=[round(lo, 2), round(hi, 2)], black_frames=0)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--mode", choices=("formal","candidate"), required=True)
+    parser.add_argument("--sha", required=True)
+    parser.add_argument("--lease", required=True)
+    parser.add_argument("--study", required=True)
+    parser.add_argument("--model-study")
+    parser.add_argument("--workers", type=int, choices=range(1, 7), default=4)
+    a = parser.parse_args()
+    check(re.fullmatch("[a-f0-9]{40}", a.sha), "Full commit required")
+    fence(a)
+    target = HOME / "media/promo" if a.mode == "formal" else QA / "promo"
+    check(target.resolve() == target, "Unsafe output path")
+    tmp = QA / "showcase-render-cache" / (a.mode+"-"+uuid4().hex)
+    tmp.mkdir(parents=True)
+    print("Render folder", tmp, flush=True)
+    source = capture(a, target)
+    clock = encode(a, tmp)
+    fence(a)
+    video = {name: probe(tmp / name, n) for name, n in [(FULL,4500),(INTRO,900)]}
+    subprocess.run([FF, "-hide_banner", "-loglevel", "error", "-i", tmp / FULL,
+                    "-vf", r"select=not(mod(n\,150)),scale=512:288,tile=5x6:padding=6:margin=6:color=0x06141c",
+                    "-frames:v", "1", tmp / SHEET], check=True)
+    files = {n: {"sha256":digest(tmp/n), "bytes":(tmp/n).stat().st_size} for n in (FULL, INTRO, POSTER, SHEET)}
+    doc = dict(status="PASS", schema_version="1.0", commit_sha=a.sha,
+               tree_sha=subprocess.check_output(["git","rev-parse","HEAD^{tree}"],cwd=HERE).decode().strip(),
+               locked_title="ASSIGN: Agent-aSsisted, Structure-Informed and reference-Guided computational screeNing of small molecules",
+               mode=a.mode, capture=source, clock=clock, files=files, video=video,
+               ffmpeg_sha256=digest(Path(FF)), capture_sha256=digest(target / "capture.json"))
+    fence(a)
+    manifest = "showcase_manifest.json"
+    (tmp/manifest).write_text(json.dumps(doc, ensure_ascii=False, indent=2)+"\n", encoding="utf8")
+    for n in [*files,manifest]:
+        if (target/n).exists():
+            shutil.copy2(target/n, tmp/("prior-"+n))
+        (tmp/n).replace(target/n)
+    print(json.dumps(video), flush=True)
+    print(target/manifest, digest(target/manifest), flush=True)
+
+
+if __name__ == "__main__":
+    main()

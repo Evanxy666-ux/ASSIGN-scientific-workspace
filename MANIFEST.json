@@ -334,6 +334,16 @@
       "sha256": "aa4d41bf81ef5b7dddd4279c4bde6abb73079a499ec389d8fc91b7717b17b459"
     },
     {
+      "path": "scripts/build_showcase_videos.py",
+      "bytes": 9151,
+      "sha256": "4518172df4bf3d044f259866d3ed9e3d3e2f1fd2ac1782e87a13d315ab90532d"
+    },
+    {
+      "path": "scripts/capture_showcase_plates.cjs",
+      "bytes": 13982,
+      "sha256": "d8f6543cf5216c5faf6cbeeea97c0e995fa1f09b6c8d133ef9d28029b5e09bb6"
+    },
+    {
       "path": "scripts/configure_cpu_role.sql",
       "bytes": 4242,
       "sha256": "8671f85d06d92041e24cf03bed0b007d1bf4232da8ac7c0d9a4ed1c1d3e570a3"
@@ -387,6 +397,11 @@
       "path": "scripts/release_quiescence.py",
       "bytes": 5027,
       "sha256": "4131f1b324d628c8b4fceab20b62a1211df13f281c6fc3460da9cde21e428cb2"
+    },
+    {
+      "path": "scripts/render_showcase_frames.cjs",
+      "bytes": 3693,
+      "sha256": "b166e597c7b8dfbec76a0f4e018ed074cf8b6343cd1c2d9c413406055aa5b685"
     },
     {
       "path": "scripts/rollback-20770-to-m22.ps1",
@@ -470,8 +485,8 @@
     },
     {
       "path": "scripts/test_pre_push_hygiene_audit.py",
-      "bytes": 10376,
-      "sha256": "6c74e87022d5ec8c1fa0a2c20f2105c31f2ed3b9a52d844a55860c494242ad03"
+      "bytes": 10560,
+      "sha256": "1abf7ffa48094f51a8084054128226bb688493db02a3e0c92f9f87edee0fe8b0"
     },
     {
       "path": "scripts/test_release_quiescence.py",
@@ -2804,6 +2819,11 @@
       "sha256": "04f24c95407a05cb43afc845be1e26f2fb7a511e1626a124a1b7e8ed260d62c5"
     },
     {
+      "path": "skill_agent_phase1_2/tests/test_v070_showcase_video.py",
+      "bytes": 3297,
+      "sha256": "498f657aecc5b864110bf25dc2e10f6b475a02d366a9b310ff68dcf04646b748"
+    },
+    {
       "path": "skill_agent_phase1_2/tests/unified_fixtures.py",
       "bytes": 3139,
       "sha256": "008045018ff5794d80844c089f581f73bd40b0ab2e31caab97556e50bc67e37b"
@@ -3285,18 +3305,18 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/showcase-data.ts",
-      "bytes": 4708,
-      "sha256": "d5a347b9e60b4c47e372cfcd0110fd7ee96d76633f403be22edd7bc500f14021"
+      "bytes": 4709,
+      "sha256": "6d76da01884383317fa3730293793208d5e010c82571a8e828ba9f9d596cc27f"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/showcase-pocket.ts",
-      "bytes": 7015,
-      "sha256": "6007401995c9cfcab4976d5e6525196e8733882bb31b3ad7676bd04b3fd5123d"
+      "bytes": 7014,
+      "sha256": "7fa949bfb202ca2eb731eed4fe6ab215a21924b4d8de1a6b40fcee05d8013053"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/showcase-scene.ts",
-      "bytes": 13226,
-      "sha256": "9d1150d77d867df69da1446a6c3f924a337e57e48f58b34e8a206eb6ea5f0963"
+      "bytes": 14936,
+      "sha256": "a22d2c4b750c7fcbc062ddd3d801572a1085954d7c097a158dddebc5a54c7d84"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/showcase-score.json",
@@ -3517,6 +3537,11 @@
       "path": "skill_agent_phase1_2/web/tests/saved-frame-options.test.mjs",
       "bytes": 2483,
       "sha256": "9e1c54e5d21c3072b14615e18230b934ef127b4c7abc183ec697ed43c87e5eb5"
+    },
+    {
+      "path": "skill_agent_phase1_2/web/tests/showcase-theater.test.mjs",
+      "bytes": 2372,
+      "sha256": "a7b7ef6c0507d36f532ac901ffed2a864ede56be5b43b05ec07fa7d30fd20f99"
     },
     {
       "path": "skill_agent_phase1_2/web/tests/unified-local-site.test.mjs",
