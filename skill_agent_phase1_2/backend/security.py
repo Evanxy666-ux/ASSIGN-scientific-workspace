@@ -4,6 +4,7 @@ import secrets
 import re
 import time
 from urllib.parse import urlparse
+from fastapi import HTTPException
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 
@@ -36,14 +37,23 @@ class LocalBoundary(BaseHTTPMiddleware):
             if peer is None or not peer.is_loopback:
                 return JSONResponse({'detail': 'LOOPBACK_CLIENT_REQUIRED'}, status_code=403)
         settings = request.app.state.settings
-        expected_host = urlparse(settings.origin).netloc
-        if request.headers.get('host', '').lower() not in {expected_host.lower(), settings.api_host}:
+        web = urlparse(settings.origin)
+        api = urlparse('http://' + settings.api_host)
+        def aliases(port):
+            return {f'{host}:{port}' if port else host for host in ('localhost', '127.0.0.1')}
+        web_hosts = aliases(web.port) | {web.netloc.lower()}
+        host = request.headers.get('host', '').lower()
+        if host not in web_hosts | aliases(api.port):
             return JSONResponse({'detail': 'HOST_NOT_ALLOWED'}, status_code=403)
         origin = request.headers.get('origin')
-        if origin and origin != settings.origin:
+        if origin and origin not in {web.scheme + '://' + name for name in web_hosts}:
             return JSONResponse({'detail': 'ORIGIN_NOT_ALLOWED'}, status_code=403)
         if request.headers.get('sec-fetch-site') in {'cross-site', 'same-site'}:
             return JSONResponse({'detail': 'CROSS_ORIGIN_REQUEST_DENIED'}, status_code=403)
+        if request.method not in {"GET", "HEAD", "OPTIONS"} and request.url.path.startswith("/api/"):
+            from .m22_release_controls import quiescent
+            if quiescent():
+                return JSONResponse({"detail": "RELEASE_QUIESCENT"}, status_code=503)
         public_health = request.method == 'GET' and request.url.path in {'/api/v1/health/live','/api/v1/health/local-review'}
         if request.url.path.startswith('/api/') and request.url.path != '/api/v1/session' and not public_health:
             csrf = request.app.state.sessions.get(request.cookies.get(COOKIE))
@@ -53,18 +63,53 @@ class LocalBoundary(BaseHTTPMiddleware):
                 if not secrets.compare_digest(request.headers.get('x-csrf-token', ''), csrf):
                     return JSONResponse({'detail': 'CSRF_TOKEN_REQUIRED'}, status_code=403)
                 if settings.instance_mode=='local-review':
-                    allowed = (request.method=='POST' and re.fullmatch(
-                        r'/api/v1/(?:researches|inputs|imports/drugclip(?:/screening)?|runs/preflight|researches/[0-9a-f-]{36}/'
-                        r'(?:metadata|screening-versions|calculation-scope|candidate-recommendations|selection-decisions|optimization-portfolios/[0-9a-f-]{36}/reports|'
-                        r'prospective-protocols(?:/(?:sources|reviews|reviews/prospective-draft-[0-9a-f]{64}/(?:admit|signed-review)|'
-                        r'prospective-[0-9a-f]{64}/(?:preview|prepare|executions/[0-9a-f-]{36}/tasks/[0-9a-f-]{36}/package)))?))',
-                        request.url.path))
-                    if not allowed:
-                        allowed = request.method == 'POST' and re.fullmatch(
-                            r'/api/v1/researches/[0-9a-f-]{36}/cpu/(sources|screenings|selection|demo|reports|edits|admet-results|admet-predictions|contacts|contacts/compare)',
+                    unified = getattr(request.app.state, 'unified_assistant', False)
+                    contact = getattr(request.app.state, 'contact_agent', False)
+                    reviewed = getattr(request.app.state, 'reviewed_agent', False)
+                    # No write from a retired standalone role can reach a platform handler.
+                    if contact or reviewed or getattr(request.app.state, 'project_agent', False):
+                        return JSONResponse({'detail':'RETIRED_STANDALONE_AGENT_PROFILE'}, status_code=403)
+                    if re.search(r'/cpu/(?:research-agent|contact-agent|project-agent)(?:/|$)', request.url.path):
+                        return JSONResponse({'detail':'RETIRED_STANDALONE_AGENT_ROUTE'}, status_code=403)
+                    # Frozen standalone Agent editions expose only their own command set.
+                    platform_writes = unified or not (reviewed or contact)
+                    allowed = platform_writes and request.method == 'POST' and (
+                        request.url.path in {'/api/v1/researches', '/api/v1/providers/deepseek/configure',
+                                             '/api/v1/providers/deepseek/clear', '/api/v1/capabilities/refresh'} or re.fullmatch(
+                            r'/api/v1/researches/[0-9a-f-]{36}/cpu/'
+                            r'(?:binding-predictions/(?:uploads(?:/[0-9a-f-]{36}/(?:parts|cancel))?|imports/[0-9a-f-]{36}/(?:validate|commit)|analysis-jobs(?:/[0-9a-f-]{36}/(?:resume|cancel))?|packages|reviewed-source|alignments(?:/[0-9a-f-]{36}/figures)?|outputs(?:/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/render-recovery)?)|'
+                            r'sources|upload-screen|screenings|selection|demo|reports|nominations|manuscript-reports|edits|admet-results|admet-predictions(?:/batch)?|'
+                            r'syncraft/generations(?:/[0-9a-f-]{36}/(?:resume-local|proposals/[0-9a-f-]{36}/(?:candidate|admet|reports)))?|'
+                            r'evidence/discoveries(?:/[0-9a-f-]{36}/(?:cancel|updates|resume|recover-references))?|'
+                            r'references/[A-Za-z0-9_.:-]{1,128}/roles|molecule-imports|'
+                            r'molecules/[A-Za-z0-9_.:-]{1,160}/identity-recoveries|molecular-comparisons(?:/batches)?|'
+                            r'public-structures(?:/[0-9a-f-]{36}/(?:imports|structural-reference)|/tasks/[0-9a-f-]{36}/(?:resume|cancel))?|'
+                            r'poses/[0-9a-f-]{36}/(?:analyses|report-figure)|contact-comparisons|context|literature/searches(?:/[0-9a-f-]{36}/cancel)?|poses/compare|contacts(?:/compare)?|fishing/handoffs(?:/[0-9a-f-]{36}/returns)?)',
+                            request.url.path
+                        )
+                    )
+                    if getattr(request.app.state, 'unified_assistant', False) and request.method == 'POST':
+                        allowed = allowed or re.fullmatch(
+                            r'/api/v1/researches/[0-9a-f-]{36}/cpu/assistant/runs(?:/[0-9a-f-]{36}/cancel)?',
                             request.url.path)
+                    if getattr(request.app.state, "m3_cloud", False):
+                        path = request.url.path
+                        if request.method == "POST":
+                            allowed = allowed or bool(
+                                re.fullmatch(r"/api/v1/m3/cloud-profiles(?:/[0-9a-f-]{36}/"
+                                             r"(?:trust|reset-trust|probe|bootstrap|clear-credential))?", path)
+                                or re.fullmatch(r"/api/v1/researches/[0-9a-f-]{36}/cpu/m3/"
+                                                r"(?:plans(?:/[0-9a-f-]{36}/(?:approve|cancel|retry))?|windows|msa|constructs/full-length)", path)
+                            )
+                        elif request.method == "DELETE":
+                            allowed = allowed or bool(re.fullmatch(r"/api/v1/m3/cloud-profiles/[0-9a-f-]{36}", path))
                     if not allowed:
                         return JSONResponse({'detail':'LOCAL_CPU_REVIEW_ACTION_UNAVAILABLE'}, status_code=403)
+                from . import m22_fresh_grant
+                try:
+                    m22_fresh_grant.http_write(request.url.path, request.method)
+                except HTTPException as exc:
+                    return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
                 size = request.headers.get('content-length', '0')
                 scientific_source=re.fullmatch(r'/api/v1/researches/[0-9a-f-]{36}/prospective-protocols/sources',request.url.path)
                 size_limit=(8 if scientific_source else 4)*1024*1024

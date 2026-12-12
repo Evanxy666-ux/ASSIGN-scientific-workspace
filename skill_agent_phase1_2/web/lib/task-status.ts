@@ -5,6 +5,7 @@ export type Activity = {id:number|string;run_id?:string;kind:string;created_at:s
 export type Workflow = {research_id:string;stages:{stage:number;key:string;state:string;current:boolean;action_path:string;completed?:number;total?:number|null}[];next_stage:string|null};
 
 const names:Record<string,[string,string]> = {
+ LEASE_EXPIRED_NEEDS_REVIEW:['租约已过期，待核对','Lease expired, review required'],STAGE_RECORDED:['历史阶段','Historical stage'],
  FAILED_OR_PAUSED:['失败或暂停','Failed or paused'],NO_PREDICTIONS:['尚无合格预测','No QC-qualified predictions'],
  study_created:['研究登记','Study registration'],molecular_input:['分子与初筛输入','Molecules and screening input'],
  identity_qc:['分子身份核验','Molecular identity QC'],target_preflight:['靶点与计算预检','Target and input checks'],

@@ -54,9 +54,12 @@ BEGIN
     EXECUTE format('GRANT UPDATE ON public.research_metadata TO %I', app_role);
     -- SELECT FOR UPDATE in metadata updates requires UPDATE on at least one column.
     EXECUTE format('GRANT UPDATE (name) ON public.researches TO %I', app_role);
+    EXECUTE format('GRANT SELECT, INSERT ON public.external_handoffs, public.external_handoff_results,
+        public.external_handoff_events TO %I', app_role);
+    EXECUTE format('GRANT UPDATE (state, version, updated_at) ON public.external_handoffs TO %I', app_role);
     FOR event_sequence IN
         SELECT pg_get_serial_sequence('public.' || table_name, 'id')::regclass
-          FROM (VALUES ('research_management_events'), ('events')) AS journal(table_name)
+          FROM (VALUES ('research_management_events'), ('events'), ('external_handoff_events')) AS journal(table_name)
     LOOP
         IF event_sequence IS NOT NULL THEN
             EXECUTE format('GRANT USAGE ON SEQUENCE %s TO %I', event_sequence, app_role);

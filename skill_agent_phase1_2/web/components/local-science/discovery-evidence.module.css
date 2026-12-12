@@ -1,0 +1,20 @@
+.evidence,.details,.funnel { margin-block:1rem; }
+.filter {display:flex;flex-wrap:wrap;align-items:center;gap:.65rem}
+.papers {padding-inline-start:1.8rem;margin-block:1rem}
+.papers li {padding:.8rem .4rem;border-bottom:1px solid #dbe4e7}
+.papers li::marker {font-variant-numeric:tabular-nums;color:#536870}
+.papers strong {font-size:1.04rem}
+.sources {display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .9rem;margin:.35rem 0}
+.papers div,.sources {line-height:1.55}
+.sources span {font-size:.88rem;color:#455d64}
+.scroll {overflow-x:auto}
+.table {width:100%;border-collapse:collapse}
+.table th,.table td,.scroll th,.scroll td {text-align:start;vertical-align:middle;padding:.45rem .65rem}
+.table tr[aria-selected=true]{background:#e6f2f2}
+.table small,.scroll small {display:block}
+.thumbnail {display:block;width:68px;height:52px;object-fit:contain}
+.identity {display:grid;grid-template-columns:minmax(150px, min(32%, 320px)) minmax(0,1fr);align-items:center;gap:1rem}
+.structure {display:block;width:100%;height:clamp(150px,18vw,230px);object-fit:contain}
+.wrap {overflow-wrap:anywhere}
+.funnel pre {max-height:18rem;overflow:auto}
+@media(max-width:640px){.identity{grid-template-columns:1fr}.structure{height:165px}}

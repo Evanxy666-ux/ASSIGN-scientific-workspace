@@ -1,5 +1,6 @@
 """Loopback-only CPU application. No optional execution backend is imported here."""
 import asyncio
+from contextlib import asynccontextmanager, suppress
 import hashlib
 import os
 from pathlib import Path
@@ -10,8 +11,10 @@ from uuid import UUID
 import psycopg
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import request_validation_exception_handler
 
-from . import research_management
+from . import m22_release_controls, research_management
 from .config import Settings
 from .db import Database, DatabaseBusy, json_value, serializable
 from .models import ResearchCreate
@@ -74,20 +77,148 @@ def chemistry_status():
             "reason": None if matches else "RDKIT_ENVIRONMENT_VERSION_DRIFT"}
 
 
+def local_capabilities():
+    chemistry=chemistry_status()
+    items = [chemistry, {**chemistry, "id":"syncraft","reason":"LOCAL_DETERMINISTIC_RULES" if chemistry["status"]=="AVAILABLE" else chemistry["reason"]}]
+    plip_configured = bool(os.getenv("ASSIGN_PLIP_PYTHON") or (os.getenv("ASSIGN_PLIP_WSL_DISTRO") and os.getenv("ASSIGN_PLIP_WSL_PYTHON")))
+    if plip_configured:
+        try:
+            from ..scientific.m1_plip import _arguments
+            args = _arguments(Path(__file__).resolve().parent)
+            probe = args[:-2] + ["-c", "import rdkit,gemmi,openbabel; from importlib.metadata import version;print(version('plip'))"]
+            rc = subprocess.run(probe,timeout=12,capture_output=True,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+            plip_state = "AVAILABLE" if not rc.returncode else "MISSING_DEPENDENCY"
+            plip_version = rc.stdout.decode().strip() if not rc.returncode else None
+        except (OSError, ValueError, subprocess.SubprocessError):
+            plip_state, plip_version = "FAILED", None
+    else:
+        plip_state, plip_version = "NOT_CONFIGURED", None
+    items.append({"id":"plip","status":plip_state,"version":plip_version,"verified":False,"reason":"LOCAL_TOOL_PROBE"})
+    items.append({"id":"admet_read","status":"AVAILABLE","version":"1","verified":False,"reason":"SAVED_MODEL_RESULTS"})
+    from ..scientific.m1_admet import invoke
+    try:
+        info=invoke()
+        items.append({"id":"admet","status":"AVAILABLE","version":info["version"],"verified":False,"reason":"LOCAL_TOOL_PROBE"})
+    except ValueError as failure:
+        state="NOT_CONFIGURED" if str(failure)=="ADMET_RUNTIME_NOT_CONFIGURED" else "FAILED"
+        items.append({"id":"admet","status":state,"version":None,"verified":False,"reason":str(failure)})
+    items.append({**chemistry, "id": "target_fishing_local", "reason": "LOCAL_FILE_HANDOFF" if chemistry["status"] == "AVAILABLE" else chemistry["reason"]})
+    return items
+
+
 def create_app(settings=None):
     settings = settings or Settings.environment()
     if settings.instance_mode != "local-review":
         raise ValueError("CPU_LOCAL_REVIEW_MODE_REQUIRED")
     db = Database(settings)
-    app = FastAPI(title="ASSIGN CPU Scientific Workspace", docs_url=None, redoc_url=None,
+    from .capabilities_cache import CapabilitiesCache
+    tool_cache = CapabilitiesCache(local_capabilities)
+
+    def count_ready():
+        with db.transaction() as conn:
+            return conn.execute("""SELECT COUNT(*) AS count FROM m3_cloud_server_profile
+                                   WHERE host_key_fingerprint IS NOT NULL
+                                     AND last_probe_json->>'status' = 'READY'""").fetchone()["count"]
+    ready_servers = CapabilitiesCache(count_ready)
+    @asynccontextmanager
+    async def lifespan(application):
+        from . import m22_fresh_grant
+        if application.state.unified_assistant:
+            from .extension_migrations import verify_or_apply
+            with db.transaction() as conn:
+                verify_or_apply(conn, verify_only=True)
+                if application.state.m3_cloud:
+                    from .extension_migrations import verify_or_apply_m3
+                    verify_or_apply_m3(conn, verify_only=True)
+            await asyncio.to_thread(assistant_runner.recover_interrupted)
+            await asyncio.to_thread(cpu_syncraft_generation.reconcile_orphaned_dispatches, db)
+        await asyncio.to_thread(m22_fresh_grant.activate, db)
+        async def expire_keys():
+            while True:
+                await asyncio.sleep(30)
+                vault.cleanup()
+        async def recover_discoveries():
+            # DB startup may lag the local web/API launcher.
+            for delay in (0, 2, 8):
+                await asyncio.sleep(delay)
+                try:
+                    await asyncio.to_thread(cpu_discoveries.resume,db)
+                    return
+                except (psycopg.OperationalError, DatabaseBusy):
+                    continue
+            import logging
+            logging.getLogger(__name__).warning("Discovery recovery waiting for local database")
+        tool_cache.prewarm()
+        if application.state.m3_cloud:
+            ready_servers.prewarm()
+        timer = asyncio.create_task(expire_keys())
+        cloud_schedule = asyncio.create_task(cloud_worker.run()) if cloud_worker else None
+        recovery = (asyncio.create_task(recover_discoveries())
+                    if m22_release_controls.may_resume_discovery() else None)
+        try:
+            yield
+        finally:
+            if recovery:
+                recovery.cancel()
+                with suppress(asyncio.CancelledError):
+                    await recovery
+            if cloud_schedule:
+                cloud_schedule.cancel()
+                with suppress(asyncio.CancelledError):
+                    await cloud_schedule
+            timer.cancel()
+            with suppress(asyncio.CancelledError):
+                await timer
+            if assistant_runner is not None:
+                await asyncio.to_thread(assistant_runner.shutdown)
+            vault.shutdown()
+
+    app = FastAPI(lifespan=lifespan, title="ASSIGN CPU Scientific Workspace", docs_url=None, redoc_url=None,
                   openapi_url=None)
     app.state.settings = settings
     app.state.sessions = Sessions()
+    from . import case_library, cpu_byok, cpu_syncraft_generation
+    app.state.unified_assistant = os.environ.get("ASSIGN_AGENT_AUTH_MODE") == "local-byok"
+    secrets_root = os.environ.get("ASSIGN_SECRETS_ROOT") if app.state.unified_assistant else None
+    storage = cpu_byok.DPAPIVault(secrets_root) if secrets_root else None
+    vault = cpu_byok.SessionVault(app.state.sessions, persistent=storage)
+    assistant_runner = None
+    # Retired standalone profiles cannot inherit the platform's write permissions.
+    if not app.state.unified_assistant and any(os.environ.get(flag) == "1" for flag in
+            ("ASSIGN_M23B_ENABLED", "ASSIGN_M23_PROJECT_ENABLED", "ASSIGN_M23_REVIEWED_ENABLED")):
+        raise ValueError("RETIRED_STANDALONE_AGENT_PROFILE")
+    if app.state.unified_assistant:
+        from . import unified_assistant
+        assistant_runner = unified_assistant.Runner(db, vault)
+        app.include_router(unified_assistant.router(db, assistant_runner))
+    app.include_router(case_library.router())
+    app.include_router(cpu_byok.router(vault, db))
+    app.include_router(cpu_syncraft_generation.router(db, vault))
+    app.state.m3_cloud = app.state.unified_assistant and os.environ.get("ASSIGN_ENABLE_M3_CLOUD") == "1"
+    cloud_worker = None
+    if app.state.m3_cloud:
+        from . import m3_cloud_jobs, m3_cloud_profiles
+        app.include_router(m3_cloud_profiles.router(db, on_change=ready_servers.invalidate))
+        app.include_router(m3_cloud_jobs.router(db))
+        cloud_worker = m3_cloud_jobs.CloudWorker(db)
     app.add_middleware(LocalBoundary)
     app.add_middleware(BodyLimit)
 
     from .cpu_guidance import lookup as guidance, router as guidance_router
     app.include_router(guidance_router())
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request, exc):
+        if "/api/v1/m3/" in request.url.path or "/cpu/m3/" in request.url.path:
+            return JSONResponse({"detail": "M3_INPUT_INVALID"}, status_code=422)
+        if "/cpu/assistant/" in request.url.path:
+            return JSONResponse({"detail": "ASSISTANT_INVALID_INPUT"}, status_code=422)
+        if (request.url.path.startswith("/api/v1/providers/deepseek/") or
+                "/cpu/syncraft/generations" in request.url.path):
+            return JSONResponse({"detail":"BYOK_INVALID_INPUT"}, status_code=422)
+        if "/cpu/binding-predictions/" in request.url.path:
+            return JSONResponse({"detail":[{"type":item["type"],"loc":item["loc"]} for item in exc.errors()]}, status_code=422)
+        return await request_validation_exception_handler(request, exc)
 
     @app.exception_handler(HTTPException)
     async def qualified_error(request, exc):
@@ -101,12 +232,13 @@ def create_app(settings=None):
     def database_unavailable(request, exc):
         return JSONResponse({"detail": "LOCAL_DATABASE_UNAVAILABLE"}, status_code=503)
 
-    async def mutate(request, operation):
+    async def mutate(request, operation, *, replay=None):
         key = request.headers.get("idempotency-key", "")
         if not re.fullmatch(r"[A-Za-z0-9_-]{8,120}", key):
             raise HTTPException(422, "IDEMPOTENCY_KEY_REQUIRED")
         body_hash = hashlib.sha256(await request.body()).hexdigest()
-        endpoint = request.method + ":" + request.url.path
+        from .m22_fresh_grant import idempotency_endpoint
+        endpoint = idempotency_endpoint(request.method, request.url.path)
 
         def transaction():
             with db.transaction() as conn:
@@ -119,6 +251,8 @@ def create_app(settings=None):
                 if old:
                     if old["body_sha256"] != body_hash:
                         raise HTTPException(409, "IDEMPOTENCY_BODY_CONFLICT")
+                    if replay is not None:
+                        return serializable(replay(conn, old["response"]))
                     return old["response"]
                 result = serializable(operation(conn))
                 conn.execute("INSERT INTO idempotency_keys(endpoint,key,body_sha256,response,status_code) VALUES(%s,%s,%s,%s,200)",
@@ -162,41 +296,83 @@ def create_app(settings=None):
             raise HTTPException(503, "SCHEMA_MIGRATION_REQUIRED")
         return {"status": "READY", "revision": version["version_num"], "mode": "local-review"}
 
-    @app.get("/api/v1/capabilities")
-    def capabilities():
-        chemistry=chemistry_status()
-        items = [chemistry, {**chemistry, "id":"syncraft","reason":"LOCAL_DETERMINISTIC_RULES" if chemistry["status"]=="AVAILABLE" else chemistry["reason"]}]
-        plip_configured = bool(os.getenv("ASSIGN_PLIP_PYTHON") or (os.getenv("ASSIGN_PLIP_WSL_DISTRO") and os.getenv("ASSIGN_PLIP_WSL_PYTHON")))
-        if plip_configured:
-            try:
-                from ..scientific.m1_plip import _arguments
-                args = _arguments(Path(__file__).resolve().parent)
-                probe = args[:-2] + ["-c", "import rdkit,gemmi,openbabel; from importlib.metadata import version;print(version('plip'))"]
-                rc = subprocess.run(probe,timeout=12,capture_output=True,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
-                plip_state = "AVAILABLE" if not rc.returncode else "MISSING_DEPENDENCY"
-                plip_version = rc.stdout.decode().strip() if not rc.returncode else None
-            except (OSError, ValueError, subprocess.SubprocessError):
-                plip_state, plip_version = "FAILED", None
-        else:
-            plip_state, plip_version = "NOT_CONFIGURED", None
-        items.append({"id":"plip","status":plip_state,"version":plip_version,"verified":False,"reason":"LOCAL_TOOL_PROBE"})
-        items.append({"id":"admet_read","status":"AVAILABLE","version":"1","verified":False,"reason":"SAVED_MODEL_RESULTS"})
-        from ..scientific.m1_admet import invoke
-        try:
-            info=invoke()
-            items.append({"id":"admet","status":"AVAILABLE","version":info["version"],"verified":False,"reason":"LOCAL_TOOL_PROBE"})
-        except ValueError as failure:
-            state="NOT_CONFIGURED" if str(failure)=="ADMET_RUNTIME_NOT_CONFIGURED" else "FAILED"
-            items.append({"id":"admet","status":state,"version":None,"verified":False,"reason":str(failure)})
-        for name in ("ai", "remote_gpu", "local_gpu"):
-            items.append({"id": name, "status": "NOT_IMPLEMENTED" if name in {"local_gpu","syncraft"} else "NOT_CONFIGURED",
-                          "version": None, "reason": "NOT_ENABLED_IN_CPU_PROFILE", "verified": False})
+    def capabilities(request: Request, *, refresh=False):
+        items = list(tool_cache.get(refresh=refresh))
+        credential = vault.status(request.cookies.get(COOKIE))
+        configured = credential["configured"]
+        items.append({"id":"ai", "status":"AVAILABLE" if configured else "NOT_CONFIGURED", "version":None,
+                      "reason":credential.get("storage_mode", "SESSION_MEMORY") if configured else "BYOK_KEY_REQUIRED",
+                      "storage_mode":credential.get("storage_mode") if configured else None, "verified":False})
+        items.append({"id":"external_data", "status":"AVAILABLE", "verified":False,
+                      "version":"1", "reason":"PUBLIC_ACCESSION_QUERY_OR_SAVED_EVIDENCE"})
+        count = ready_servers.get() if app.state.m3_cloud else 0
+        items.extend([
+            {"id":"remote_gpu", "status":"READY" if count else "NOT_CONFIGURED", "version":None,
+             "ready_count":count, "reason":"CLOUD_PROFILE_PROBE", "verified":bool(count)},
+            {"id":"local_gpu", "status":"NOT_IMPLEMENTED", "version":None,
+             "reason":"NOT_ENABLED_IN_CPU_PROFILE", "verified":False},
+        ])
+        if app.state.unified_assistant:
+            items.append({"id":"unified_assistant","status":"AVAILABLE","version":"local-byok","verified":True,
+                          "reason":"STUDY_SCOPED_ASSISTANT"})
         return {"mode": "local-review", "items": items}
+
+    @app.get("/api/v1/capabilities")
+    def get_capabilities(request: Request):
+        return capabilities(request)
+
+    @app.post("/api/v1/capabilities/refresh")
+    def refresh_capabilities(request: Request):
+        ready_servers.invalidate()
+        return capabilities(request, refresh=True)
+
+    @app.get("/api/v1/researches/{rid}/cpu/activity")
+    def activity(rid: UUID, view: str = "history"):
+        from .discovery_activity import discovery_jobs
+        if view not in {"history", "tasks"}:
+            raise HTTPException(422, "ACTIVITY_VIEW_INVALID")
+        with db.transaction() as conn:
+            research_management.lookup(conn, rid)
+            items = conn.execute("""
+                SELECT * FROM (
+                    SELECT id::text, kind, created_at, metadata->>'job_id' AS job_id,
+                        CASE WHEN kind='CPU_FAILURE' THEN 'FAILED' WHEN kind='CPU_DISCOVERY_STAGE' THEN metadata->>'status' ELSE 'RECORDED' END AS status,
+                        coalesce(metadata->>'reason',metadata->>'stage',kind) AS label,
+                        coalesce(metadata->>'provenance',
+                            CASE WHEN kind='CPU_DEMO' THEN 'SIMULATED' ELSE 'LOCAL_RECORD' END) AS source_type
+                    FROM input_batches WHERE research_id=%s AND kind=ANY(%s)
+                    UNION ALL
+                    SELECT 'handoff-event-'||e.id, e.kind, e.created_at, NULL::text AS job_id,
+                        CASE WHEN e.state='WAITING_EXTERNAL_DRUGCLIP_RESULT' THEN 'WAITING_EXTERNAL'
+                             WHEN e.state='HOLD' THEN 'FAILED' ELSE 'RECEIVED' END,
+                        e.state, 'LOCAL_HANDOFF_RECORD'
+                    FROM external_handoff_events e JOIN external_handoffs h ON h.id=e.handoff_id
+                    WHERE h.research_id=%s AND h.manifest->>'contract'=%s
+                ) AS activity ORDER BY created_at DESC, id DESC LIMIT 200
+            """, (rid, ["CPU_SOURCE", "CPU_SCREEN", "CPU_SELECTION", "CPU_DEMO", "CPU_EDIT",
+                        "CPU_CONTACTS", "CPU_CONTACT_COMPARE", "CPU_ADMET_RESULT", "CPU_REPORT", "CPU_FAILURE", "CPU_REFERENCE_EVIDENCE", "CPU_DISCOVERY_JOB", "CPU_DISCOVERY_STAGE", "CPU_DISCOVERY_EVIDENCE", "CPU_DISCOVERY_REPORT"], rid, cpu_fishing.CONTRACT)
+            ).fetchall()
+            jobs = {row["id"]:row for row in discovery_jobs(conn, rid)}
+        visible = []
+        for row in items:
+            if row["kind"] == "CPU_DISCOVERY_JOB":
+                continue
+            if row["kind"] in {"CPU_DISCOVERY_STAGE","CPU_DISCOVERY_EVIDENCE"}:
+                if view == "tasks":
+                    continue
+                parent = jobs.get(row["job_id"])
+                if row["kind"] == "CPU_DISCOVERY_STAGE":
+                    row = {**row,"status":"STAGE_RECORDED","event_status":row["status"],
+                           "job_status":parent["status"] if parent else "LEASE_EXPIRED_NEEDS_REVIEW"}
+            visible.append(row)
+        visible.extend(jobs.values())
+        visible.sort(key=lambda row: (row["created_at"],row["id"]), reverse=True)
+        return {"research_id": rid, "mode": "LOCAL_CPU", "items": visible[:200]}
 
     @app.get("/api/v1/researches")
     def studies():
         with db.transaction() as conn:
-            return {"items": conn.execute(research_management.PROJECTION + " ORDER BY r.created_at DESC,r.id").fetchall()}
+            return {"items": research_management.cpu_study_list(conn)}
 
     @app.get("/api/v1/researches/{research_id}")
     def research(research_id: UUID):
@@ -205,9 +381,43 @@ def create_app(settings=None):
 
     @app.post("/api/v1/researches")
     async def new_research(body: ResearchCreate, request: Request):
-        return await mutate(request, lambda conn: research_management.create(conn, body))
+        def create_scoped(conn):
+            result = research_management.create(conn, body)
+            if result.get("action") == "CREATED":
+                from ..scientific.contracts import digest
+                from . import m22_validation
+                m22_validation.reserve(conn, result["id"], "create_study", str(result["id"]), {"study": 1})
+                cpu_research.ticket(conn, result["id"], "CPU_STUDY_PURPOSE", digest("purpose-v1"),
+                                    {"purpose": body.study_purpose, "source": "RESEARCH_CREATION"})
+            return result
+        return await mutate(request, create_scoped)
 
-    from . import cpu_research, cpu_reports, cpu_admet, cpu_contacts
+    from . import cpu_research, cpu_reports, cpu_admet, cpu_contacts, cpu_fishing
+    from . import cpu_nominations
+    from . import cpu_manuscript_report
+    app.include_router(cpu_manuscript_report.router(db,mutate))
+    app.include_router(cpu_nominations.router(db,mutate))
+    app.include_router(cpu_fishing.router(db,mutate))
+    from . import cpu_context, cpu_references, cpu_pose_evidence
+    app.include_router(cpu_context.router(db, mutate))
+    app.include_router(cpu_references.router(db, mutate))
+    from . import cpu_discoveries, cpu_discovery_reports, cpu_public_structures, cpu_molecule_library
+    app.include_router(cpu_discoveries.router(db,mutate))
+    app.include_router(cpu_molecule_library.router(db,mutate))
+    app.include_router(cpu_public_structures.router(db,mutate))
+    app.include_router(cpu_discovery_reports.router(db))
+    from . import cpu_contact_analyses, m2_intake, m2_analysis_jobs
+    from . import m22_native_preflight
+    app.include_router(m22_native_preflight.router(db))
+    app.include_router(m2_analysis_jobs.router(db, mutate))
+    from . import m2_packages, m2_alignment, m2_outputs
+    app.include_router(m2_outputs.router(db, mutate))
+    app.include_router(m2_alignment.router(db, mutate))
+    app.include_router(m2_packages.router(db, mutate))
+    app.include_router(m2_intake.router(db, mutate))
+    app.include_router(cpu_contact_analyses.router(db, mutate))
+    app.include_router(cpu_contact_analyses.capture_router(db,mutate))
+    app.include_router(cpu_pose_evidence.router(db, mutate))
     app.include_router(cpu_research.router(db,mutate))
     app.include_router(cpu_reports.router(db,mutate))
     app.include_router(cpu_contacts.router(db,mutate))

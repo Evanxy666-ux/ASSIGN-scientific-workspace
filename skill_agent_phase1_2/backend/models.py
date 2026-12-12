@@ -10,6 +10,7 @@ class StrictModel(BaseModel):
 
 
 class ResearchCreate(StrictModel):
+    study_purpose: Literal["RESEARCH", "QA_DEMO"] = "RESEARCH"
     name: str = Field(min_length=1, max_length=160)
     target_accession: str = Field(min_length=1, max_length=40, pattern=r"^[A-Za-z0-9_-]+$")
     display_name: str | None = Field(default=None, min_length=1, max_length=160)

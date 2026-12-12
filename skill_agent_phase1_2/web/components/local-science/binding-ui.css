@@ -1,0 +1,46 @@
+/* Binding prediction uses the available study area; other study views retain their layout. */
+.research-main>main:has(.binding-ui){width:100%;max-width:none;padding:14px clamp(16px,2vw,32px) 26px;box-sizing:border-box}
+.research-shell:has(.binding-ui) .research-topbar{height:48px}
+.research-shell main:has(.binding-ui) .research-page-heading{margin:0 0 4px}
+.research-shell main:has(.binding-ui) .research-page-heading>div{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.research-shell main:has(.binding-ui) .research-page-heading h1{font-size:clamp(21px,1.8vw,30px);margin:0}
+.research-shell main:has(.binding-ui) .study-meta{margin:0 0 12px}
+.binding-ui{min-width:0;max-width:100%;color:var(--ink)}
+.binding-ui .bp-tabs{display:flex;align-items:stretch;overflow-x:auto;border-bottom:1px solid #bfd0d3;gap:4px;margin:0 0 14px;scrollbar-width:thin;padding:2px}
+.research-shell main .bp-tabs button{flex:0 0 auto;border:0;border-radius:0;background:transparent;padding:9px clamp(7px,1vw,17px);font-weight:600;color:#49616a;border-bottom:3px solid transparent;line-height:1.35}
+.research-shell main .bp-tabs button[aria-selected=true]{color:#075b61;border-bottom-color:#187d82;background:#eef7f7}
+.binding-ui .bp-content,.binding-ui .bp-card,.binding-ui .bp-gallery{min-width:0}
+.binding-ui .bp-content:focus:not(:focus-visible){outline:none}
+.binding-ui .bp-card,.binding-ui .bp-operation{border:1px solid var(--line);border-radius:7px;background:#fff;padding:14px 18px}
+.binding-ui .bp-tasks{display:grid;gap:12px}
+.binding-ui .bp-task-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}
+.binding-ui .bp-task-actions:has(.bp-operation[open]){grid-template-columns:1fr}
+.binding-ui details.bp-operation{margin:0}
+.binding-ui summary{cursor:pointer}
+.binding-ui .bp-job{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.binding-ui .bp-tasks table{width:100%;font-variant-numeric:tabular-nums}
+.binding-ui .bp-card:has(table){overflow:auto}
+.binding-ui .bp-content pre{max-height:32vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.binding-ui .bp-report-layout{display:grid;grid-template-columns:clamp(202px,19%,275px) minmax(0,1fr);gap:clamp(14px,2vw,28px);align-items:start}
+.binding-ui .bp-report-index h2,.binding-ui .bp-gallery h2{font-size:18px}
+.binding-ui .bp-report-type{padding:8px 0 10px;border-bottom:1px solid var(--line)}
+.research-shell main .bp-report-type h3{margin:0 0 6px}
+.binding-ui .bp-report-row{display:grid;grid-template-columns:1fr auto auto;align-items:center;gap:10px;min-height:29px;font-size:14px}
+.binding-ui .bp-package-link{display:block;margin:12px 0 4px}
+.binding-ui .bp-report-generate{font-size:13px;margin-top:16px}
+.binding-ui .bp-run-picks{max-height:30vh;overflow:auto}
+.binding-ui .bp-run-picks input[type=checkbox]{display:inline-block;width:auto;min-height:auto}
+.binding-ui .bp-figure-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:16px;max-width:1400px}
+@media(min-width:1400px){.binding-ui .bp-figure-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.binding-ui .bp-figure{border:1px solid #c9d7da;border-radius:7px;margin:0;overflow:hidden;min-width:0;background:white}
+.research-shell main .bp-thumb{display:grid;place-items:center;width:100%;height:clamp(135px,17vw,220px);padding:5px;border:0;border-radius:0;background:#f4f7f8;cursor:zoom-in}
+.bp-thumb img{width:100%;height:100%;object-fit:contain;min-height:0}
+.binding-ui .bp-figure figcaption{padding:9px 12px;display:grid;gap:3px}
+.research-shell main .bp-figure figcaption button{border:0;background:none;color:var(--ink);text-align:left;font-weight:650;padding:0}
+.bp-figure-links{display:inline-flex;gap:12px;font-size:12px;flex-wrap:wrap}
+.bp-figure-dialog{width:min(1140px,94vw);max-height:94dvh;border:1px solid var(--line);border-radius:8px;padding:16px;overflow:auto}
+.bp-figure-dialog::backdrop{background:rgba(14,35,46,.68)}
+.bp-figure-dialog img{display:block;width:100%;height:min(66dvh,740px);object-fit:contain}
+.bp-dialog-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+@media(max-width:1200px){.research-main>main:has(.binding-ui){padding:10px 14px 20px}.research-shell:has(.binding-ui) .research-topbar{height:42px}.research-shell main .bp-tabs button{padding:7px 9px;font-size:13px}}
+@media(max-width:780px){.binding-ui .bp-report-layout,.binding-ui .bp-task-actions{grid-template-columns:minmax(0,1fr)}.binding-ui .bp-report-index{padding:10px 12px}.binding-ui .bp-tabs{margin-bottom:9px}}

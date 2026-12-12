@@ -23,3 +23,15 @@ out/
 *.sqlite*
 *.log
 
+
+# Machine-local credentials, QA evidence and runtime data
+*.dpapi
+*.ppk
+known_hosts*
+id_rsa*
+id_ed25519*
+/secrets/
+/runtime/
+/qa/
+/releases/
+/environments/

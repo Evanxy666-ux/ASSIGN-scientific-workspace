@@ -1,0 +1,52 @@
+.track { height: .45rem; background: #e1e7ec; border-radius: 1rem; overflow: hidden; }
+.track span { display: block; height: 100%; background: #237763; transition: width .3s; }
+.steps { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fit,minmax(7rem,1fr)); gap: .45rem; }
+.steps li { border-top: 2px solid #a5b1bb; padding: .5rem .2rem; }
+.steps small { display: block; }
+.steps [data-state="active"] { border-color: #176592; font-weight: 600; }
+.steps [data-state="active"] b { animation: pulse 1.8s ease-in-out infinite; }
+.steps [data-state="done"], .complete { color: #24604b; }
+.steps [data-state="failed"], .failure { color: #922e22; }
+.steps [data-state="cancelled"] { color: #67717a; }
+.reconnect, .complete, .failure { padding: .7rem; border-inline-start: 3px solid currentColor; }
+.reconnect { color: #765916; }
+.complete a { display: inline-block; margin-inline-end: .8rem; }
+@keyframes pulse { 50% { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) {
+  .steps [data-state="active"] b { animation: none; }
+  .track span { transition: none; }
+}
+
+/* Preserve native controls inside ASSIGN's panel and form layout. */
+.panel.panel select:not([multiple]) {
+  appearance: auto;
+  display: block;
+  width: min(32rem, 100%);
+  min-width: 0;
+  height: 2.5rem;
+  padding: .4rem .6rem;
+}
+
+.panel label.consent {
+  display: flex;
+  gap: .5rem;
+  align-items: flex-start;
+  margin-block: .75rem;
+}
+
+.panel label.consent input[type="checkbox"] {
+  appearance: auto;
+  flex: 0 0 auto;
+  width: 1rem;
+  height: 1rem;
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
+  margin: .15rem 0 0;
+}
+
+.panel .planActions {
+  display: flex;
+  gap: .5rem;
+  flex-wrap: wrap;
+}

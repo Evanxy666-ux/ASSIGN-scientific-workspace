@@ -25,8 +25,8 @@ def rdkit_command(module, *arguments):
 @dataclass(frozen=True)
 class Settings:
     dsn: str = 'postgresql://localhost:25432/assign_preview'
-    origin: str = 'http://127.0.0.1:19770'
-    api_host: str = '127.0.0.1:19771'
+    origin: str = 'http://127.0.0.1:20770'
+    api_host: str = '127.0.0.1:20771'
     lease_seconds: int = 90
     heartbeat_seconds: int = 15
     instance_mode: str = 'research'
@@ -61,5 +61,5 @@ class Settings:
     def environment(cls):
         return cls(dsn=os.environ.get('ASSIGN_DATABASE_URL', cls.dsn),
                    origin=os.environ.get('ASSIGN_PLATFORM_ORIGIN', cls.origin),
-                   api_host='127.0.0.1:'+os.environ.get('ASSIGN_LOOPBACK_API_PORT','19771'),
+                   api_host='127.0.0.1:'+os.environ.get('ASSIGN_LOOPBACK_API_PORT','20771'),
                    instance_mode=os.environ.get('ASSIGN_INSTANCE_MODE','local-review'))

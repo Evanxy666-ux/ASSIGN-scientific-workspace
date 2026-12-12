@@ -43,6 +43,12 @@ class Screen(StrictModel):
     columns: Columns = Field(default_factory=Columns)
 
 
+class UploadScreen(StrictModel):
+    source: Source
+    threshold: Decimal | None = Field(default=None, allow_inf_nan=False)
+    columns: Columns = Field(default_factory=Columns)
+
+
 class Selection(StrictModel):
     version_id: UUID
     identity_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
@@ -52,7 +58,7 @@ class Selection(StrictModel):
 class Edit(StrictModel):
     version_id: UUID
     identity_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
-    rule: Literal["TERMINAL_F_TO_CL", "TERMINAL_CL_TO_F", "ALCOHOL_OH_TO_F"]
+    rule: Literal["TERMINAL_F_TO_CL", "TERMINAL_CL_TO_F", "ALCOHOL_OH_TO_F", "TERMINAL_F_TO_BR", "TERMINAL_CL_TO_BR", "TERMINAL_BR_TO_CL", "TERMINAL_BR_TO_F", "TERMINAL_F_TO_OH", "TERMINAL_CL_TO_OH", "AROMATIC_CH_TO_N"]
     origin: Literal["MANUAL", "RULE"]
     atom_index: int = Field(ge=0, le=1999, strict=True)
 
@@ -258,14 +264,39 @@ def current_candidate(conn,rid,body):
 
 def workspace(conn,rid):
     research_management.lookup(conn,rid)
-    result={k:[] for k in ("sources","versions","selections","derivatives","contacts","reports","admet_results","contact_comparisons","failures")}
+    result={k:[] for k in ("sources","versions","selections","derivatives","ai_derivatives","contacts","reports","admet_results","contact_comparisons","failures","derived_candidates","derived_candidate_sources")}
     result["demo"]=None
-    kinds={"CPU_FAILURE":"failures","CPU_SOURCE":"sources","CPU_SCREEN":"versions","CPU_SELECTION":"selections","CPU_EDIT":"derivatives","CPU_CONTACTS":"contacts","CPU_REPORT":"reports","CPU_ADMET_RESULT":"admet_results","CPU_CONTACT_COMPARE":"contact_comparisons"}
-    for row in conn.execute("SELECT kind,metadata FROM input_batches WHERE research_id=%s AND kind=ANY(%s) ORDER BY created_at DESC,id DESC",(rid,[*kinds,"CPU_DEMO"])):
+    kinds={"CPU_DERIVED_CANDIDATE":"derived_candidates","CPU_DERIVED_CANDIDATE_SOURCE":"derived_candidate_sources","CPU_FAILURE":"failures","CPU_SOURCE":"sources","CPU_SCREEN":"versions","CPU_SELECTION":"selections","CPU_EDIT":"derivatives","CPU_AI_EDIT":"ai_derivatives","CPU_CONTACTS":"contacts","CPU_REPORT":"reports","CPU_ADMET_RESULT":"admet_results","CPU_CONTACT_COMPARE":"contact_comparisons"}
+    result["research_id"]=str(rid)
+    for row in conn.execute("""
+            SELECT b.kind,b.metadata,b.created_at,s.payload AS report_snapshot
+            FROM input_batches b LEFT JOIN study_stage_reports s
+              ON b.kind='CPU_REPORT' AND s.research_id=b.research_id AND s.snapshot_id=b.content_sha256
+            WHERE b.research_id=%s AND b.kind=ANY(%s)
+            ORDER BY b.created_at DESC,b.id DESC""", (rid,[*kinds,"CPU_DEMO"])):
         if row["kind"]=="CPU_DEMO":
             result["demo"]=row["metadata"]
         elif row["kind"] in kinds:
-            result[kinds[row["kind"]]].append(row["metadata"])
+            record = row["metadata"]
+            if row["kind"] == "CPU_REPORT":
+                from .cpu_reports import report_summary
+                record = {**record, "created_at": row["created_at"].isoformat(),
+                          "summary": report_summary(row["report_snapshot"])}
+            result[kinds[row["kind"]]].append(record)
+    # Keep the overview lightweight even for handoffs with large returned CSVs.
+    from .cpu_fishing import CONTRACT
+    result["fishing_handoffs"] = conn.execute("""
+        SELECT id::text, manifest->>'version_id' AS version_id, state
+        FROM external_handoffs WHERE research_id=%s AND manifest->>'contract'=%s
+        ORDER BY created_at DESC,id""", (rid, CONTRACT)).fetchall()
+    result["fishing_returns"] = conn.execute("""
+        SELECT id::text, metadata->>'version_id' AS version_id, metadata->>'mol_id' AS mol_id,
+            metadata->>'provenance' AS provenance, metadata->>'source_sha256' AS source_sha256,
+            metadata->>'binding_status' AS binding_status
+        FROM input_batches WHERE research_id=%s AND kind='CPU_FISHING_RETURN'
+        ORDER BY created_at DESC,id""", (rid,)).fetchall()
+    from .m2_historical_assets import project as historical_assets
+    result["historical_assets"] = historical_assets(conn,rid)
     from .cpu_guidance import lookup as guidance
     for failure in result["failures"]:
         failure["guidance"] = {lang:guidance(failure["reason"],lang) for lang in ("zh","en")}
@@ -275,6 +306,32 @@ def workspace(conn,rid):
 def router(db,mutate):
     api=APIRouter(prefix="/api/v1/researches/{rid}/cpu")
 
+    @api.get("/pipeline")
+    def pipeline(rid: UUID):
+        with db.transaction() as conn:
+            research_management.lookup(conn, rid)
+            kinds = {r["kind"]: r["n"] for r in conn.execute(
+                "SELECT kind, count(*) AS n FROM input_batches WHERE research_id=%s GROUP BY kind", (rid,))}
+            def total(*names):
+                return sum(kinds.get(name, 0) for name in names)
+            assistants = conn.execute("SELECT count(*) AS n FROM assistant_run WHERE study_id=%s AND status='COMPLETE'", (rid,)).fetchone()["n"]
+            return {"research_id": str(rid), "screenings": total("CPU_SCREEN"), "parents": total("CPU_SELECTION"),
+                    "properties": total("CPU_ADMET_RESULT", "CPU_EDIT", "CPU_AI_EDIT", "CPU_FISHING_RETURN"),
+                    "structures": total("CPU_CONTACTS", "M2_PREDICTION_RUN", "M2_CONTACT_RESULT", "CPU_POSE_METHOD_RESULT"),
+                    "reports": assistants + total("CPU_REPORT", "CPU_DISCOVERY_REPORT", "M2_OUTPUT_SNAPSHOT")}
+
+    @api.get("/overview")
+    def study_overview(rid: UUID):
+        from .m21_study_views import overview
+        with db.transaction() as c:
+            return overview(c, rid)
+
+    @api.get("/binding-predictions/optimization")
+    def optimization_view(rid: UUID, snapshot_id: UUID | None = None):
+        from .m21_study_views import optimization
+        with db.transaction() as c:
+            return optimization(c, rid, snapshot_id)
+
     @api.get("/workspace")
     def get_workspace(rid:UUID):
         with db.transaction() as c:
@@ -283,6 +340,14 @@ def router(db,mutate):
     @api.post("/sources")
     async def upload(rid:UUID,body:Source,request:Request):
         return await mutate(request,lambda c:add_source(c,rid,body))
+
+    @api.post("/upload-screen")
+    async def upload_screen(rid: UUID, body: UploadScreen, request: Request):
+        def run(conn):
+            source = add_source(conn, rid, body.source)
+            screen = make_screen(conn, rid, Screen(source_id=source["id"], threshold=body.threshold, columns=body.columns))
+            return {"source_id": source["id"], "version_id": screen["id"], "version": screen}
+        return await mutate(request, run)
 
     @api.post("/screenings")
     async def screen(rid:UUID,body:Screen,request:Request):

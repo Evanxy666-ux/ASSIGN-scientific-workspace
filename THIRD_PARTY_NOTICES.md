@@ -16,3 +16,29 @@ The dependency inventories identify the versions referenced by the supplied lock
 | Structure, annotation and reference providers | When enabled, record upstream accession, revision, dataset/entry-specific rights and citation. | UniProt uses CC BY 4.0; Reactome database data use CC0, with separate software and illustration provisions. GO and ChEMBL have distinct database terms. RCSB distinguishes archive data from other content. PubChem provider-specific notices apply; Europe PMC/PMC article rights vary by article. Keep fetched records out of the public example unless individually cleared. [UniProt](https://www.uniprot.org/help/license) · [Reactome](https://reactome.org/license) · [GO](https://geneontology.org/docs/go-citation-policy/) · [ChEMBL](https://chembl.gitbook.io/chembl-interface-documentation/about) · [RCSB](https://www.rcsb.org/pages/policies) · [PubChem](https://pubchem.ncbi.nlm.nih.gov/docs/copyright) · [Europe PMC](https://europepmc.org/Copyright) |
 
 **Scope of the software citation.** Confirm the actual software authors, rights holder and corresponding release before citing an ASSIGN code release. The software author list may differ from the manuscript author list. The source license does not license manuscripts, clinical records, private structures, service credentials, model weights, research evidence or upstream databases.
+
+## Mol* 5.13.1
+
+Bundled viewer for local rendering of structural data. Package integrity: `sha512-iExD98bJN2P4JK6+pVMwdJlPePldBH8oNT0pZhs8ucxOp086NU2b/gThKwYMC3SWkdmv++a1g4fGwKfu4Glx1w==`.
+
+The MIT License
+
+    Copyright (c) 2017 - now, Mol* contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.

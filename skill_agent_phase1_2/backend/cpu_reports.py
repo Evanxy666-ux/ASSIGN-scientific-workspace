@@ -25,6 +25,41 @@ def csv_cell(value):
     return value
 
 
+def report_summary(snapshot):
+    """Display only evidence captured in the immutable report payload."""
+    if not snapshot:
+        return None
+    screening = snapshot["screening"]
+    admet = snapshot.get("admet_results", [])
+    returns = [r for handoff in snapshot.get("target_fishing", []) for r in handoff["returns"]]
+    records = [*admet, *returns, *snapshot.get("contacts", []), *snapshot.get("derivatives", [])]
+    ai_edits=snapshot.get("ai_derivatives",[])
+    if snapshot.get("demo"):
+        records.append(snapshot["demo"])
+    sources = {item["provenance"] for item in records if item.get("provenance")}
+    sources.update(x[k] for x in ai_edits for k in ("proposal_provenance","provenance"))
+    sources.update(c["provenance"] for c in screening["candidates"] if c.get("provenance"))
+    evidence = snapshot.get("scientific_evidence") or {}
+    sources_section = evidence.get("references", {})
+    poses = evidence.get("structures", {}).get("poses", [])
+    sources.update(p["source"] for p in sources_section.get("papers", []) if p.get("source"))
+    if sources_section.get("references"):
+        sources.add("ChEMBL")
+    sources.update(p["provenance"] for p in poses if p.get("provenance"))
+    if any(p.get("source_type") == "EXPERIMENTAL_COMPLEX" for p in poses):
+        sources.add("RCSB PDB")
+    return {
+        "papers":len(sources_section.get("papers", [])), "references":len(sources_section.get("references", [])),
+        "poses":len(poses), "integrated":bool(evidence),
+        "study_name": snapshot["study"]["name"], "source_filename": snapshot["source"]["filename"],
+        "threshold": screening["threshold"], "row_count": screening["row_count"],
+        "qualified": screening["unique_count"], "parents": len(snapshot.get("selections", [])),
+        "derivatives": len({x["child_identity_hash"] for x in [*snapshot.get("derivatives", []),*ai_edits]}), "admet": len(admet),
+        "structures": len(snapshot.get("contacts", [])), "fishing_returns": len(returns),
+        "provenance": sorted(sources)
+    }
+
+
 def render(snapshot,sid,lang):
     en=lang=="en"
     def tr(zh,eng): return eng if en else zh
@@ -49,6 +84,11 @@ def render(snapshot,sid,lang):
                          f"{demo['predicted_ic50_like_nm']} nM; P={demo['binder_probability']}"])
     for result in snapshot["derivatives"]:
         evidence.append([tr("衍生物","Derivative"),result["provenance"],result["child_identity_hash"]])
+    for item in snapshot.get("ai_derivatives",[]):
+        evidence.append([tr("AI 改构提案","AI edit proposal"),item["proposal_provenance"],
+                         f"{item['requested_model']} · {item['response_model']} · {item['proposal_id']}"])
+        evidence.append([tr("本地 RDKit 重构","Local RDKit reconstruction"),item["provenance"],
+                         f"{item['child_identity_hash']} · {item['registration_status']} · {item['goal_status']}"])
     for item in snapshot.get("admet_results",[]):
         for endpoint in item["endpoints"]:
             raw = endpoint.get("value")
@@ -70,6 +110,26 @@ def render(snapshot,sid,lang):
         value = item["jaccard"]
         tables.append(([tr("共有残基","Shared positions"),tr("并集","Union"),"Jaccard"],
                        [[str(item["shared"]),str(item["union"]),value if value is not None else "NOT_AVAILABLE"]]))
+    for handoff in snapshot.get("target_fishing", []):
+        facts.append([tr("交接分子与查询 SDF", "Handoff molecule and query SDF"),
+                      handoff["mol_id"] + " · " + handoff["sdf_sha256"]])
+        for returned in handoff["returns"]:
+            evidence.append([tr("靶标反查回传", "Target fishing return"), returned["provenance"],
+                             returned["binding_status"] + " · " + returned["source_sha256"]])
+            rows = [[row.get("source_rank"), row["source_ordinal"], row["model_pocket_identifier"], row.get("score"),
+                     row.get("target_accession_hint"), row.get("accession_status")]
+                    for row in returned["records"]]
+            tables.append(([tr("来源排名", "Source rank"), tr("原始顺序", "Source order"), tr("口袋标识", "Pocket identifier"),
+                            tr("原始分数", "Source score"), tr("候选蛋白", "Target hint"),
+                            tr("身份核验状态", "Identity status")], rows))
+    if snapshot.get("target_fishing"):
+        evidence.append([tr("靶标反查", "Target fishing"), tr("解释范围", "Interpretation"),
+                         tr("回传条目仅作为候选靶点假设。", "Returned entries are target hypotheses.")])
+    from .cpu_derivative_reports import append_tables
+    append_tables(tables,facts,snapshot,tr)
+    if snapshot.get("scientific_evidence"):
+        from .cpu_evidence_report import append_tables as append_study_evidence
+        append_study_evidence(tables, snapshot, tr)
     title=tr("研究报告","Study report")+" · "+study["name"]
     note=tr("本地描述符和结构接触为计算结果。合成示例单独标记。","Local descriptors and structural contacts are computed results. Synthetic examples are labeled separately.")
     parts=[f'<!DOCTYPE html><html lang="{lang}"><meta charset="utf-8"><title>{html.escape(title)}</title><h1>{html.escape(title)}</h1><p>{note}</p>']
@@ -95,20 +155,41 @@ def render(snapshot,sid,lang):
     return files
 
 
-def freeze(conn,rid,body):
+def freeze(conn,rid,body,proposal_id=None):
     # All report and workflow writers take this research lock before registering their facts.
     study=lookup(conn,rid)
     version=owned(conn,rid,body.version_id,"CPU_SCREEN")
     source=owned(conn,rid,version["source_id"],"CPU_SOURCE")
     get_blob(source["sha256"])
     state=workspace(conn,rid)
-    snap=serializable({"schema":"M1StudyReport.v2","study":{k:study[k] for k in ("id","name","target_accession")},
+    from .cpu_fishing import summary as fishing_summary
+    fishing = fishing_summary(conn, rid, version_id=version["id"], verify_artifacts=True)
+    snap=serializable({"schema":"UnifiedStudyReport.v3","target_fishing":fishing,"study":{k:study[k] for k in ("id","name","target_accession")},
                        "screening":version,"source":source,
                        "selections":[s for s in state["selections"] if s["version_id"]==version["id"]],
                        "derivatives":[s for s in state["derivatives"] if s["version_id"]==version["id"]],
                        "contacts":state["contacts"],"contact_comparisons":state["contact_comparisons"],
                        "admet_results":[x for x in state["admet_results"] if x["version_id"]==version["id"]],
                        "demo":state["demo"]})
+    ai_edits=[s for s in state["ai_derivatives"] if s["version_id"]==version["id"]]
+    if proposal_id is not None:
+        ai_edits = [edit for edit in ai_edits if edit["proposal_id"] == proposal_id]
+        if len(ai_edits) != 1:
+            raise HTTPException(404,"REGISTERED_PROPOSAL_NOT_IN_SCREEN")
+        ids = {ai_edits[0]["parent_identity_hash"], ai_edits[0]["child_identity_hash"]}
+        snap["admet_results"] = [x for x in snap["admet_results"] if x["identity_hash"] in ids]
+    if ai_edits:
+        from .cpu_derivative_reports import freeze_evidence, history
+        snap.update(schema="UnifiedStudyReport.v5",ai_derivatives=ai_edits,
+                    proposal_analyses=freeze_evidence(conn,rid,ai_edits),
+                    generation_history=history(conn,rid,version["id"],ai_edits[0]["generation_id"] if proposal_id else None))
+        if proposal_id:
+            snap["proposal_id"] = proposal_id
+    if proposal_id is None:
+        from .cpu_evidence_report import freeze as freeze_study_evidence
+        evidence = freeze_study_evidence(conn, rid, version["id"])
+        if evidence:
+            snap.update(schema="UnifiedStudyReport.v6", scientific_evidence=evidence)
     sid=digest(snap)
     old=conn.execute("SELECT metadata FROM input_batches WHERE research_id=%s AND kind='CPU_REPORT' AND content_sha256=%s",(rid,sid)).fetchone()
     if old:
@@ -119,13 +200,28 @@ def freeze(conn,rid,body):
     for lang in ("zh","en"):
         refs[lang]={name:put_blob(data) for name,data in render(snap,sid,lang).items()}
     conn.execute("INSERT INTO study_stage_reports(research_id,snapshot_id,payload) VALUES(%s,%s,%s) ON CONFLICT DO NOTHING",(rid,sid,json_value(snap)))
-    return ticket(conn,rid,"CPU_REPORT",sid,{"snapshot_id":sid,"version_id":version["id"],"files":refs})[0]
+    return ticket(conn,rid,"CPU_REPORT",sid,{"snapshot_id":sid,"version_id":version["id"],"files":refs,**({"proposal_id":proposal_id} if proposal_id else {})})[0]
 
+
+from typing import Literal
+from .models import StrictModel
+
+class ResearchReport(StrictModel):
+    scope: Literal["RESEARCH"]
+    figure_pair_id: UUID | None = None
+    figure_batch_id: UUID | None = None
+    figure_reversed: bool = False
+    reference_objective_version: str | None = None
+    reference_snapshot_id: UUID | None = None
 
 def router(db,mutate):
     api=APIRouter(prefix="/api/v1/researches/{rid}/cpu")
     @api.post("/reports")
-    async def save(rid:UUID,body:Report,request:Request):
+    async def save(rid:UUID,body:Report | ResearchReport,request:Request):
+        if isinstance(body, ResearchReport):
+            from .cpu_discovery_reports import freeze as freeze_study
+            return await mutate(request,lambda conn:freeze_study(conn,rid,body.figure_pair_id,body.figure_batch_id,body.figure_reversed,
+                                                              body.reference_objective_version,body.reference_snapshot_id))
         return await mutate(request,lambda conn:freeze(conn,rid,body))
 
     @api.get("/reports/{sid}/{lang}/{fmt}")
@@ -143,4 +239,6 @@ def router(db,mutate):
             raise HTTPException(409,"REPORT_SNAPSHOT_HASH_DRIFT")
         h=item["metadata"]["files"][lang]["report."+fmt]
         return Response(get_blob(h),media_type=types[fmt],headers={"Content-Disposition":f'attachment; filename="study-{sid[:12]}-{lang}.{fmt}"',"X-Content-SHA256":h})
+    from .cpu_derivative_reports import mount
+    mount(api,db,mutate,freeze)
     return api

@@ -1,9 +1,7 @@
-# ASSIGN 科研工作台 · M1 本地 CPU 版
+# ASSIGN 统一科研工作台
 
-本开发分支提供单用户 Windows 科研工作台。使用独立 PostgreSQL、平台 Python 和 RDKit 环境，无需 GPU、云服务器或模型密钥。[安装步骤](docs/M1_RUNTIME.md) · [验收范围](docs/CURRENT_STATUS.md)
+从研究首页建立或恢复研究，导入 CSV、SMILES 或 SDF。选择严格小于的 Vina 阈值，查看 RDKit 化学身份、描述符和异常记录，再保存母体选择。研究内支持确定性分子编辑、可选本地 PLIP 与 ADMET，以及双语报告下载。
 
-打开工作台后创建研究，填写靶点标识，上传 CSV、SMILES 或 SDF。映射编号、结构与分数列，设置 Vina 严格小于阈值。工作台保留原件、筛选版本、重复身份和异常原因。比较候选的真实 RDKit 属性，保存人工母体选择，再次打开原研究即可恢复数据。
+靶标反查支持本地生成三维查询 SDF、下载查询清单和登记外部回传。研究人员自行操作外部网站。回传候选靶点保留原始顺序和证据状态。阅读时请区分本地计算、历史回放与模拟示例。
 
-首次使用可导入 `examples/screening_demo.csv`。三个原始记录中有两条乙醇、一条乙胺。阈值 −5、−4.5、−4.4 的合格身份数依次为 1、1、2。在工作台生成中英文 HTML、PDF、CSV 或 ZIP 报告，下载时核对冻结快照与文件摘要。
-
-本地确定性编辑记录母体、衍生物、原子映射和手性。可选 PLIP 环境支持上传复合物的真实 CPU 接触分析；已有 ADMET 输出按来源审阅；配置匹配的本地 CPU 模型后，可对选定分子计算 41 项 ADMET 端点。合成示例、结构接触和实验测量有独立含义。本分支用于开发审阅，另一套全新 Windows 的安装验收单列待验。
+本开发分支使用单一 Web 入口、FastAPI 和独立 PostgreSQL。首次使用可从三行合成数据 `examples/screening_demo.csv` 开始。[安装](docs/M1_RUNTIME.md) · [示例流程](docs/CPU_QUICKSTART.md) · [运行边界](docs/UNIFIED_WORKSPACE.md) · [验证状态](docs/CURRENT_STATUS.md)

@@ -225,3 +225,28 @@ def router(db,mutate):
         return await mutate(request,lambda conn:update(conn,rid,body))
 
     return commands
+
+
+def cpu_study_list(conn):
+    """Summarize CPU records without loading structures or provider responses."""
+    rows = conn.execute(PROJECTION + " ORDER BY r.created_at DESC,r.id").fetchall()
+    summaries = conn.execute("""
+        SELECT research_id,
+               max(metadata->>'purpose') FILTER (WHERE kind='CPU_STUDY_PURPOSE') AS purpose,
+               count(DISTINCT (metadata->>'version_id',metadata->>'identity_hash'))
+                   FILTER (WHERE kind='CPU_SELECTION') AS parents,
+               count(DISTINCT metadata->>'identity_hash')
+                   FILTER (WHERE kind='CPU_DERIVATIVE') AS derivatives
+        FROM input_batches
+        WHERE kind IN ('CPU_STUDY_PURPOSE','CPU_SELECTION','CPU_DERIVATIVE')
+        GROUP BY research_id
+    """).fetchall()
+    by_id = {summary["research_id"]: summary for summary in summaries}
+    items = []
+    for row in rows:
+        summary = by_id.get(row["id"], {})
+        purpose = summary.get("purpose")
+        items.append({**row, "study_purpose": purpose or "UNCLASSIFIED",
+                      "selected_parent_count": summary.get("parents", 0),
+                      "accepted_derivative_count": summary.get("derivatives", 0)})
+    return items

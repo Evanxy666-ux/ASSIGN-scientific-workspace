@@ -5,6 +5,34 @@ from .contracts import ScientificError, digest, file_hash, is_sha256
 from .residue_mapping import structure_key, validate_mapping
 
 
+def bound_structure_confidence(run, *, preview=False):
+    """Return only the native confidence record matching the bound structure sample."""
+    if run.get("confidence_scope") != "STRUCTURE_STAGE_SAMPLE":
+        return {}
+    poses = run.get("poses") or []
+    pose_id = run.get("pose_id")
+    if pose_id:
+        matches = [pose for pose in poses if pose.get("pose_id") == pose_id]
+    elif preview and len(poses) == 1 and not poses[0].get("pose_id"):
+        # Import previews have an output sample, but no registered pose ID yet.
+        matches = poses
+    else:
+        return {}
+    if len(matches) != 1 or matches[0].get("layer") != "STRUCTURE_STAGE":
+        return {}
+    index = matches[0].get("sample_index")
+    if type(index) is not int or index < 0:
+        return {}
+    return (run.get("confidence") or {}).get(str(index)) or {}
+
+
+def bound_iptm(run, *, preview=False):
+    """Read the confidence of the bound sample without choosing a new pose."""
+    if run.get("confidence_scope") == "STRUCTURE_STAGE_SAMPLE":
+        return bound_structure_confidence(run, preview=preview).get("iptm")
+    return (run.get("confidence") or {}).get("selected_iptm")
+
+
 def select_sample(samples, best_idx, *, expected_count=5):
     if len(samples) != expected_count or type(best_idx) is not int or not 0 <= best_idx < len(samples):
         raise ScientificError("AFFINITY_OUTPUT_INVALID", "Incomplete ensemble or invalid best_idx")
