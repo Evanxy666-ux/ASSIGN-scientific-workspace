@@ -92,6 +92,7 @@ async function run(){
     await tid('candidate-structure').filter({hasText:'89380218'}).first().waitFor();
     await plate('pipeline');
     await plate('screening',tid('candidate-comparison'));
+    await plate('molecule',tid('candidate-structure').locator('img.mol-image').first(),true);
     const work=await api('workspace');
     assert(work.versions.some(v=>v.row_count===14&&v.unique_count===13));
     const source=official?study:(extra||study);
@@ -187,18 +188,23 @@ async function run(){
       for(const s of ['293.9','0.5517','89380218-SC1','15','88.89','14','PPTN'])assert(body.includes(s),'REGISTERED_FACT_MISSING '+s);
       meta.fact_lock='PASSED';
     }
-    await plate('library',library);await plate('reports',report);
+    await plate('library',library);await plate('featured',saved,true);await plate('reports',report);
     for(let i=0;i<4;i++){
       const fig=report.locator('figure img').nth(i);
       await fig.evaluate(img=>img.decode());await plate('figure'+(i+1),fig,true);
     }
-    await plate('table',report.locator('table').first());
+    const table=report.locator('table').first();
+    await table.evaluate(el=>{
+      const container=el.closest('.table-wrap');if(container)container.style.overflow='visible';
+      el.style.width='1650px';el.style.maxWidth='none';el.style.background='#ffffff';
+    });
+    await plate('table',table,true);
     const appendix=report.locator('.provenance-drawer').last();
     await appendix.evaluate(d=>{d.open=true;});
     await plate('appendix',appendix);
     meta.table_columns=await report.locator('table').first().locator('thead tr').first().locator('th').count();
     meta.appendix_rows=current.article.provenance_appendix.length;
-    if(official)assert(meta.table_columns===18&&meta.appendix_rows===110);
+    if(official)assert(meta.table_columns===18&&meta.appendix_rows===110,'FORMAL_TABLE_OR_APPENDIX_MISMATCH');
     assert.equal(meta.denied,0,'Unexpected non-local or mutating request');
     fs.writeFileSync(path.join(output,'capture.json'),JSON.stringify(meta,null,2));
   }finally{await browser.close();}

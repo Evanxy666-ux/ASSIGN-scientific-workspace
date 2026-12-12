@@ -20,7 +20,7 @@ async function run(){
       await page.goto(origin+'/showcase-render?mode=full75&plates=1',{waitUntil:'domcontentloaded'});
       await page.waitForFunction(()=>typeof window.__ASSIGN_SHOWCASE_SEEK__==='function',null,{timeout:90000});
       const canvas=page.getByTestId('showcase-canvas');
-      assert.equal(await canvas.getAttribute('data-plates'),'20','Incomplete plate load');
+      assert.equal(await canvas.getAttribute('data-plates'),'22','Incomplete plate load');
       return page;
     }));
     const render=async(page,index)=>{

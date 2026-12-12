@@ -40,4 +40,4 @@ export const shots=[
   [64,'table','06   /   TABLE 1','多维比较','18 列',['中文三线表','待实验验证的计算提名候选分子']],
   [65.5,'appendix','06   /   TABLE S1','数据溯源','110 行',['附录表 S1','SHA-256 · 逐项可复核']],
 ] as const;
-export const plateNames=[...shots.map(s=>s[1]),'figure2','figure3','figure4'];
+export const plateNames=[...shots.map(s=>s[1]),'figure2','figure3','figure4','molecule','featured'];

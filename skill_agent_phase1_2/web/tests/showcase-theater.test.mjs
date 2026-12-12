@@ -12,7 +12,7 @@ test('preserves the source title and scientific scope',()=>{
   const script=read('data.ts')+read('scene.ts')+theater;
   assert.doesNotMatch(script,/validated inhibitor|confirmed binder|confirmed off-target toxicity|实验证实|已验证抑制剂|实测活性|确认结合|确认脱靶毒性/i);
   for(const str of ['预测 IC50-like: 293.9 nM','Predicted IC50-like','WORKFLOW_FIXTURE','Target Hypotheses Only','Pending Experimental Validation','0.5517','88.89%'])assert(script.includes(str));
-  assert.equal(new Set(data.plateNames).size,20);
+  assert.equal(new Set(data.plateNames).size,22);
   assert(theater.includes('data-testid="showcase-title">{LOCKED_ASSIGN_TITLE}'));
 });
 test('home only, respects reduced motion, no replay after skip',()=>{

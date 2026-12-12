@@ -99,7 +99,7 @@ export function pocketScene(c:C,t:number){
   }
   const ligand=atoms.map(([x,y,z])=>{
     const angle=(1-lock)*1.55+.06*sin(t*2)*(1-lock),scale=1+(1-lock)*.16;
-    return project([(x*cos(angle)-y*sin(angle))*scale+236*(1-lock),(x*sin(angle)+y*cos(angle))*scale-38*(1-lock),z+330*(1-lock)+50]);
+    return project([(x*cos(angle)-y*sin(angle))*scale+236*(1-lock),(x*sin(angle)+y*cos(angle))*scale+100*(1-lock),z+330*(1-lock)+50]);
   });
   c.lineCap='round';
   bonds.forEach(([i,j])=>{

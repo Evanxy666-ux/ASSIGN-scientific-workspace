@@ -63,7 +63,7 @@ def capture(a, target):
     subprocess.run(["node", HERE / "capture_showcase_plates.cjs", a.mode, target, a.study, a.model_study or a.study],
                    check=True, timeout=720)
     doc = read(target / "capture.json")
-    check(doc["study"] == a.study and doc["mode"] == a.mode and len(doc["plates"]) == 20
+    check(doc["study"] == a.study and doc["mode"] == a.mode and len(doc["plates"]) == 22
           and not doc["denied"], "Unverified capture")
     return doc
 
@@ -80,7 +80,7 @@ def encode(a, tmp):
                      "-vf", "scale=in_range=full:out_range=tv:out_color_matrix=bt709,format=yuv420p",
                      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "medium", "-crf", "16",
                      "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
-                     "-r", "60", "-fps_mode", "passthrough", "-c:a", "aac", "-ar", "48000",
+                     "-r", "60", "-fps_mode", "cfr", "-c:a", "aac", "-ar", "48000",
                      "-ac", "2", "-b:a", "192k", "-movflags", "+faststart", tmp / name])
     fence(a)
     renderer = subprocess.Popen(["node", HERE / "render_showcase_frames.cjs", a.mode, tmp, "4500", str(a.workers)],

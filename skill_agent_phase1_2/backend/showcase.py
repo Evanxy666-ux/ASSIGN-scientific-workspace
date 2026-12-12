@@ -12,7 +12,7 @@ FILES = {"intro": "ASSIGN_v0.7_Intro_15s_1080p60.mp4",
          "poster": "ASSIGN_v0.7_Poster_1080p.png"}
 PLATES = ("directory", "screening", "literature", "prediction", "fishing", "design", "reports",
           "pipeline", "cases", "reference", "wizard", "pose", "admet", "library", "table", "appendix",
-          "figure1", "figure2", "figure3", "figure4")
+          "figure1", "figure2", "figure3", "figure4", "molecule", "featured")
 
 
 def media_directory(settings):
