@@ -54,7 +54,7 @@ function chrome(c:C,t:number,index:number){
   line(c,352,52,352,83,'#88c9cc66');text(c,'SCIENTIFIC WORKSPACE',382,76,21,muted,500,410,mono);
   c.textAlign='right';text(c,'0'+(index+1)+'   /   07',1823,80,33,white,700,280,mono);c.textAlign='left';
   for(let i=0;i<7;i++){
-    const x=1292+i*53;
+    const x=1192+i*53;
     line(c,x,69,x+38,69,i===index?gold:i<index?mint:'#558184',i===index?5:2);
   }
 }
@@ -120,7 +120,7 @@ function opening(c:C,t:number){
     c.save();c.globalAlpha=clear;
     const veil=c.createLinearGradient(1214,0,1404,0);
     veil.addColorStop(0,'#071b24');veil.addColorStop(1,'#071b2400');
-    c.fillStyle=veil;c.fillRect(0,108,1420,725);c.restore();
+    c.fillStyle=veil;c.fillRect(0,0,1420,1080);c.restore();
   }
   if(brand>0){
     c.save();c.globalAlpha=brand;
@@ -219,7 +219,7 @@ function workflow(c:C,t:number,act:number,plates:Plates){
     pane(c,plates.get(plate),plate,x,y,w,h,t,u,plate==='pipeline'?0:tilt);
     if(plate==='pipeline'&&plates.has(plate)){
       // The print layout contains three columns by two rows with fixed insets.
-      const cell=Math.min(5,Math.floor(clamp((elapsed-.12)/2.52)*6));
+      const cell=Math.min(5,Math.floor(clamp((elapsed-.05)/2.52)*6));
       c.save();c.globalAlpha*=.93;
       box(c,x+w*(85+590*(cell%3))/1920,y+h*(196+350*Math.floor(cell/3))/1080,w*550/1920,h*308/1080,14,'#20cfb519','#e0a23a');
       c.restore();
@@ -232,14 +232,14 @@ function workflow(c:C,t:number,act:number,plates:Plates){
   c.restore();
   c.save();c.translate(copyX,0);c.globalAlpha=.88+.12*arrive;
   const top=plate==='pipeline'?183:248;
-  text(c,step,0,top,25,mint,600,452,mono);
+  text(c,/^0\d/.test(step)?'STEP '+step:step,0,top,25,mint,600,452,mono);
   line(c,0,top+33,422,top+33,'#76c7bd55');line(c,0,top+33,59,top+33,gold,3);
   text(c,label,0,top+111,47,white,600,454);
   const size=headline.length>8?59:headline.length>5?72:93;
   text(c,headline,0,top+218+15*(1-arrive),size,gold,600,450);
   const isPipeline=plate==='pipeline';
   lines.forEach((s,k)=>{
-    const alpha=ease((elapsed-.05-k*(isPipeline?.31:.12))/.41);
+    const alpha=ease((elapsed-.05-k*(isPipeline?.42:.12))/.41);
     const py=top+307+k*(isPipeline?49:60);
     c.globalAlpha=.48+.52*alpha;
     dot(c,6,py-10,4,alpha>.5?mint:'#759a9f');

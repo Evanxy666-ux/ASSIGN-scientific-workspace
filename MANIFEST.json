@@ -3315,8 +3315,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/showcase-scene.ts",
-      "bytes": 14209,
-      "sha256": "1b21b8ee950dfa3df407435617f2fd87c627325d7cec838e12ac7f2fa37b1856"
+      "bytes": 14239,
+      "sha256": "a8ae387ab845cddb9842ae30d57e50617aca06279bf4da713b240d2dbc1f1d16"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/showcase-score.json",
