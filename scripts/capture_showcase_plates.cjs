@@ -71,7 +71,16 @@ async function run(){
         return !all.some(s=>sensitive.test(s));
       });
       assert(safe,'SENSITIVE_FIELD_IN_VIEW');
-      const png=await (element?anchor:page).screenshot({type:'png',scale:'device',animations:'disabled',style});
+      // The print overlay is fixed in viewport coordinates. Scrolling an
+      // element screenshot can expose the underlying site during layout.
+      let png;
+      if(name==='table'){
+        await page.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));
+        await settle();
+        const clip=await anchor.boundingBox();
+        assert(clip.x===0&&clip.y===0&&clip.height<=1080);
+        png=await page.screenshot({type:'png',scale:'device',clip});
+      }else png=await (element?anchor:page).screenshot({type:'png',scale:'device',animations:'disabled',style});
       const width=png.readUInt32BE(16),height=png.readUInt32BE(20);
       if(!element)assert(width===3840&&height===2160);
       const filename=path.join(plateDir,name+'.png');
@@ -199,7 +208,7 @@ async function run(){
     const layout=await table.evaluate(el=>{
       const panel=document.createElement('div');
       panel.id='showcase-print-table';
-      panel.style.cssText='all:initial;position:fixed;z-index:2147483646;top:0;left:0;width:1200px;min-height:656px;box-sizing:border-box;background:white;color:#102d36;padding:24px 36px;display:flex;flex-direction:column;justify-content:space-between;gap:14px;font:18px/1.35 "Microsoft YaHei",sans-serif';
+      panel.style.cssText='all:initial;position:fixed;z-index:2147483646;top:0;left:0;width:1200px;min-height:656px;box-sizing:border-box;background:white;color:#102d36;padding:34px 36px;display:flex;flex-direction:column;justify-content:space-between;gap:14px;font:18px/1.35 "Microsoft YaHei",sans-serif';
       const title=document.createElement('div');
       title.textContent=el.caption.textContent;
       title.style.cssText='color:#12676a;font-size:26px;letter-spacing:1px;font-weight:700';
