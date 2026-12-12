@@ -17,6 +17,8 @@ test('single report library preserves immutable identity and checks each export'
   for(const name of ['chemistry-view','molecule-library','syncraft-result','discovery-workspace','science-workspace','binding-workspace'])
     assert.doesNotMatch(moduleText(name),/Generate and save report|Generate research report|<BindingOutputs|<ResearchReports/);
   const workspace=moduleText('science-workspace');
+  const roots=Array.from(workspace.matchAll(/<(?:ManuscriptReader|LegacyArchive) key=\{([^}]+)\}/g),m=>m[1]);
+  assert.equal(new Set(roots).size,2,'The library and legacy archive must have distinct sibling keys');
   assert.doesNotMatch(workspace,/intake&&<(?:MoleculeLibrary|BatchAdmet)/);
   assert.match(workspace,/open=\{!version\}[^>]+molecular-intake/);
 });

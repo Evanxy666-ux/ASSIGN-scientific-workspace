@@ -3250,8 +3250,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/science-workspace.tsx",
-      "bytes": 26786,
-      "sha256": "98a5b2833d2e95ee9192501d3eb566a00764c81764f02bb9eae54d463ce0962f"
+      "bytes": 26897,
+      "sha256": "8cdabb423d2356a1dfb8ffd15192f1c1da103a5651922e88f2bfa9e9b2032555"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/structure-view.tsx",
@@ -3310,8 +3310,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/workspace.tsx",
-      "bytes": 18616,
-      "sha256": "03b3f056f29f05a329d2fd6ebf095a46c6ab6544b18628f436ad76703e3adcce"
+      "bytes": 18419,
+      "sha256": "8c699e47990d93ada0101f44a16aa0260f5772745918ebe81911abae7a571de0"
     },
     {
       "path": "skill_agent_phase1_2/web/components/molecule-3d.tsx",
@@ -3470,8 +3470,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/tests/workflow-report.test.mjs",
-      "bytes": 1921,
-      "sha256": "2269208f364a41afa1d85047cdeb0b60f6135e9320818ad4fa5e0e8b5aa48212"
+      "bytes": 2135,
+      "sha256": "4fdc9238b8bfd83aa82ae372152d30ea7e4d79cf9128d81877958d468493c746"
     },
     {
       "path": "skill_agent_phase1_2/web/tsconfig.json",

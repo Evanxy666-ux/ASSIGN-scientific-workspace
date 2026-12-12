@@ -172,11 +172,11 @@ export default function Workspace({view}:{view:View}){
       <div className="actions"><button type="submit" className="primary" disabled={!name.trim()||!target.trim()}>{t('保存研究','Save study')}</button><button type="button" onClick={resetForm}>{t('取消','Cancel')}</button></div>
     </fieldset></form></section>:
     study?<section><div className="study-meta">{!index&&<><strong>{displayName}</strong> · </>}{t('靶点','Target')} <strong>{study.target_accession}</strong>{study.species&&' · '+study.species} · {t('创建于','Created')} {scopedDate(study.created_at,en)}{study.objective&&index&&<p>{study.objective}</p>}</div>
-      {(secondary[view]||view==='reports')&&<nav className="ux-secondary" aria-label={t('相关研究入口','Related study views')}>{view==='reports'&&<Link href={destination('binding-predictions',study.id,{bpTab:'outputs'})}>{t('结合预测 · 图件与已保存报告','Binding prediction · figures and saved reports')}</Link>}
+      {secondary[view]&&<nav className="ux-secondary" aria-label={t('相关研究入口','Related study views')}>
         {secondary[view]?.map(([key,zh,eng])=><Link key={key} href={destination(key,study.id)}>{t(zh,eng)}</Link>)}</nav>}
       {view==='research-agent'?<UnifiedAssistant key={study.id} study={study.id} en={en}/>:activity?guardScope(<Activity mode={view==='tasks'?'tasks':'history'} key={study.id} study={study.id} en={en} t={t}/>):
        external?guardScope(<section className="panel"><h2>{t('当前可用范围','Current availability')}</h2><p>{view==='replay'?t('已完成的外部预测可在结合预测工作台导入。','Import completed external predictions in Binding prediction.'):t('此 CPU 实例的外部计算授权和机构审核尚未配置。','External compute authorization and institutional review are unconfigured in this CPU instance.')}</p><Link href={destination(view==='approvals'?'system':view==='replay'?'binding-predictions':'evidence',study.id)}>{view==='approvals'?t('查看工具状态','View tool status'):view==='replay'?t('结合预测','Binding prediction'):t('查看科学证据','View scientific evidence')}</Link></section>):
-       <ScienceWorkspace key={study.id+view+scope} view={view} study={study.id} en={en} admetAvailable={caps.some(c=>c.id==='admet'&&c.status==='AVAILABLE')}/>}</section>:
+       <ScienceWorkspace key={study.id+view+(view==='reports'?'':scope)} view={view} study={study.id} en={en} admetAvailable={caps.some(c=>c.id==='admet'&&c.status==='AVAILABLE')}/>}</section>:
     <StudyDirectory studies={studies} t={t} en={en} view={view}/>}
   </Navigation>;
 }

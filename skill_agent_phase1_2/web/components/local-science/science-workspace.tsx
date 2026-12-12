@@ -168,10 +168,10 @@ export default function ScienceWorkspace({study,en,admetAvailable,view,children}
       <Link href={destination('constructs',study)}>{t('搜索公开结构','Search public structures')}</Link>
       <Link href={destination('candidates',study)}>{t('导入研究分子','Import study molecules')}</Link></nav>}
     {data.historical_assets&&historicalPage(data.historical_assets,view)&&<HistoricalEvidence data={data.historical_assets} view={view} study={study} t={t}/>}
-    {view==='binding-predictions'&&<BindingWorkspace key={base} base={base} study={study} t={t} en={en}/>}
-    {view==='literature'&&!pdb&&<DiscoveryWorkspace key={base} base={base} study={study} t={t}
+    {view==='binding-predictions'&&<BindingWorkspace key={'BindingWorkspace-'+base} base={base} study={study} t={t} en={en}/>}
+    {view==='literature'&&!pdb&&<DiscoveryWorkspace key={'DiscoveryWorkspace-'+base} base={base} study={study} t={t}
       initialTab={query.get('tab')||undefined} initialRef={query.get('reference')||undefined} initialSubject={query.get('derivative')||query.get('candidate')||query.get('parent')||undefined}/>}
-    {(structures||(view==='interactions'&&query.has('publicPose')))&&<PublicStructures key={base} base={base} study={study} t={t} contactsOnly={view==='interactions'}/>}
+    {(structures||(view==='interactions'&&query.has('publicPose')))&&<PublicStructures key={'PublicStructures-'+base} base={base} study={study} t={t} contactsOnly={view==='interactions'}/>}
     {view==='interactions'&&!query.has('publicPose')&&<Link href={destination('constructs',study)}>{t('公开结构与构建体','Public structures and constructs')}</Link>}
     {view==='interactions'&&!query.has('publicPose')&&<div className="hub-links"><SavedContactShortcut study={study} base={base} t={t}/><Link href={destination('binding-predictions',study,{bpTab:'residues'})}>{t('打开残基比较与 PLIP','Open residue comparisons and PLIP')} →</Link></div>}
     {notice&&<p role="status" className="notice">{notice}</p>}
@@ -182,7 +182,7 @@ export default function ScienceWorkspace({study,en,admetAvailable,view,children}
       {!!availableVersions.length&&<label>{t('筛选版本','Screening version')}<select aria-label={t('筛选版本','Screening version')} disabled={busy} value={version?.id||''} onChange={e=>scopeChoice(source!.id,e.target.value)}><option value="" disabled>{t('选择筛选版本','Choose a screening version')}</option>{availableVersions.map(v=><option key={v.id} value={v.id}>{v.threshold!=null?'Vina < '+v.threshold:t('全部记录','All records')} · {v.hit_count}/{v.row_count} · {v.id.slice(0,8)}</option>)}</select></label>}
     </div></details>}
     {scoped&&!intake&&!reports&&view!=='literature'&&view!=='interactions'&&!historicalPage(data.historical_assets,view)&&!version&&<p className="empty">{source&&availableVersions.length?t('请选择要审阅的筛选版本。','Choose a screening version to review.'):data.sources.length&&!source?t('请选择原始文件。','Choose a saved input.'):t('当前范围尚无筛选版本。','No screening version is available in this scope.')} <Link href={destination('candidates',study)}>{t('打开候选筛选','Open candidate screening')}</Link></p>}
-    {intake&&<details key={version?.id||'new'} open={!version} className="panel intake-summary" id="intake" data-testid="molecular-intake">
+    {intake&&<details key={'upload-'+(version?.id||'new')} open={!version} className="panel intake-summary" id="intake" data-testid="molecular-intake">
       <summary>{version?<>{t('已导入','Imported')} · {source?.filename} · {version.unique_count} {t('个合格分子','qualified molecules')} <strong>{t('重新上传 / 调整阈值','Upload again / adjust threshold')}</strong></>:t('导入与筛选','Import and screen')}</summary>
         <IntakeForm submit={submit} busy={busy} t={t}/>
                 {source&&<>        <details><summary>{t('原件校验值','Original file checksum')}</summary><code>{source.sha256}</code></details>
@@ -191,7 +191,7 @@ export default function ScienceWorkspace({study,en,admetAvailable,view,children}
         <label>{t('严格 Vina 阈值','Strict Vina threshold')} <span className="sub">Vina docking score &lt;</span><input type="number" step="any" value={threshold} onChange={e=>setThreshold(e.target.value)} placeholder={t('留空保留全部','Leave blank for all records')}/></label></>}
         <button className="primary" disabled={busy||(source.kind==='CSV'&&(!mapping.smiles||!mapping.mol_id||!!threshold.trim()&&!mapping.vina_docking_score))}>{t('运行身份 QC 并保存筛选','Run identity QC and save screening')}</button></form></>}
     </details>}
-    {reports&&<ManuscriptReader key={base} {...{base,en,t,study}}><ExperimentalNominationPanel {...{base,study,en,t}}/></ManuscriptReader>}
+    {reports&&<ManuscriptReader key={'ManuscriptReader-'+base} {...{base,en,t,study}}><ExperimentalNominationPanel {...{base,study,en,t}}/></ManuscriptReader>}
     {view==='syncraft'&&!compare&&version&&<SynCraft key={version.id} base={base} edits={aiEdits} version={version} selections={selections} derivatives={derivatives} admetResults={models} admetAvailable={admetAvailable} submit={submit} busy={busy} t={t} en={en}/>}
     {view==='literature'&&!pdb&&version&&<details className="panel"><summary>{t('历史筛选版本证据','Historical screening evidence')}</summary><LiteratureWorkspace key={version.id} base={base} study={study} version={version} edits={aiEdits} search={query} t={t}/></details>}
     {compare&&version&&<BatchAdmet key={'batch-'+version.id} base={base} version={version} results={models} available={admetAvailable} submit={submit} busy={busy} t={t}/>}
@@ -216,7 +216,7 @@ export default function ScienceWorkspace({study,en,admetAvailable,view,children}
       </ul></>:<p>{t('选择筛选版本后可查看其来源。','Select a screening version to inspect its evidence.')}</p>}</section>
       <section className="panel"><h2>{t('研究级结构证据','Study-level structural evidence')}</h2><p>{data.contacts.length} {t('项已登记的上传构象分析','registered uploaded-pose analyses')} · {data.contact_comparisons.length} {t('项比较','comparisons')}</p><Link href={destination('interactions',study)}>{t('查看结构、编号映射与原件','Review structures, numbering and source artifacts')}</Link></section>
       <section className="panel"><h2>{t('合成示例证据','Synthetic example evidence')}</h2>{data.demo?<><p><strong>{t('合成示例','Simulated example')} · {data.demo.provenance}</strong></p><dl className="metrics"><div><dt>Predicted IC50-like (nM)</dt><dd>{metric(data.demo.predicted_ic50_like_nm)}</dd></div><div><dt>Binder probability</dt><dd>{metric(data.demo.binder_probability)}</dd></div></dl><small>{t('示例与本研究的候选分子分开保存。','The example is stored separately from study candidates.')}</small></>:<button disabled={busy} onClick={()=>void submit('/demo',{},t('已登记合成示例。','Synthetic example registered.'))}>{t('载入有来源的合成示例','Load verified synthetic example')}</button>}</section></>}
-    {reports&&<LegacyArchive key={base} base={base} rows={data.reports} en={en} t={t}/>}
+    {reports&&<LegacyArchive key={'LegacyArchive-'+base} base={base} rows={data.reports} en={en} t={t}/>}
     {((view==='workflow'||evidence)&&!!data.failures?.length)&&<section className="panel"><details><summary>{t('研究级失败记录','Study-level failures')} ({data.failures.length})</summary>
       <ul>{data.failures.map((f,i)=><li key={i} data-testid="saved-operation-failure">{f.operation} · <code>{f.reason}</code><p>{guidedText(f.guidance,en)||fieldError(new ApiError(422,f.reason,undefined),en)}</p></li>)}</ul></details></section>}
   </div>;
