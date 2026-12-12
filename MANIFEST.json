@@ -475,8 +475,8 @@
     },
     {
       "path": "scripts/test_unified_navigation.py",
-      "bytes": 11927,
-      "sha256": "01997e42ed4188a6279eda1df99691bc8ad923c0ba442e2b82c0bd343949fa1a"
+      "bytes": 12091,
+      "sha256": "30d11af440f69a7f119f1cf4289e91d4f1b8574760ed20b1625d5519620bd1fd"
     },
     {
       "path": "scripts/unified-env.ps1",
@@ -795,8 +795,8 @@
     },
     {
       "path": "skill_agent_phase1_2/backend/cpu_manuscript_report.py",
-      "bytes": 47674,
-      "sha256": "dbbae6e8d73721925c9086ef67ee6c84e56d94dea579edd7bae9663a3864505f"
+      "bytes": 49951,
+      "sha256": "63f03bf345ff2edbae2c7c5bff42b9d842df006eab6e93cfbfd78e156a032e32"
     },
     {
       "path": "skill_agent_phase1_2/backend/cpu_molecule_library.py",
@@ -1110,8 +1110,8 @@
     },
     {
       "path": "skill_agent_phase1_2/backend/manuscript_figures.py",
-      "bytes": 17995,
-      "sha256": "236fcb1ca012ce518f27995e0bc368c81c8d8593c56615d55a11710a147b1333"
+      "bytes": 18175,
+      "sha256": "6147ff760f1a2faeb4d4b85f204705783e91634f484a2f6c9ae42048e8d93333"
     },
     {
       "path": "skill_agent_phase1_2/backend/migrations/0008_scientific_dag.sql",
@@ -2790,8 +2790,8 @@
     },
     {
       "path": "skill_agent_phase1_2/tests/test_v060_ux_and_nc_report.py",
-      "bytes": 8390,
-      "sha256": "867d39df0e8298256dad046726cc1a450ef3b0b2937c02adadd10cb961927435"
+      "bytes": 9360,
+      "sha256": "04f24c95407a05cb43afc845be1e26f2fb7a511e1626a124a1b7e8ed260d62c5"
     },
     {
       "path": "skill_agent_phase1_2/tests/unified_fixtures.py",
@@ -2885,8 +2885,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/app/local-science.css",
-      "bytes": 10658,
-      "sha256": "f193b48fb4e6e729ce072101e63114df287c17aac65728bb0662d5350db17211"
+      "bytes": 12495,
+      "sha256": "f947d5efd0cc8d4b88d7f0a0b7eeac55ad050225b975df9f4ec73f74e5cf5bec"
     },
     {
       "path": "skill_agent_phase1_2/web/app/nominations/page.tsx",
@@ -3250,8 +3250,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/science-workspace.tsx",
-      "bytes": 26897,
-      "sha256": "8cdabb423d2356a1dfb8ffd15192f1c1da103a5651922e88f2bfa9e9b2032555"
+      "bytes": 26956,
+      "sha256": "d596e0fceab30c37f49d0695803712ad3a96a0307b31bff8d1f9198a7309fa5f"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/structure-view.tsx",

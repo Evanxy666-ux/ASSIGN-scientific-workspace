@@ -151,6 +151,10 @@ export default function ScienceWorkspace({study,en,admetAvailable,view,children}
   const compare=view==='admet'||(view==='syncraft'&&query.get('section')==='properties');
   const structures=pdb||view==='constructs'||(view==='binding-predictions'&&query.get('bpTab')==='structure');
   const returns=data.fishing_returns.filter(r=>r.version_id===version?.id);
+  const scopePanel=scoped&&!!data.sources.length&&<details open={!version} className="panel scope-panel"><summary>{t('当前数据范围','Current data scope')}{version&&' · '+(source?.filename||'')+' · '+version.unique_count+' '+t('个合格身份','qualified identities')}</summary><div className="fields">
+      <label>{t('已保存文件','Saved input')}<select aria-label={t('已保存文件','Saved input')} disabled={busy} value={source?.id||''} onChange={e=>scopeChoice(e.target.value,'')}><option value="" disabled>{t('选择原始文件','Choose an input')}</option>{data.sources.map(s=><option value={s.id} key={s.id}>{s.filename} · {s.kind} · {s.id.slice(0,8)}</option>)}</select></label>
+      {!!availableVersions.length&&<label>{t('筛选版本','Screening version')}<select aria-label={t('筛选版本','Screening version')} disabled={busy} value={version?.id||''} onChange={e=>scopeChoice(source!.id,e.target.value)}><option value="" disabled>{t('选择筛选版本','Choose a screening version')}</option>{availableVersions.map(v=><option key={v.id} value={v.id}>{v.threshold!=null?'Vina < '+v.threshold:t('全部记录','All records')} · {v.hit_count}/{v.row_count} · {v.id.slice(0,8)}</option>)}</select></label>}
+    </div></details>;
   return <div className="science">
     {!reports&&<WorkflowGoal {...{study,view,base,t}} qualified={version?.unique_count} hits={version?.hit_count} rows={version?.row_count} parents={selections.length} derivatives={acceptedCount+derivatives.length} models={models.length} returns={returns.length}/>}
     {view==='literature'&&<nav className="workflow-tabs" data-testid="literature-tabs">
@@ -177,13 +181,11 @@ export default function ScienceWorkspace({study,en,admetAvailable,view,children}
     {notice&&<p role="status" className="notice">{notice}</p>}
     {error!=null&&<p role="alert" className="error">{fieldError(error,en)}</p>}
     {index&&<details className="panel"><summary>{t('候选筛选工作流','Candidate screening workflow')}</summary><p>{t('原始筛选文件','Screening inputs')} {data.sources.length} · {t('筛选版本','Screening versions')} {data.versions.length} · {t('母体选择','Parent selections')} {data.selections.length}</p><Workflow study={study} steps={steps} t={t}/></details>}
-    {scoped&&!!data.sources.length&&<details open={!version} className="panel scope-panel"><summary>{t('当前数据范围','Current data scope')}{version&&' · '+(source?.filename||'')+' · '+version.unique_count+' '+t('个合格身份','qualified identities')}</summary><div className="fields">
-      <label>{t('已保存文件','Saved input')}<select aria-label={t('已保存文件','Saved input')} disabled={busy} value={source?.id||''} onChange={e=>scopeChoice(e.target.value,'')}><option value="" disabled>{t('选择原始文件','Choose an input')}</option>{data.sources.map(s=><option value={s.id} key={s.id}>{s.filename} · {s.kind} · {s.id.slice(0,8)}</option>)}</select></label>
-      {!!availableVersions.length&&<label>{t('筛选版本','Screening version')}<select aria-label={t('筛选版本','Screening version')} disabled={busy} value={version?.id||''} onChange={e=>scopeChoice(source!.id,e.target.value)}><option value="" disabled>{t('选择筛选版本','Choose a screening version')}</option>{availableVersions.map(v=><option key={v.id} value={v.id}>{v.threshold!=null?'Vina < '+v.threshold:t('全部记录','All records')} · {v.hit_count}/{v.row_count} · {v.id.slice(0,8)}</option>)}</select></label>}
-    </div></details>}
+    {!intake&&scopePanel}
     {scoped&&!intake&&!reports&&view!=='literature'&&view!=='interactions'&&!historicalPage(data.historical_assets,view)&&!version&&<p className="empty">{source&&availableVersions.length?t('请选择要审阅的筛选版本。','Choose a screening version to review.'):data.sources.length&&!source?t('请选择原始文件。','Choose a saved input.'):t('当前范围尚无筛选版本。','No screening version is available in this scope.')} <Link href={destination('candidates',study)}>{t('打开候选筛选','Open candidate screening')}</Link></p>}
     {intake&&<details key={'upload-'+(version?.id||'new')} open={!version} className="panel intake-summary" id="intake" data-testid="molecular-intake">
       <summary>{version?<>{t('已导入','Imported')} · {source?.filename} · {version.unique_count} {t('个合格分子','qualified molecules')} <strong>{t('重新上传 / 调整阈值','Upload again / adjust threshold')}</strong></>:t('导入与筛选','Import and screen')}</summary>
+      {scopePanel}
         <IntakeForm submit={submit} busy={busy} t={t}/>
                 {source&&<>        <details><summary>{t('原件校验值','Original file checksum')}</summary><code>{source.sha256}</code></details>
         <form onSubmit={e=>{e.preventDefault();screen();}}><h3>{t('使用新阈值重新筛选已保存文件','Rescreen the saved file with a new threshold')}</h3>

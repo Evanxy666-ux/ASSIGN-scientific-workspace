@@ -160,3 +160,20 @@ def test_pdf_sections_and_a4():
     Image.new("RGB",(1400,960),"white").save(png,"PNG")
     data=manuscript_pdf(art,[(f"Figure {n}",png.getvalue()) for n in range(1,5)],"zh",sha(canonical(s)))
     assert data.startswith(b"%PDF-") and b"595.27" in data and b"841.88" in data
+
+
+@pytest.mark.parametrize("method",["NEW_PLIP","PLIP_CHEMICAL"])
+def test_registered_plip_lineage_and_xml(monkeypatch,method):
+    seen=set()
+    monkeypatch.setattr(report,"get_blob",lambda h:seen.add(h))
+    pose={"id":"p","label":"Pose","ligand_inchikey":"fixture"}
+    meta={"id":"analysis","method":method,"pose_id":"p"}
+    doc={"method":method,"pose_id":"p","artifacts":{"report.xml":"x","plip-evidence.json":"e"},
+         "contacts":[{"canonical_position":41,"interaction_type":"hydrogen_bond"}]}
+    if method=="NEW_PLIP":doc["xml_sha256"]="x"
+    originals=set()
+    result=report.registered_plip(meta,doc,pose,"j",originals)
+    assert result["total"]==1 and result["residues"]=={"hydrogen_bond":[41]}
+    assert originals=={"j","x","e"} and seen=={"x","e"}
+    assert report.registered_plip(meta,doc,dict(pose,id="foreign"),"j",set()) is None
+    with pytest.raises(HTTPException):report.registered_plip(meta,dict(doc,xml_sha256="changed"),pose,"j",set())

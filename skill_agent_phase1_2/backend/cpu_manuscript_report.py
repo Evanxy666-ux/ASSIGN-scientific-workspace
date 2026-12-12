@@ -42,6 +42,31 @@ def plip_summary(doc):
             "residues":{k:sorted(v) for k,v in residues.items()}}
 
 
+def registered_plip(rec,doc,pose,h,originals):
+    # The native worker seals NEW_PLIP. CPU analyses and pairwise views use PLIP_CHEMICAL.
+    if doc.get("method") not in {"PLIP_CHEMICAL","NEW_PLIP"} or not isinstance(doc.get("contacts"),list):
+        return None
+    if doc.get("pose_id")!=pose["id"] or rec.get("pose_id")!=pose["id"]:return None
+    if doc.get("full_inchikey") and pose.get("ligand_inchikey") and doc["full_inchikey"]!=pose["ligand_inchikey"]:
+        raise HTTPException(409,"PLIP_RESULT_SCOPE_MISMATCH")
+    if doc.get("processed_pose_proof_sha256"):
+        if rec.get("processed_pose_proof_sha256")!=doc["processed_pose_proof_sha256"]:
+            raise HTTPException(409,"PLIP_RESULT_SCOPE_MISMATCH")
+    elif doc.get("input_hashes") and doc["input_hashes"]!=pose.get("artifacts"):
+        raise HTTPException(409,"PLIP_RESULT_SCOPE_MISMATCH")
+    artifacts=doc.get("artifacts") or {}
+    xml=doc.get("xml_sha256") or artifacts.get("report.xml")
+    if xml and artifacts.get("report.xml",xml)!=xml:raise HTTPException(409,"PLIP_XML_DRIFT")
+    if not xml:return None
+    for digest in (xml,artifacts.get("plip-evidence.json"),artifacts.get("input.json")):
+        if digest:
+            get_blob(digest)
+            originals.add(digest)
+    originals.add(h)
+    return {**plip_summary(doc),"pose_id":pose["id"],"label":pose.get("label"),
+            "analysis_id":rec["id"],"json_sha256":h,"xml_sha256":xml}
+
+
 def snapshot(c,rid,nomination_id):
     study=lookup(c,rid)
     matrix=nominations.workspace(c,rid)
@@ -101,13 +126,8 @@ def snapshot(c,rid,nomination_id):
         pos=rec.get("pose_id")
         if pos not in formats or doc.get("pose_id",pos)!=pos or str(doc.get("research_id",rid))!=str(rid):continue
         if rec["method"]!="HEAVY_ATOM_DISTANCE":
-            if doc.get("method")!="PLIP_CHEMICAL" or "contacts" not in doc:continue
-            xml=doc.get("xml_sha256")
-            if xml:
-                get_blob(xml)
-                originals.add(xml)
-            plip.setdefault(pos,{**plip_summary(doc),"pose_id":pos,"label":formats[pos].get("label"),
-                                 "json_sha256":h,"xml_sha256":xml})
+            parsed=registered_plip(rec,doc,formats[pos],h,originals)
+            if parsed:plip.setdefault(pos,parsed)
             continue
         if any(a["pose_id"]==pos for a in rows):continue
         rows.append({"pose_id":pos,"label":formats[pos].get("label"),"states":{str(row["canonical_position"]):row["states"].get("4.0") for row in doc.get("rows",[])}})
@@ -116,9 +136,11 @@ def snapshot(c,rid,nomination_id):
         h=meta.get("artifact_hash") or meta.get("result_sha256")
         if not h:continue
         pair=json.loads(get_blob(h))
-        left,right=(meta.get(k) or pair.get(k) for k in ("left_pose","right_pose"))
+        left,right=(meta.get(k+"_pose") or (pair.get(k) or {}).get("pose_id") for k in ("left","right"))
         if left not in plip or right not in plip or pair.get("jaccard") is None:continue
-        if pair.get("status") not in (None,"COMPUTED","COMPARABLE"):continue
+        if pair.get("status")!="COMPUTED" or pair.get("method")!="PLIP_CHEMICAL":continue
+        if any((pair.get(k) or {}).get("analysis_id")!=plip[pos]["analysis_id"]
+               for k,pos in (("left",left),("right",right))):continue
         originals.add(h)
         plip_pairs.append({"left":left,"right":right,"jaccard":pair["jaccard"],"json_sha256":h})
     captures=records(c,rid,"M2_ALIGNMENT_FIGURE")
@@ -164,9 +186,12 @@ def snapshot(c,rid,nomination_id):
     first_handoffs={q["id"] for q in query if q.get("full_inchikey") in parent_keys}
     selected_fishing=next((r for r in qualified if r["handoff_id"] in first_handoffs),None) if parent_keys else next(iter(qualified),None)
     if nomination:originals.add(nomination["nomination_sha256"])
+    run_hashes={}
     for run in records(c,rid,"M2_PREDICTION_RUN"):
-        for h in run.get("artifacts",{}).values():
-            if isinstance(h,str) and re.fullmatch(r"[a-f0-9]{64}",h):originals.add(h)
+        for role,h in run.get("artifacts",{}).items():
+            if isinstance(h,str) and re.fullmatch(r"[a-f0-9]{64}",h):
+                originals.add(h)
+                run_hashes[h]=role
     sources={r["id"]:r for r in records(c,rid,"CPU_SOURCE")}
     selections=records(c,rid,"CPU_SELECTION")
     for screen, item in zip(screens,screening):
@@ -225,7 +250,7 @@ def snapshot(c,rid,nomination_id):
                 if str(msa.get("format","")).lower().strip(".")=="a3m":
                     prediction["msa_rows"]=sum(line.startswith(b">") for line in blob.splitlines())
                 originals.add(msa["msa_sha256"])
-    return {"schema":SCHEMA,"render_revision":3,"plip":plip,"plip_pairs":plip_pairs,"literature":literature,"experimental_references":experimental,"research_id":str(rid),"target":study["target_accession"],"species":study.get("species"),
+    return {"schema":SCHEMA,"render_revision":3,"plip":plip,"plip_pairs":plip_pairs,"prediction_packages":run_hashes,"literature":literature,"experimental_references":experimental,"research_id":str(rid),"target":study["target_accession"],"species":study.get("species"),
         "title":study.get("name") or study["target_accession"],"molecules":molecules,"screens":screening,"contacts":rows,
         "capture":capture,"capture_kind":capture_kind,"projection":projection,"queries":query,"fishing":returns,"figure_fishing":selected_fishing,
         "first_round_poses":sorted(focus),
@@ -254,6 +279,7 @@ def appendix(s):
         pred=m.get("prediction") or {}
         add(pred.get("msa_sha256"),"MSA",m["name"])
         add(pred.get("sequence_sha256"),"FASTA",m["name"])
+    for h,role in s.get("prediction_packages",{}).items():add(h,"Prediction",role)
     for j,v in enumerate(s.get("plip",{}).values(),1):
         for kind in ("json","xml"):add(v.get(kind+"_sha256"),"PLIP "+kind.upper(),"Pose "+str(j))
     for j,v in enumerate(s.get("plip_pairs",[]),1):add(v["json_sha256"],"PLIP Jaccard","Pair "+str(j))
@@ -345,6 +371,7 @@ def narrative(s,locale):
         first.append(t("与实验结构的 4.0 Å 接触 Jaccard","Experimental-reference 4.0 Å contact Jaccard")+
                      f" {v(co.get('reference_jaccard'))} (PDB {v(ref.get('pdb_entry'))}).")
     if not parents:first.append(absent+".")
+    assigned={m["id"] for parent in parents for m in s["molecules"] if m.get("parent_id")==parent["id"]}
     first.append(t("模型给出结构和 IC50-like 的预测值。缺失坐标在接触分析中记为未知。",
                    "The model predicts structures and IC50-like values. Missing coordinates remain unknown in contact analysis."))
     returned=s.get("figure_fishing") or {}
@@ -380,6 +407,15 @@ def narrative(s,locale):
                 av,dv=a.get("value"),d.get("value")
                 comparable=isinstance(av,(float,int)) and isinstance(dv,(float,int)) and a.get("units")==d.get("units")
                 edits.append(f"{endpoint} {v(av)} → {v(dv)} {d.get('units') or ''}"+(f" (Δ {v(dv-av)})." if comparable else "."))
+    for m in s["molecules"]:
+        if m["role"]=="DERIVATIVE" and m["id"] not in assigned:
+            pr=m.get("prediction") or {}
+            co=m.get("contacts",{}).get("HEAVY_ATOM_DISTANCE") or {}
+            edits.append(f"{m['name']} · Predicted IC50-like {v(pr.get('predicted_ic50_like_nm'))} nM, "
+                         f"4.0 Å Jaccard {v(co.get('reference_jaccard'))}.")
+    if not returned:
+        fishing=[t("尚无能够与所选母体对应的反钓回传记录。","No target-fishing return can be attributed to the selected parent.")]
+        if fixture:fishing.append("WORKFLOW_FIXTURE · "+MARK)
     named=[by_id[i]["name"] for i in chosen if i in by_id]
     selected=t("实验候选","Experimental nominees")+" — "+(", ".join(named) or absent)+". "
     selected+=t("优先验证候选","Primary experimental nominee")+" — "+v(by_id.get(nom.get("primary_lead_id"),{}).get("name"))+". "

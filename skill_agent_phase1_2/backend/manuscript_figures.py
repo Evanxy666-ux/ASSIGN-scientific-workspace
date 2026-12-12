@@ -121,8 +121,10 @@ def figure(s,n,locale,sid):
         out.extend([text(592,130,"Vina (kcal/mol)",16),text(898,488,"DrugCLIP score",17),rect(1026,115,15,15,COLORS[0]),
                     text(1048,129,t("初筛分子","Screened")),rect(1160,115,15,15,COLORS[1]),text(1182,129,t("母体","Parent"))])
         panel(out,24,546,1350,368,t("(c)   参考先导物与代表性入围分子","(c)   Literature leads and representative molecules"))
-        picks=[m for m in mols if m["role"]=="REFERENCE"][:2]+(parents+[m for m in mols if m["role"]=="CANDIDATE"])[:2]
-        for i,m in enumerate(picks):molcard(out,m,46+i*332,608,310,267)
+        shortlist=sorted((m for m in mols if m["role"]=="CANDIDATE"),
+                         key=lambda m:float(m["vina"]) if num(m.get("vina")) is not None else math.inf)
+        picks=([m for m in mols if m["role"]=="REFERENCE"][:2]+parents+shortlist)[:4]
+        for i,m in enumerate(picks):molcard(out,m,46+(4-len(picks))*166+i*332,608,310,267)
         if not picks:out.append(text(52,640,t("暂无登记结构","No structures registered")))
     elif n==2:
         panel(out,24,68,605,501,t("(a)   结合构象与配体邻域","(a)   Bound pose and ligand neighborhood"))
@@ -229,7 +231,7 @@ def figure(s,n,locale,sid):
         pairs = [(by_id[child.get("parent_id")], child) for child in children if child.get("parent_id") in by_id][:2]
         selected = []
         for i, (parent, child) in enumerate(pairs):
-            x = 48 + i*667
+            x = 48 + i*667 + (2-len(pairs))*333
             out.append(text(x+296,215,"→",29))
             molcard(out, {**parent, "edit_svg":child.get("parent_edit_svg")}, x, 108, 284, 239)
             molcard(out, child, x+341, 108, 284, 239)

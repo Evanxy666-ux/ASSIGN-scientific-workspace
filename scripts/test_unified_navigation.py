@@ -115,6 +115,8 @@ def audit(port, parent, journey_file):
                 name=path
                 nav(p,name,path)
                 if path == 'candidates':
+                    intake=p.get_by_test_id('molecular-intake')
+                    if intake.get_attribute('open') is None:intake.locator('summary').first.click()
                     scope=p.locator('.scope-panel')
                     if scope.get_attribute('open') is None:scope.locator('summary').click()
                     p.get_by_label('Screening version').select_option(version)

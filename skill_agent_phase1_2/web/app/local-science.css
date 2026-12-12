@@ -102,3 +102,27 @@
 .science .manuscript thead th{border-bottom:.6pt solid #102c31}
 .science .manuscript .provenance-drawer table{table-layout:fixed}
 .science .manuscript section{scroll-margin-top:130px}
+
+@media(min-width:1050px){
+ .ux-shell .research-main>main:has(.workflow-goal){padding-block-start:16px}
+ .ux-shell .research-page-heading:has(+.study-pipeline){margin:0 0 5px;padding:0}
+ .ux-shell .research-page-heading:has(+.study-pipeline)>div{display:flex;align-items:center;gap:20px}
+ .ux-shell .research-page-heading:has(+.study-pipeline) h1{font-size:1.32rem;line-height:1.35;margin:0}
+ .ux-shell .research-page-heading:has(+.study-pipeline) .back{margin:0;order:2;font-size:13px}
+ .ux-shell .study-meta:has(~.science .workflow-goal){font-size:12px;margin:5px 0 10px}
+ .ux-shell .science .panel.workflow-goal{margin:8px 0 10px;padding:14px 18px}
+ .ux-shell .science .panel.workflow-goal dl{margin:8px 0 0}
+ .ux-shell .science .panel.workflow-goal dl>div{display:flex;align-items:center;justify-content:space-between;padding:7px 12px}
+ .ux-shell .science details.intake-summary{margin:8px 0 12px}
+ .ux-shell .science .panel:has(>.candidate-split){padding:16px 18px;margin-block-start:0}
+ .ux-shell .science .panel:has(>.candidate-split)>h2{margin:0 0 10px}
+ .ux-shell .candidate-split .candidate-list thead th:last-child,.ux-shell .candidate-split .candidate-list tbody td:last-child{
+   position:sticky;right:0;box-shadow:-2px 0 4px #183f4514;background:#f5faf9;min-width:104px;max-width:130px}
+
+ .ux-shell .candidate-split .candidate-list tbody td:last-child button{white-space:normal;line-height:1.4;background:white}
+ .ux-shell .science .candidate-split .molecule{margin:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(130px,46%);gap:8px}
+ .ux-shell .candidate-split .molecule img.mol-image{height:144px;max-width:100%}
+ .ux-shell .science .candidate-split .metrics{margin:0;gap:4px}
+ .ux-shell .science .candidate-split .metrics>div{padding:5px 6px}
+ .ux-shell .science .candidate-split .metrics dd{font-size:1rem}
+}
