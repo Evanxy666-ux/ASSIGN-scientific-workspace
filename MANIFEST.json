@@ -335,13 +335,13 @@
     },
     {
       "path": "scripts/build_showcase_videos.py",
-      "bytes": 9142,
-      "sha256": "114fbf73f428976113ec918869e59cd2c0057fd42f8d07ad8fc2dfb4fae8dbfb"
+      "bytes": 9159,
+      "sha256": "c5e4f11cce8fdce9eb5acaf2fc5b5fd88f9d3a4568bb030fc9b5268888a8a80b"
     },
     {
       "path": "scripts/capture_showcase_plates.cjs",
-      "bytes": 16827,
-      "sha256": "3dc7fa9178bd31b7f118e2f879b80f12c19e1db1ff49f509e7719c99da30d1aa"
+      "bytes": 29649,
+      "sha256": "0092a3e0e48cc21bc0c7b247ea27fbcdb81326411b9461323729417baaa1889e"
     },
     {
       "path": "scripts/configure_cpu_role.sql",
@@ -400,8 +400,8 @@
     },
     {
       "path": "scripts/render_showcase_frames.cjs",
-      "bytes": 3692,
-      "sha256": "87e7584c1148c5a6aa7c1aaa24a0c153a9de2a52372056a524b32bcee6528de7"
+      "bytes": 3792,
+      "sha256": "23467f2ad8224bf676bc85ac353a7e286132701b279cf14476bc2b75a17f5da8"
     },
     {
       "path": "scripts/rollback-20770-to-m22.ps1",
@@ -1550,8 +1550,8 @@
     },
     {
       "path": "skill_agent_phase1_2/backend/showcase.py",
-      "bytes": 2881,
-      "sha256": "861652cd191ad104d49bf2eb18e7a0c402ec9d008b483a33733eb4cf8199e18a"
+      "bytes": 4502,
+      "sha256": "3098a75bce03262eaaece3cc961320e048e74246168597df04477a94ecc16142"
     },
     {
       "path": "skill_agent_phase1_2/backend/staging_recovery.py",
@@ -2820,8 +2820,8 @@
     },
     {
       "path": "skill_agent_phase1_2/tests/test_v070_showcase_video.py",
-      "bytes": 3297,
-      "sha256": "498f657aecc5b864110bf25dc2e10f6b475a02d366a9b310ff68dcf04646b748"
+      "bytes": 4335,
+      "sha256": "0a212852b50e5190278ff7d5110ec9f5e8db1face202f4a270a3f4ac567a6118"
     },
     {
       "path": "skill_agent_phase1_2/tests/unified_fixtures.py",
@@ -3210,8 +3210,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/fishing-view.tsx",
-      "bytes": 14239,
-      "sha256": "6100ae2e6c88a55e50d10a03ae6ff8ff39984953f5ffbf2fb59e09abce006bfb"
+      "bytes": 14427,
+      "sha256": "7b517b71f4f3c2afc2535d27a8d39af64d8f2bec32922e09959788b9df9ab6dd"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/historical-evidence.tsx",
@@ -3305,18 +3305,18 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/showcase-data.ts",
-      "bytes": 4731,
-      "sha256": "7b3d5a0a9b1a0d6550586b24c0e3dbca4979acd1d7355c1c1f613d1da5b63054"
+      "bytes": 6859,
+      "sha256": "8618b57b70d84135a039852807fac8120a72c0347801c93f50306bf0149e2fd6"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/showcase-pocket.ts",
-      "bytes": 7015,
-      "sha256": "2b4683c4c89185fbf0f4eaba7a2463e5c173e82a9a778c077c09b76def900ad7"
+      "bytes": 7029,
+      "sha256": "d14d244b18c3ed7acae6b9836c13b0a0b899358a8e82ccde4c19aaa6102a5839"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/showcase-scene.ts",
-      "bytes": 14831,
-      "sha256": "93bb3292498bad0c4d744bc8757342bbaf38c62d770dcb2f3fb40789cfb42587"
+      "bytes": 14209,
+      "sha256": "1b21b8ee950dfa3df407435617f2fd87c627325d7cec838e12ac7f2fa37b1856"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/showcase-score.json",
@@ -3325,8 +3325,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/showcase-theater.tsx",
-      "bytes": 7667,
-      "sha256": "90b6e016f6f45d82407fb891f541df1b78d7ebb14606110ce602b3ddac5b065f"
+      "bytes": 7787,
+      "sha256": "7813cc3554de7726d8604696325ea9f16f68ee3ea21dfb3770c9534f7b63b536"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/structure-view.tsx",
@@ -3540,8 +3540,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/tests/showcase-theater.test.mjs",
-      "bytes": 2372,
-      "sha256": "2cab5a009b4c49912f005e1f3793e863b7a49d346b2cf4f5505767e1e5470893"
+      "bytes": 3553,
+      "sha256": "f2f5d689c9d325cc65a9c55671ea7d63bce3a187c789bdac7f82f44782634982"
     },
     {
       "path": "skill_agent_phase1_2/web/tests/unified-local-site.test.mjs",

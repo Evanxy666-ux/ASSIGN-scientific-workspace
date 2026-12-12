@@ -3,17 +3,18 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {get} from './api-client';
-import {autoIntro,duration,INTRO_SEEN,LOCKED_ASSIGN_TITLE,Mode,plateNames,VIDEO_ROOT} from './showcase-data';
+import {autoIntro,duration,Facts,INTRO_SEEN,LOCKED_ASSIGN_TITLE,Mode,plateNames,VIDEO_ROOT} from './showcase-data';
 import {ShowcaseAudio} from './showcase-audio';
 import {drawShowcase,Plates} from './showcase-scene';
 
 declare global {
   interface Window { __ASSIGN_SHOWCASE_SEEK__?:(ms:number)=>number }
 }
-type Status={videos:Record<'full'|'intro'|'poster',boolean>;plates:string[]};
+type Status={videos:Record<'full'|'intro'|'poster',boolean>;plates:string[];facts?:Facts};
 const sec=(ms:number)=>Math.floor(ms/60000)+':'+String(Math.floor(ms/1000)%60).padStart(2,'0');
 
 async function loadPlates(status:Status,images:Plates){
+  images.facts=status.facts;
   const names=plateNames.filter(name=>status.plates.includes(name)&&!images.has(name));
   await Promise.all(names.map(async name=>{
     const image=new Image();
@@ -68,6 +69,7 @@ export function AssignShowcaseTheater({renderOnly=false,onClose}:{renderOnly?:bo
         await document.fonts.ready;
         if(!live||!canvas.current)return;
         canvas.current.dataset.plates=String(images.current.size);
+        canvas.current.dataset.measured=String(!!images.current.facts);
         window.__ASSIGN_SHOWCASE_SEEK__=value=>paint(Math.max(0,Math.min(duration(clip),value)));
         paint(0);
       }

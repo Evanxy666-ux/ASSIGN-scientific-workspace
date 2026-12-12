@@ -63,7 +63,7 @@ def capture(a, target):
     subprocess.run(["node", HERE / "capture_showcase_plates.cjs", a.mode, target, a.study, a.model_study or a.study],
                    check=True, timeout=720)
     doc = read(target / "capture.json")
-    check(doc["study"] == a.study and doc["mode"] == a.mode and len(doc["plates"]) == 22
+    check(doc["study"] == a.study and doc["mode"] == a.mode and len(doc["plates"]) == 21 and doc["facts"]
           and not doc["denied"], "Unverified capture")
     return doc
 

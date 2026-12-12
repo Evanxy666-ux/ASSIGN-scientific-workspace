@@ -1,8 +1,8 @@
-import {acts,actAt,shots,LOCKED_ASSIGN_TITLE,repo,validation} from './showcase-data';
+import {acts,actAt,shotAt,Facts,LOCKED_ASSIGN_TITLE,repo,validation} from './showcase-data';
 import {clamp,ease,mix,seed,dot,line,glow,pocketScene} from './showcase-pocket';
 
 type C=CanvasRenderingContext2D;
-export type Plates=Map<string,HTMLImageElement>;
+export type Plates=Map<string,HTMLImageElement> & {facts?:Facts};
 const {PI,sin,cos}=Math;
 const white='#f3fbf7',mint='#64ebd7',gold='#ffca76',muted='#adcdce';
 const ui='"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif',mono='"Consolas",monospace';
@@ -52,14 +52,19 @@ function emblem(c:C,x:number,y:number,r:number,t:number){
 function chrome(c:C,t:number,index:number){
   emblem(c,107,68,21,t);text(c,'A S S I G N',149,79,30,white,650);
   line(c,352,52,352,83,'#88c9cc66');text(c,'SCIENTIFIC WORKSPACE',382,76,21,muted,500,410,mono);
-  c.textAlign='right';text(c,'0'+(index+1)+'   /   07',1823,77,24,white,500,280,mono);c.textAlign='left';
+  c.textAlign='right';text(c,'0'+(index+1)+'   /   07',1823,80,33,white,700,280,mono);c.textAlign='left';
   for(let i=0;i<7;i++){
     const x=1292+i*53;
     line(c,x,69,x+38,69,i===index?gold:i<index?mint:'#558184',i===index?5:2);
   }
 }
 function caption(c:C,index:number,u:number){
-  const [,zh,en]=acts[index];c.save();
+  let [,zh,en]:readonly [number,string,string]=acts[index];
+  if(index===4&&typeof window!=='undefined'&&window.location.port==='46770'){
+    zh='靶点反钓定母体 · SynCraft 本地规则改构与性质对照';
+    en='Target-Fishing Hypotheses · Local Rule Editing & Property Comparison';
+  }
+  c.save();
   c.translate(0,13*(1-ease(u/.7)));
   line(c,96,874,96,970,gold,4);
   text(c,zh,125,912,44,white,600,1680);text(c,en,126,965,30,muted,400,1700);
@@ -97,12 +102,12 @@ function wordmark(c:C,x:number,y:number,size:number,t:number){
   }
 }
 function opening(c:C,t:number){
-  const brand=ease((t-8.75)/2.08);
+  const clear=ease((t-8)/1.28),brand=ease((t-9.55)/1.02);
   c.save();c.globalAlpha=.97-brand*.23;pocketScene(c,t);c.restore();
   const g=c.createLinearGradient(0,0,0,1080);
   g.addColorStop(0,'#05151dbe');g.addColorStop(.28,'#05151d00');g.addColorStop(.64,'#05151d00');g.addColorStop(.86,'#061620ef');g.addColorStop(1,'#07151d');
   c.fillStyle=g;c.fillRect(0,0,1920,1080);
-  c.save();c.globalAlpha=1-brand;
+  c.save();c.globalAlpha=1-clear;
   text(c,'01   /   MOLECULAR SPACE',96,177,21,mint,600,540,mono);
   text(c,'概念示意   /   CONCEPT VISUAL',96,216,19,muted);
   const r=181+230*(1-ease(t/7.5));
@@ -111,21 +116,27 @@ function opening(c:C,t:number){
   text(c,t<7.5?'LIGAND    /    APPROACH':'POCKET    /    CONTACT',1822,732,23,gold,600,520,mono);
   text(c,t<7.5?'配体接近结合口袋':'氢键  ·  疏水接触',1822,783,31,white);
   c.restore();
+  if(clear>0){
+    c.save();c.globalAlpha=clear;
+    const veil=c.createLinearGradient(1214,0,1404,0);
+    veil.addColorStop(0,'#071b24');veil.addColorStop(1,'#071b2400');
+    c.fillStyle=veil;c.fillRect(0,108,1420,725);c.restore();
+  }
   if(brand>0){
     c.save();c.globalAlpha=brand;
     const shade=c.createLinearGradient(0,0,1650,0);
     shade.addColorStop(0,'#061822');shade.addColorStop(.46,'#061822f0');shade.addColorStop(.84,'#06182230');shade.addColorStop(1,'#06182200');
     c.fillStyle=shade;c.fillRect(0,0,1920,1080);
     text(c,'M O L E C U L A R    D I S C O V E R Y',103,298,24,mint,500);
-    wordmark(c,76,505,196,t-9.15);
+    wordmark(c,76,505,196,t-9.55);
     line(c,101,557,1064,557,'#73b1b475');line(c,101,557,101+ease((t-10)/2)*204,557,gold,3);
     title(c,101,626,t-10.7,35);
     c.restore();
     const pulse=Math.exp(-(((t-11)/.47)**2));
     c.save();c.globalAlpha=pulse;glow(c,369,473,550,'#4ce5d152');c.restore();
   }
-  if(t>8.3&&t<11.2)for(let i=0;i<620;i++){
-    const u=ease((t-8.3-seed(i)*.7)/2.1);
+  if(t>8.1&&t<9.55)for(let i=0;i<620;i++){
+    const u=ease((t-8.1-seed(i)*.3)/1.14);
     c.globalAlpha=sin(u*PI);
     const a=i*2.4,r=230+seed(i+18)*559;
     const x=mix(1190+cos(a)*r,127+(i%6)*161+92*seed(i+91),u);
@@ -164,16 +175,13 @@ function pane(c:C,img:HTMLImageElement|undefined,name:string,x:number,y:number,w
   if(!img)fallback(c,name,x,y,w,h,t);
   else {
     const whole=name.startsWith('figure')||name==='pose'||name==='table';
-    const overview=['directory','pipeline','reference','design','prediction','fishing','table','screening'].includes(name);
-    const zoom=whole||overview?1:name==='cases'?1.73+.42*ease(u):1;
     const iw=img.naturalWidth,ih=img.naturalHeight;
-    const sw=Math.min(iw,ih*w/h)/zoom,sh=sw*h/w;
-    const sx=(iw-sw)*(name==='cases'?.34:.55+.28*ease(u)),sy=(ih-sh)*(name==='cases'?.08:.01+.15*ease(u));
+    const sw=iw,sh=ih,sx=0,sy=0;
     c.imageSmoothingEnabled=true;c.imageSmoothingQuality='high';
     if(whole){
-      c.fillStyle='#fff';c.fillRect(x,y-50,w,h+100);
-      const scale=Math.min(w/iw,h/ih)*.984*(name==='pose'?1+1.55*ease(u):1);
-      c.drawImage(img,x+(w-iw*scale)/2,y+(h-ih*scale)/2-(name==='pose'?h*.27*ease(u):0),iw*scale,ih*scale);
+      c.fillStyle=name==='pose'?'#102e37':'#fff';c.fillRect(x,y-50,w,h+100);
+      const scale=Math.min(w/iw,h/ih)*(name==='pose'?.88+.05*ease(u):.98);
+      c.drawImage(img,x+(w-iw*scale)/2,y+(h-ih*scale)/2,iw*scale,ih*scale);
     }else{
       const columns=Math.ceil(w/8);
       const sample=(q:number)=>q*(1-tilt*.5)/(1+tilt*.5-tilt*q);
@@ -190,9 +198,7 @@ function pane(c:C,img:HTMLImageElement|undefined,name:string,x:number,y:number,w
   c.fillStyle=shine;c.fillRect(x,y-100,w,h+200);c.restore();
 }
 function workflow(c:C,t:number,act:number,plates:Plates){
-  const current=shots.reduce((i,s,k)=>t>=s[0]?k:i,0),shot=shots[current];
-  const [start,plate,step,label,headline,lines]=shot;
-  const length=(shots[current+1]?.[0]??67)-start;
+  const {start,plate,step,label,headline,lines,length}=shotAt(t,plates.has(shotAt(t).plate)?plates.facts:undefined);
   const elapsed=t-start,u=elapsed/length,arrive=ease(elapsed/.53),leave=ease((elapsed-length+.32)/.32);
   const right=act===2||act===4;
   const imageX=right?89:612,copyX=right?1382:93;
@@ -203,37 +209,20 @@ function workflow(c:C,t:number,act:number,plates:Plates){
   const tilt=(right?1:-1)*(.075-.06*ease(u));
   glow(c,x+w*.5,y+h*.5,832,'#15dbce36');
   if(plate==='figure1'){
-    for(let k=0;k<4;k++){
-      const f=ease((elapsed-.15*k)/.62);
-      pane(c,plates.get('figure'+(k+1)),'figure'+(k+1),x+90+(k%2)*535,y+Math.floor(k/2)*349+(1-f)*80,501,322,t,u,0);
-    }
+    const figures=plates.facts?.figures??[1,2,3,4];
+    figures.forEach((number,k)=>{
+      const f=ease((elapsed-.15*k)/.62),key='figure'+number;
+      const offset=figures.length===3&&k===2?267:0;
+      pane(c,plates.get(key),key,x+90+(k%2)*535+offset,y+Math.floor(k/2)*349+(1-f)*48,501,322,t,u,0);
+    });
   }else {
-    if(plate==='library'||plate==='reports'){
-      for(const [i,name] of ['table','figure2'].entries()){
-        c.save();c.translate(x+w/2,y+h/2);c.rotate((i?1:-1)*.058*(1-ease(u)*.5));
-        pane(c,plates.get(name),name,-w/2,-h/2,w,h,t,u,0);c.restore();
-      }
-    }
-    pane(c,plates.get(plate),plate,x,y,w,h,t,u,tilt);
+    pane(c,plates.get(plate),plate,x,y,w,h,t,u,plate==='pipeline'?0:tilt);
     if(plate==='pipeline'&&plates.has(plate)){
-      const progress=clamp((elapsed-.12)/2.52);
-      const cell=Math.min(5,Math.floor(progress*6)),left=x+w*(.183+.132*cell);
-      const py=y+h*.087+(1-(.16+cell*.138)*2)*tilt*h*.4;
+      // The print layout contains three columns by two rows with fixed insets.
+      const cell=Math.min(5,Math.floor(clamp((elapsed-.12)/2.52)*6));
       c.save();c.globalAlpha*=.93;
-      box(c,left,py,w*.13,h*.071,6,'#20cfb523','#e0a23a');c.restore();
-    }
-    const detail=plate==='screening'?plates.get('molecule'):plate==='library'?plates.get('featured'):undefined;
-    if(detail){
-      const z=ease((elapsed-.18)/.6)*(1-leave);
-      const mol=plate==='screening';
-      const fw=w*(mol?.40:.83),fh=mol?286:Math.max(115,fw*detail.height/detail.width+42);
-      const px=x+w-fw-34,py=y+h-fh-39+(1-z)*38;
-      const scale=Math.min((fw-42)/detail.width,(fh-36)/detail.height);
-      c.save();c.globalAlpha*=z;
-      c.shadowColor='#04161c85';c.shadowBlur=38;c.shadowOffsetY=15;
-      box(c,px,py,fw,fh,14,'#ffffff','#147d83');c.shadowColor='transparent';
-      c.drawImage(detail,px+(fw-detail.width*scale)/2,py+(fh-detail.height*scale)/2,detail.width*scale,detail.height*scale);
-      line(c,px+16,py,px+fw*.27,py,gold,4);c.restore();
+      box(c,x+w*(85+590*(cell%3))/1920,y+h*(196+350*Math.floor(cell/3))/1080,w*550/1920,h*308/1080,14,'#20cfb519','#e0a23a');
+      c.restore();
     }
     const extent=(u-.08)*1.5;
     const p=Math.max(0,Math.min(1,extent));
@@ -293,14 +282,14 @@ function finale(c:C,t:number){
   c.restore();caption(c,6,elapsed);
 }
 export function drawShowcase(c:C,ms:number,plates:Plates){
-  const frame=Math.max(0,Math.min(4500,Math.round(ms*.06))),t=frame/60,act=actAt(t*1000);
+  const frame=Math.max(0,Math.min(4500,Math.round(ms*.06))),t=frame/60,act=t>=15&&t<67?shotAt(t).act:actAt(t*1000);
   c.save();c.setTransform(c.canvas.width/1920,0,0,c.canvas.height/1080,0,0);
   c.textAlign='left';c.textBaseline='alphabetic';c.globalAlpha=1;
   space(c,t,act===0||act===6);
   if(act===0)opening(c,t);else if(act===6)finale(c,t);else workflow(c,t,act,plates);
   chrome(c,t,act);
   if(act>=1&&act<=5&&typeof window!=='undefined'&&window.location.port==='46770'){
-    c.textAlign='right';text(c,'隔离演示  /  指标来自已签收案例',1822,1038,20,muted);c.textAlign='left';
+    c.textAlign='right';text(c,t>=28.5&&t<34||t>=37.7&&t<46?'隔离演示  /  结构研究样例':'隔离演示  /  筛选与报告样例',1822,1038,20,muted);c.textAlign='left';
   }
   const flash=Math.max(0,...acts.slice(1).map(([s])=>1-Math.abs(t-s)/.48));
   if(flash){c.globalAlpha=flash**2;glow(c,960,500,1240,'#77ffee52');}

@@ -1,4 +1,6 @@
 """Read-only, fixed-name local media. The owner session and origin checks run first."""
+import json
+import re
 from functools import lru_cache
 from hashlib import file_digest
 from pathlib import Path
@@ -12,7 +14,7 @@ FILES = {"intro": "ASSIGN_v0.7_Intro_15s_1080p60.mp4",
          "poster": "ASSIGN_v0.7_Poster_1080p.png"}
 PLATES = ("directory", "screening", "literature", "prediction", "fishing", "design", "reports",
           "pipeline", "cases", "reference", "wizard", "pose", "admet", "library", "table", "appendix",
-          "figure1", "figure2", "figure3", "figure4", "molecule", "featured")
+          "figure1", "figure2", "figure3", "figure4", "molecule")
 
 
 def media_directory(settings):
@@ -56,9 +58,41 @@ def router(root):
                             headers={"X-Content-SHA256": digest(path, version),
                                      "Cache-Control": "private, no-cache", "Accept-Ranges": "bytes"})
 
+    def captured_facts():
+        snapshot = available("capture.json")
+        if not snapshot or snapshot[1][0] > 65536:
+            return None
+        try:
+            doc = json.loads(snapshot[0].read_bytes())
+            for name in PLATES:
+                plate = available("plates/" + name + ".png")
+                if not plate or digest(*plate) != doc["plates"][name]["sha256"]:
+                    return None
+            f = doc["facts"]
+            # Export only numeric measurements and verified display identifiers.
+            out = {}
+            for key in ("parent", "child", "lead", "reference"):
+                if not re.fullmatch(r"(?:[0-9]{1,12}(?:-[A-Z]{1,3}[0-9]{1,4})?|PPTN|9J0[IB])", f[key]):
+                    return None
+                out[key] = f[key]
+            for key in ("ic50", "jaccard", "plip", "retention", "childPlip"):
+                if f[key] is not None and not re.fullmatch(r"[0-9]{1,8}(?:\.[0-9]{1,10})?", f[key]):
+                    return None
+                out[key] = f[key]
+            for key in ("rows", "unique", "endpoints", "columns", "appendix"):
+                if type(f[key]) is not int or not 0 < f[key] < 100000:
+                    return None
+                out[key] = f[key]
+            if f["figures"] not in ([1,3,4], [1,2,3,4]):
+                return None
+            return dict(out, figures=f["figures"], rule=f["rule"] is True,
+                        polished=f["polished"] is True and doc.get("fact_lock") == "PASSED")
+        except (OSError, ValueError, TypeError, KeyError):
+            return None
+
     @api.get("/status")
     def status():
-        return {"videos": {k: bool(available(v)) for k, v in FILES.items()},
+        return {"facts": captured_facts(), "videos": {k: bool(available(v)) for k, v in FILES.items()},
                 "plates": [name for name in PLATES if available("plates/" + name + ".png")]}
 
     @api.api_route("/video/{kind}", methods=["GET", "HEAD"])

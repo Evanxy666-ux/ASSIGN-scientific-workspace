@@ -74,3 +74,23 @@ def test_isolation(tmp_path):
     target.write_bytes(b"fixture")
     (tmp_path/FILES["intro"]).hardlink_to(target)
     assert client(tmp_path).get("video/intro").status_code == 404
+
+
+def test_plate_bound_measurements(tmp_path):
+    import json
+    from skill_agent_phase1_2.backend.showcase import PLATES
+    c = client(tmp_path)
+    assert c.get("status").json()["facts"] is None
+    (tmp_path/"plates").mkdir()
+    doc = dict(plates={}, facts=dict(parent="89380218", child="89380218-R1", lead="PPTN", reference="9J0B",
+        rows=14, unique=13, endpoints=41, columns=18, appendix=44, ic50="270.1", jaccard="0.53571", plip="16",
+        retention=None, childPlip=None, polished=True, rule=True, figures=[1,3,4], other="untrusted"))
+    for name in PLATES:
+        data = name.encode()
+        (tmp_path/"plates"/(name+".png")).write_bytes(data)
+        doc["plates"][name] = dict(sha256=sha256(data).hexdigest())
+    (tmp_path/"capture.json").write_text(json.dumps(doc))
+    facts = c.get("status").json()["facts"]
+    assert facts["plip"] == "16" and "other" not in facts and not facts["polished"]
+    (tmp_path/"plates/pose.png").write_bytes(b"another snapshot")
+    assert c.get("status").json()["facts"] is None

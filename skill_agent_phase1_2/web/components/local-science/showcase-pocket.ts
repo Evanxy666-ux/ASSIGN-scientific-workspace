@@ -52,10 +52,10 @@ const ribbons=Array.from({length:7},(_,n)=>Array.from({length:193},(_,i)=>{
   return {l:helix(n,u,-1),r:helix(n,u,1),theta:angle,n};
 }));
 export function pocketScene(c:C,t:number){
-  const lock=ease((t-2.55)/4.95),reveal=ease((t-8.65)/2.4);
+  const lock=ease((t-2.55)/4.95),reveal=ease((t-8.1)/1.4);
   const yaw=-.54+.62*ease(t/9)+.12*sin(t*.61),pitch=.52-.43*ease(t/8)+.12*cos(t*.69);
-  const roll=-.37+t*.069,zoom=(1.04+.26*sin(t*.36)-.14*ease(t/5))*(1+.08*ease((t-7.2)/1.2));
-  const x0=988-93*ease(t/8)+410*reveal,y0=493+47*reveal;
+  const roll=-.37+t*.069,zoom=(1.04+.26*sin(t*.36)-.14*ease(t/5))*(1+.08*ease((t-7.2)/1.2))*(1-.28*reveal);
+  const x0=988-93*ease(t/8)+680*reveal,y0=493+47*reveal;
   const project=([x,y,z]:Vec):Point=>{
     const a=x*cos(yaw)-z*sin(yaw),b=z*cos(yaw)+x*sin(yaw);
     const d=y*cos(pitch)-b*sin(pitch),depth=y*sin(pitch)+b*cos(pitch),k=zoom*1510/(1510-depth);

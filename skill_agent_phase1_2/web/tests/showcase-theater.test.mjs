@@ -11,8 +11,8 @@ test('preserves the source title and scientific scope',()=>{
   assert.equal(data.LOCKED_ASSIGN_TITLE,'ASSIGN: Agent-aSsisted, Structure-Informed and reference-Guided computational screeNing of small molecules');
   const script=read('data.ts')+read('scene.ts')+theater;
   assert.doesNotMatch(script,/validated inhibitor|confirmed binder|confirmed off-target toxicity|实验证实|已验证抑制剂|实测活性|确认结合|确认脱靶毒性/i);
-  for(const str of ['预测 IC50-like: 293.9 nM','Predicted IC50-like','WORKFLOW_FIXTURE','Target Hypotheses Only','Pending Experimental Validation','0.5517','88.89%'])assert(script.includes(str));
-  assert.equal(new Set(data.plateNames).size,22);
+  for(const str of ['预测 IC50-like: ','WORKFLOW_FIXTURE','Target Hypotheses Only','Pending Experimental Validation'])assert(script.includes(str));
+  assert.equal(new Set(data.plateNames).size,21);
   assert(theater.includes('data-testid="showcase-title">{LOCKED_ASSIGN_TITLE}'));
 });
 test('home only, respects reduced motion, no replay after skip',()=>{
@@ -34,4 +34,18 @@ test('frame sequence and seven act boundaries',()=>{
   assert.equal(data.duration('intro15')*.06,900);
   assert.equal(data.duration('full75')*.06,4500);
   for(let frame=0;frame<4500;frame++)assert.equal(Math.round((frame*1000/60)*.06),frame);
+});
+
+test('isolated and signed callouts cannot switch or invent facts',()=>{
+  const local={parent:'89380218',child:'89380218-R1',ic50:'270.1',jaccard:'0.53571',reference:'9J0B',plip:'16',
+    polished:false,rule:true,retention:null,childPlip:null,figures:[1,3,4],endpoints:41,columns:18,appendix:44};
+  const real={...local,child:'89380218-SC1',ic50:'293.9',jaccard:'0.5517',reference:'9J0I',plip:'15',
+    polished:true,rule:false,retention:'88.89',childPlip:'14',figures:[1,2,3,4],appendix:110};
+  const captions=f=>[32,38,43,50,53,57,60,62,64,66].map(t=>{const s=data.shotAt(t,f);return [s.headline,...s.lines].join(' ');}).join(' ');
+  for(const key of ['270.1 nM','16   PLIP','0.53571','9J0B','89380218-R1','44 行','图 1 · 3 · 4'])assert(captions(local).includes(key));
+  for(const key of ['预测 IC50-like: 293.9 nM','0.5517','9J0I','15   PLIP','89380218-SC1','88.89%','14 项 PLIP','DeepSeek','fact_lock = PASSED','110 行']){
+    assert(!captions(local).includes(key)&&!captions().includes(key));assert(captions(real).includes(key));
+  }
+  assert(!data.shotAt(38,real).lines.includes('Predicted IC50-like'));
+  for(let frame=900;frame<4020;frame++)assert.equal(data.shotAt(frame/60).act,data.actAt(frame*1000/60));
 });
