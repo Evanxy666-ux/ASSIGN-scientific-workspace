@@ -315,10 +315,20 @@ def router(db,mutate):
             def total(*names):
                 return sum(kinds.get(name, 0) for name in names)
             assistants = conn.execute("SELECT count(*) AS n FROM assistant_run WHERE study_id=%s AND status='COMPLETE'", (rid,)).fetchone()["n"]
-            return {"research_id": str(rid), "screenings": total("CPU_SCREEN"), "parents": total("CPU_SELECTION"),
+            manuscript = total("CPU_MANUSCRIPT_REPORT")
+            reports = manuscript + total("CPU_REPORT", "CPU_DISCOVERY_REPORT", "M2_OUTPUT_SNAPSHOT")
+            steps = {
+                "screening": total("CPU_SCREEN"),
+                "references": total("CPU_REFERENCE_SEARCH", "CPU_REFERENCE_EVIDENCE", "CPU_PUBLIC_STRUCTURE"),
+                "binding": total("M2_PREDICTION_RUN", "M2_CONTACT_RESULT", "CPU_POSE_METHOD_RESULT"),
+                "fishing": total("CPU_FISHING_RETURN", "CPU_SELECTION"),
+                "design": total("CPU_EDIT", "CPU_AI_EDIT", "CPU_ADMET_RESULT"),
+                "reports": reports,
+            }
+            return {"research_id": str(rid), "steps": steps, "screenings": total("CPU_SCREEN"), "parents": total("CPU_SELECTION"),
                     "properties": total("CPU_ADMET_RESULT", "CPU_EDIT", "CPU_AI_EDIT", "CPU_FISHING_RETURN"),
                     "structures": total("CPU_CONTACTS", "M2_PREDICTION_RUN", "M2_CONTACT_RESULT", "CPU_POSE_METHOD_RESULT"),
-                    "reports": assistants + total("CPU_REPORT", "CPU_DISCOVERY_REPORT", "M2_OUTPUT_SNAPSHOT")}
+                    "reports": assistants + reports}
 
     @api.get("/overview")
     def study_overview(rid: UUID):

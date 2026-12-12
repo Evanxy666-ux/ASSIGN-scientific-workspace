@@ -12,7 +12,7 @@ def report_pdf(title, note, tables, locale, sid, figures=None, *, snapshot_foote
     from reportlab.pdfbase import pdfmetrics
     from reportlab.pdfbase.ttfonts import TTFont
     from reportlab.pdfgen.canvas import Canvas
-    from reportlab.platypus import Image, KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table
+    from reportlab.platypus import Image, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table
     from reportlab.lib import colors
     font='Helvetica'
     path=Path(os.environ.get('ASSIGN_REPORT_CJK_FONT',str(Path(os.environ.get('WINDIR','C:/Windows'))/'Fonts'/'Deng.ttf')))
@@ -61,7 +61,7 @@ def manuscript_pdf(article,figures,locale,sid):
     from reportlab.pdfbase import pdfmetrics
     from reportlab.pdfbase.ttfonts import TTFont
     from reportlab.pdfgen.canvas import Canvas
-    from reportlab.platypus import Image, KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table
+    from reportlab.platypus import Image, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table
     from reportlab.lib.enums import TA_JUSTIFY
     out=io.BytesIO()
     font='ASSIGNReportCJK'
@@ -74,20 +74,38 @@ def manuscript_pdf(article,figures,locale,sid):
     head=ParagraphStyle('manuscript-heading',parent=style,fontSize=16,leading=22,spaceBefore=9,textColor=colors.HexColor('#174d57'))
     tiny=ParagraphStyle('manuscript-table',parent=style,fontSize=7,leading=10,spaceAfter=0)
     para=lambda v,st=style:Paragraph(html.escape(str(v)),st)
-    story=[para(article['title'],title),para(('Abstract' if locale=='en' else '摘要'),head),para(article['abstract'])]
+    en=locale=="en"
+    head.keepWithNext=True
+    tiny.alignment=0
+    def grid(data,widths):
+        rows=[[para(v,tiny) for v in row] for row in data]
+        table=Table(rows,colWidths=widths,repeatRows=1,splitByRow=1)
+        table.setStyle([('VALIGN',(0,0),(-1,-1),'MIDDLE'),('LINEABOVE',(0,0),(-1,0),1.2,colors.black),
+                        ('LINEBELOW',(0,0),(-1,0),.6,colors.black),('LINEBELOW',(0,-1),(-1,-1),1.2,colors.black),
+                        ('LEFTPADDING',(0,0),(-1,-1),3),('RIGHTPADDING',(0,0),(-1,-1),3)])
+        story.extend([table,Spacer(1,10)])
+    story=[para('ASSIGN   /   RESEARCH ARTICLE',tiny),Spacer(1,9),para(article['title'],title),
+           para('Abstract' if en else '摘要',head),para(article['abstract'])]
+    box=ParagraphStyle('highlights',parent=style,backColor=colors.HexColor('#edf4f2'),borderPadding=8,alignment=0)
+    story.extend([Spacer(1,6),Paragraph(('<b>Highlights</b>' if en else '研究亮点')+'<br/>'+
+                  '<br/>'.join('• '+html.escape(v) for v in article.get('highlights',[])),box),Spacer(1,7)])
     for i,section in enumerate(article['sections'],1):
-        story.extend([para(f"{i}. {section['title']}",head),para(section['text'])])
-    for caption,png in figures:
-        story.extend([PageBreak(),KeepTogether([Image(io.BytesIO(png),width=515,height=359.5),Spacer(1,9),para(caption),para(article['boundary'],tiny)])])
-    story.extend([PageBreak(),para('Table 1. '+('Experimental candidate nominations and controls' if locale=='en' else '实验候选提名与对照'),head)])
-    columns=article['table']['columns']; data=article['table']['rows']
-    for indices in ([0,1,2,3,4,5,6,7],[0,8,9,10,11,12,13,14,15,16]):
-        cells=[[para(row[i],tiny) for i in indices] for row in [columns,*data]]
-        widths=[80,95,72,45,45,61,56,61] if len(indices)==8 else [77]+[48.5]*9
-        tbl=Table(cells,colWidths=widths,repeatRows=1,splitByRow=1)
-        tbl.setStyle([('VALIGN',(0,0),(-1,-1),'TOP'),('BACKGROUND',(0,0),(-1,0),colors.HexColor('#dceae7')),
-                      ('LINEBELOW',(0,0),(-1,0),.8,colors.HexColor('#32676b')),('ROWBACKGROUNDS',(0,1),(-1,-1),[colors.white,colors.HexColor('#f3f6f5')])])
-        story.extend([tbl,Spacer(1,20)])
+        story.append(para(f"{i}. {section['title']}",head))
+        story.extend(para(v) for v in section.get('paragraphs',[section['text']]))
+        if 2<=i<=5:
+            caption,png=figures[i-2]
+            story.append(KeepTogether([Image(io.BytesIO(png),width=505,height=505*960/1400),
+                                       Spacer(1,6),para(caption)]))
+        if i==5:
+            story.append(para('Table 1. Experimental priorities and controls' if en else '表 1 · 实验提名与对照',head))
+            data=[article['table']['columns'],*article['table']['rows']]
+            for start in range(1,len(data[0]),8):
+                block=[[row[0],*row[start:start+8]] for row in data]
+                count=len(block[0])-1
+                grid(block,[85]+[425/count]*count)
+    story.extend([para(article['boundary']),para('Appendix Table S1. Provenance' if en else '附录表 S1 · 数据溯源清单',head)])
+    grid([['Name','Type','SHA-256'] if en else ['名称','类型','SHA-256'],
+          *[[r['name'],r['type'],r['sha256']] for r in article.get('provenance_appendix',[])]],[83,76,351])
     class Numbered(Canvas):
         def __init__(self,*args,**kwargs):
             super().__init__(*args,**{**kwargs,'invariant':1});self.frames=[]
@@ -98,7 +116,7 @@ def manuscript_pdf(article,figures,locale,sid):
             for frame in self.frames:
                 self.__dict__.update(frame)
                 self.setFont(font,8);self.drawString(36,A4[1]-26,article['title'][:65])
-                self.setFont(font,7);self.drawString(36,24,"Snapshot SHA-256 "+sid)
+                self.setFont(font,7);self.drawString(36,24,"Snapshot SHA-256 "+sid[:12])
                 self.drawRightString(A4[0]-36,24,f"{self._pageNumber} / {total}")
                 super().showPage()
             super().save()

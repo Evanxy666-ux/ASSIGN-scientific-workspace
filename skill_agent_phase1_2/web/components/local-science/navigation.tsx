@@ -33,6 +33,18 @@ const routes={
   'historical-record':['历史记录','Historical record','report']
 } as const;
 export type View=keyof typeof routes;
+export const workflow=[
+  ['candidates','筛选入库','Screening & Intake','screening'],
+  ['literature','文献与参考结构','Literature & Reference','references'],
+  ['binding-predictions','结合预测与口袋分析','Binding & Pocket Analysis','binding'],
+  ['target-fishing','靶点反钓与定母体','Target Fishing & Parent Lock','fishing'],
+  ['syncraft','SynCraft 改构与 ADMET','SynCraft & ADMET','design'],
+  ['reports','实验提名与科研报告','Nomination & Report Center','reports']
+] as const;
+export function workflowView(view:View):View{
+  const aliases:Partial<Record<View,View>>={nominations:'candidates',constructs:'literature',interactions:'binding-predictions',admet:'syncraft'};
+  return aliases[view]??view;
+}
 export function label(view:View,t:Translate){return t(routes[view][0],routes[view][1]);}
 export function currentContext(){
   const {search,pathname}=window.location;
@@ -88,13 +100,11 @@ export function Navigation({view,study,resolvingStudy=false,t,en,onLanguage,stud
   const router=useRouter();
   type Entry=[View,string,string];
   const groups:{title:string;items:Entry[]}[]=study?[
-    {title:t('研究总览','Overview'),items:[['overview','研究主页','Study home'],['research-agent','研究助手','Research assistant']]},
-    {title:t('分子设计与性质','Design & properties'),items:[['candidates','候选筛选与母体','Candidates & parents'],['syncraft','SynCraft 化学编辑','SynCraft editing'],['admet','ADMET 性质','ADMET properties'],['target-fishing','靶点反钓','Target fishing']]},
-    {title:t('结构与结合预测','Structure & binding'),items:[['binding-predictions','结合预测与构建体','Prediction & constructs'],['interactions','结构接触分析','Structure contacts']]},
-    {title:t('报告与证据档案','Reports & evidence'),items:[['reports','图件与科研报告','Figures & reports'],['evidence','证据与运行档案','Evidence & activity']]}
+    {title:t('科研主流程','Research Workflow'),items:workflow.map(([route,zh,eng],i)=>[route,'①②③④⑤⑥'[i]+' '+zh,(i+1)+'. '+eng] as Entry)},
+    {title:t('研究总览与辅助','Overview & Utilities'),items:[['overview','研究总览','Study Overview'],['research-agent','研究助手','Research Assistant'],['evidence','数据溯源与运行档案','Provenance & Audit Log']]}
   ]:[{title:'',items:[['overview','全部研究','All studies'],['cases','科研案例库','Case library'],['system','本机科学工具','Local tools']]}];
-  const parents:Partial<Record<View,View>>={research:'overview',workflow:'overview',nominations:'candidates',constructs:'binding-predictions',tasks:'evidence',history:'evidence',literature:'evidence',approvals:'evidence',replay:'binding-predictions'};
-  const active=parents[view]||view;
+  const parents:Partial<Record<View,View>>={research:'overview',workflow:'overview',tasks:'evidence',history:'evidence',approvals:'evidence',replay:'binding-predictions'};
+  const active=parents[view]||workflowView(view);
   const heading=groups.flatMap(g=>g.items).find(([key])=>key===view);
   return <div className="research-shell ux-shell"><a href="#main" className="skip-link">{t('跳到内容','Skip to content')}</a>
     {open&&<button className="research-scrim" aria-label={t('关闭菜单','Close navigation')} onClick={()=>{setOpen(false);menu.current?.focus();}}/>}

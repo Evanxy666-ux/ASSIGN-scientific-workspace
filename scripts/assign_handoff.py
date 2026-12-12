@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 
 
-DEFAULT_STATE = Path("D:/ASSIGN/qa/v050-p2y14r-full-journey-handoff/handoff_state.json")
+DEFAULT_STATE = Path("D:/ASSIGN/qa/v060-ux-and-nc-report-handoff/handoff_state.json")
 
 
 def handoff_path(default=DEFAULT_STATE, explicit=None):

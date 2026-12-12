@@ -35,7 +35,7 @@ function Structure({base,id,t}:{base:string;id:string;t:Translate}) {
   if(!id)return null;
   return <figure>{data?.svg&&<img alt={data.name} src={encodedSvg(data.svg)} width={270} height={188}/>}
     <figcaption>{data?.name} {data?.grade && '· '+data.grade}</figcaption>
-    {data?.identity?.full_inchikey&&<details><summary>{t('化学身份','Chemical identity')}</summary>
+    {data?.identity?.full_inchikey&&<details className="provenance-drawer"><summary>{t('数据溯源与校验哈希（点击展开）','Provenance and checksums')}</summary>
       <p>{data.identity.full_inchikey}</p><code>{data.identity.canonical_isomeric_smiles}</code>
       {!!data.identity.unspecified_stereo?.length&&<p>{t('未指定立体位点','Unspecified stereo sites')} · {data.identity.unspecified_stereo.map(x=>x.type+' '+x.center).join(', ')}</p>}
       {!!data.descriptors&&<table><tbody>{Object.entries(data.descriptors).map(([k,v])=><tr key={k}><th>{k}</th><td>{decimal(v)}</td></tr>)}</tbody></table>}</details>}
@@ -48,7 +48,7 @@ function Library({base,t,initialSubject,initialReference,referenceObjective,refe
   const [error,setError]=useState(''),[busy,setBusy]=useState(false),lock=useRef(false),[note,setNote]=useState('');
   const [selected,setSelected]=useState(''),[left,setLeft]=useState(''),[right,setRight]=useState('');
   const [batch,setBatch]=useState(false),[groupA,setGroupA]=useState<string[]>([]),[groupB,setGroupB]=useState<string[]>([]);
-  const [view,setView]=useState<FigureView>('structures'),[report,setReport]=useState('');
+  const [view,setView]=useState<FigureView>('structures');
   const [method,setMethod]=useState('CHIRAL'),[result,setResult]=useState<Result|null>(null),[detail,setDetail]=useState<Pair|null>(null);
   const [mode,setMode]=useState<'import'|'compare'>(initialSubject||initialReference?'compare':'import');
   const molecules=useRecord<{items:Entry[]}>(base+'/molecules',revision);
@@ -66,15 +66,15 @@ function Library({base,t,initialSubject,initialReference,referenceObjective,refe
   const chosen=batch?[...groupA,...groupB]:[l,r].filter(Boolean);
   const restricted=Array.from(new Set(chosen.filter(id=>!items.find(i=>i.id===id)?.comparison_methods?.includes(method))));
   const current=items.find(i=>i.id===selectedId);
-  function clear(){setResult(null);setDetail(null);setReport('');setView('structures');}
-  function chooseDetail(p:Pair){setDetail(p);setReport('');setView('structures');}
+  function clear(){setResult(null);setDetail(null);setView('structures');}
+  function chooseDetail(p:Pair){setDetail(p);setView('structures');}
   function restorePair(p:Pair){
     setBatch(false);setMethod(p.method.includes('CONNECTIVITY')?'CONNECTIVITY':'CHIRAL');
     setLeft(p.left_id);setRight(p.right_id);setResult({left:[p.left_id],right:[p.right_id],method:p.method,rows:[p]});chooseDetail(p);
   }
   function restoreMatrix(b:Result){
     setBatch(true);setMethod(b.method.includes('CONNECTIVITY')?'CONNECTIVITY':'CHIRAL');
-    setGroupA(b.left);setGroupB(b.right);setResult(b);setReport('');setView('structures');setDetail(b.rows[0]||null);
+    setGroupA(b.left);setGroupB(b.right);setResult(b);setView('structures');setDetail(b.rows[0]||null);
   }
   async function run(action:()=>Promise<void>){
     if(lock.current)return;
@@ -94,7 +94,7 @@ function Library({base,t,initialSubject,initialReference,referenceObjective,refe
     if(restricted.length)return;
     const data=batch?await post<Result>(base+'/molecular-comparisons/batches',{left:groupA,right:groupB,method},crypto.randomUUID()):
       await post<Result>(base+'/molecular-comparisons',{left:l,right:r,method},crypto.randomUUID());
-    setReport('');setView('structures');setResult(data);setDetail(data.rows[0]||null);
+    setView('structures');setResult(data);setDetail(data.rows[0]||null);
   });}
   function recover(){return run(async()=>{
     if(!current?.recovery_source)return;
@@ -142,9 +142,6 @@ function Library({base,t,initialSubject,initialReference,referenceObjective,refe
           {[t('结构','Structures'),t('骨架','Scaffolds'),t('性质','Properties'),t('右减左','Differences')][i]}</button>)}</div>
           <Figure key={detail.id+detail.left_id+view} base={base} kind="pairs" id={detail.id} reverse={reversed(detail)} view={view} t={t}/>
           <details><summary>{t('完整性质表及方法','Descriptor table and method')}</summary><p>{detail.method}</p><table><thead><tr><th>{t('性质','Property')}</th><th>{name(detail.left_id)}</th><th>{name(detail.right_id)}</th><th>{t('右减左','Right − left')}</th></tr></thead><tbody>{detail.properties?.map(p=><tr key={p.key}><th>{p.label} {p.unit}</th><td>{decimal(p.left)}</td><td>{decimal(p.right)}</td><td>{decimal(p.delta)}</td></tr>)}</tbody></table></details>
-          <button disabled={busy} onClick={()=>void run(async()=>{const rec=await post<{snapshot_id:string}>(base+'/reports',{scope:'RESEARCH',figure_pair_id:detail.id,
-            figure_reversed:reversed(detail),figure_batch_id:batch?result?.id:undefined,reference_objective_version:referenceObjective,reference_snapshot_id:referenceSnapshot},crypto.randomUUID());setReport(rec.snapshot_id);})}>{t('生成此比较的科研报告','Generate report with this comparison')}</button>
-          {report&&<div className="actions">{['zh','en'].flatMap(lang=>['summary.pdf','summary.html','archive.zip'].map(file=><a download key={lang+file} href={'/api/v1'+base+'/evidence/reports/'+report+'/'+lang+'/'+file}>{lang.toUpperCase()} {file}</a>))}</div>}
         </>}</>}
       {saved.data&&<details><summary>{t('已存比较','Saved comparisons')} · {saved.data.items.length}</summary>
         {saved.data.items.map(p=><button key={p.id} onClick={()=>restorePair(p)}>{name(p.left_id)} ↔ {name(p.right_id)} · {decimal(p.similarity)}</button>)}

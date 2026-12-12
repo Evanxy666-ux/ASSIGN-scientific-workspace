@@ -58,3 +58,47 @@
   .evidence-list li{grid-template-columns:minmax(0,1fr)}.evidence-list small{grid-column:1}
   .research-shell main .row .end{text-align:left}
 }
+.science .workflow-goal>div,.science .workflow-tabs,.science .library-row,.science .library-choice{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
+.science .workflow-goal h2{margin:0;font-size:1.05rem;font-weight:600;max-width:78ch}
+.science .workflow-goal dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:10px;margin:12px 0 0}
+.science .workflow-goal dl>div{padding:10px 16px;background:#eff6f6;border-radius:8px}
+.science .workflow-goal dt{color:#445e6a;font-size:13px}
+.science .workflow-goal dd{margin:2px 0 0;font-weight:650;font-size:1.35rem;line-height:1.25;color:#0a5250;font-variant-numeric:tabular-nums}
+.science .workflow-goal dl>div:nth-child(4) dd{font-size:1rem}
+.science .workflow-tabs{justify-content:flex-start;border-bottom:1px solid #cedede}
+.science .workflow-tabs a{padding:11px 14px;line-height:1.5;text-decoration:none;color:#425e69}
+.science .workflow-tabs a[aria-current=page]{color:#005950;font-weight:700;border-bottom:3px solid #107267}
+.science .workflow-tabs a:nth-child(3){margin-left:auto;color:#0e655e}
+.science .provenance-drawer{padding:10px 0;color:#516973;overflow-wrap:anywhere;font-size:13px}
+.science .provenance-drawer code{white-space:normal;word-break:break-all}
+.science .intake-summary>summary strong{margin-left:1rem;color:#0d665e}
+.science .intake-summary:not([open]),.science .scope-panel:not([open]){padding:10px 16px}
+.science .candidate-list{min-width:0}
+.science .candidate-list .table-wrap{max-height:65vh;overflow:auto}
+.science .candidate-list thead th{position:sticky;top:0;background:#ecf3f4;z-index:1}
+.science .candidate-list tr:hover,.science .library-row[aria-current=true]{background:#eff9f5}
+.science .candidate-split .metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(85px,1fr));gap:6px}
+@media(min-width:1050px){
+ .science .candidate-split{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(310px,1fr);gap:12px 18px;align-items:start}
+ .science .candidate-split>*{grid-column:2;min-width:0}
+ .science .candidate-split>.candidate-list{grid-column:1;grid-row:1 / span 12}
+ .science .candidate-split img{max-height:200px;object-fit:contain}
+}
+.science .library-row{padding:12px 8px;border-top:1px solid #dce5e8}
+.science button.library-choice{flex:1;justify-content:flex-start;background:transparent;border:0;color:#164e55;white-space:normal;text-align:left}
+.science .library-choice small{width:100%;color:#425e69}
+.science .library-choice span{background:#e1eded;font-size:.8rem;border-radius:6px;padding:3px 8px}
+.science .manuscript{font:17px/1.85 Georgia,'Songti SC','Microsoft YaHei',serif;padding:clamp(16px,4vw,56px);max-width:1040px;margin:0 auto;width:100%}
+.science .manuscript header{font:600 12px/2.4 sans-serif;letter-spacing:.15em;border-bottom:2px solid #154e53;color:#154e53}
+.ux-shell .science .manuscript h2{font-size:clamp(1.5rem,2.4vw,2rem);letter-spacing:-.01em;margin:1em 0}
+.science .manuscript h3{font-size:1.24rem;margin:1.3em 0 .6em}
+.science .manuscript :is(p,figcaption){color:#203943;line-height:1.85;overflow-wrap:anywhere}
+.science .manuscript aside{background:#edf4f2;border-left:3px solid #20736c;padding:16px 22px;margin:16px 0}
+.science .manuscript figure{margin:24px 0}
+.science .manuscript figure img{width:100%;height:auto}
+.science .manuscript figcaption{font-size:.9em}
+.science .manuscript table{width:100%;border-collapse:collapse;border-block:1.2pt solid #102c31;font:13px/1.45 sans-serif}
+.science .manuscript :is(td,th){vertical-align:top;min-width:5em;padding:8px;color:#192f36;border:none;background:white}
+.science .manuscript thead th{border-bottom:.6pt solid #102c31}
+.science .manuscript .provenance-drawer table{table-layout:fixed}
+.science .manuscript section{scroll-margin-top:130px}

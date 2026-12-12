@@ -2,8 +2,8 @@
 import {useRef,useState} from 'react';
 import {ApiError,post} from './api-client';
 import type {Generation,Proposal} from './ai-editing';
-import type {Candidate,Translate,Report} from './science-types';
-import {ReportDownload} from './report-download';
+import type {Candidate,Translate} from './science-types';
+
 import {useRecord} from './syncraft-data';
 import {AdmetComparison} from './syncraft-admet';
 
@@ -31,7 +31,7 @@ function Comparison({d,parent,t}:{d:Detail;parent:Candidate;t:Translate}){
   const valid=d.alignment.status==='VERIFIED',formula=d.properties.find(p=>p.key==='Formula');
   return <section className="sc-result" data-testid="molecule-comparison"><header className="sc-title"><div><h2>{t('母体与衍生物','Parent–derivative comparison')}</h2><span>{d.evidence.response_model} · {t('本地重构','Local reconstruction')} · RDKit {d.evidence.rdkit_version}</span></div><span className="sc-source">{d.evidence.proposal_provenance}</span></header>
   {!valid&&<p role="status">{t('独立二维结构。映射对齐未核验。','Individual 2D structures. Mapped alignment is unavailable.')} {d.alignment.reason}</p>}
-  <div className="sc-molecules">{([{name:t('母体','Parent'),id:parent.mol_id,formula:formula?.parent,svg:d.alignment.parent_svg},{name:t('已登记衍生物','Registered derivative'),id:d.child_inchikey,formula:formula?.derivative,svg:d.alignment.child_svg}]).map(m=><figure key={m.name}><figcaption><div><small>{m.name}</small><strong>{m.id}</strong></div><span>{m.formula}</span></figcaption>{m.svg&&<img src={'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(m.svg)} alt={m.name+' · '+m.id}/>}</figure>)}</div>
+  <div className="sc-molecules">{([{name:t('母体','Parent'),id:parent.mol_id,formula:formula?.parent,svg:d.alignment.parent_svg},{name:t('已登记衍生物','Registered derivative'),id:t('改构产物','Derivative'),formula:formula?.derivative,svg:d.alignment.child_svg}]).map(m=><figure key={m.name}><figcaption><div><small>{m.name}</small><strong>{m.id}</strong></div><span>{m.formula}</span></figcaption>{m.svg&&<img src={'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(m.svg)} alt={m.name+' · '+m.id}/>}</figure>)}</div>
   <div className="sc-legend">{valid&&<span>{d.alignment.mapped_atoms} {t('个共有映射原子','shared mapped atoms')}</span>}{['ADDED','DELETED','MODIFIED'].map((k,i)=><span key={k} className={k}><b>{['+','−','~'][i]}</b> {editLabel(k,t)}</span>)}</div>
   <EditList d={d} t={t}/>
   <div className="sc-metrics">{d.properties.filter(r=>r.key in short).map(r=><div key={r.key}><span>{short[r.key]} {r.unit}</span><strong>Δ {delta(r.delta,5)}</strong><small>{display(r.parent,5)} → {display(r.derivative,5)}</small></div>)}</div>
@@ -42,7 +42,7 @@ type Props={path:string;base:string;tab:string;parent:Candidate;generation:Gener
 export function ResultPanel({path,base,tab,parent,generation,proposal,versionId,admetAvailable,en,t}:Props){
   const [revision,refresh]=useState(0),[working,setWorking]=useState(false),[failure,setFailure]=useState('');
   const lock=useRef(false),keys=useRef<Record<string,string>>({});
-  const record=useRecord<Detail>(path,revision),reports=useRecord<{items:Report[]}>(tab==='exports'?path+'/reports':'',revision);
+  const record=useRecord<Detail>(path,revision);
   const d=record.data;
   async function save(action:string){
     if(lock.current)return;lock.current=true;setWorking(true);setFailure('');
@@ -58,8 +58,8 @@ export function ResultPanel({path,base,tab,parent,generation,proposal,versionId,
   <p>Predicted IC50-like · {d.interpretation.affinity}　{t('实验活性','Experimental activity')} · {d.interpretation.experimental_activity}</p><p>{t('大环化合物的口服适用性需结合构象和实验数据评估。','Macrocycle developability requires conformational and experimental evidence beyond conventional Rule of Five thresholds.')}</p><Properties d={d} t={t}/></section>;
   if(tab==='evidence')return <section className="panel"><h2>{t('技术证据','Technical evidence')}</h2><p>{d.evidence.response_model} · RDKit {d.evidence.rdkit_version} · {d.evidence.usage?.total_tokens} tokens</p><p>{t('冻结的提案与执行回执可以下载。完整 HTTP 响应字节未留存。','The retained proposal and execution receipt are available. Full HTTP response bytes were not retained.')}</p><div className="actions"><a download href={'/api/v1'+path+'/export/frozen-edit.json'}>{t('原始登记 Artifact','Original registered artifact')}</a><a download href={'/api/v1'+path+'/export/evidence.json'}>{t('证据清单','Evidence manifest')}</a></div><details><summary>{t('结构化提案和校验值','Structured proposal and checksums')}</summary><pre className="sc-json">{JSON.stringify(d.evidence,null,2)}</pre></details></section>;
   if(tab!=='exports')return <p role="alert">{t('未知结果视图。请选择上方工作区。','Unknown result view. Select a workspace tab above.')}</p>;
-  return <section className="panel"><h2>{t('导出与后续候选','Exports and derived candidates')}</h2><p>{parent.mol_id} → {d.child_inchikey}</p>
+  return <section className="panel"><h2>{t('导出与后续候选','Exports and derived candidates')}</h2><p> {parent.mol_id} → {t('改构产物','Derivative')}</p><details className="provenance-drawer"><summary>{t('数据溯源与校验哈希（点击展开）','Provenance and checksums')}</summary>{d.child_inchikey}</details>
     <div className="sc-downloads">{[['derivative.smi','Isomeric SMILES'],['derivative.sdf','2D SDF'],['comparison.svg','Comparison SVG'],['comparison.png','High-resolution PNG'],['descriptors.csv','Descriptors CSV'],['evidence.json','Evidence manifest']].map(([file,label])=><a key={file} download href={'/api/v1'+path+'/export/'+file}>{label}</a>)}<a download href={'/api/v1'+path+'/admet.csv'}>ADMET CSV</a></div>
     <button disabled={working||d.candidate_registered} onClick={()=>void save('candidate')}>{d.candidate_registered?t('已登记为衍生候选','Added to derived candidates'):t('加入后续候选','Add to candidates')}</button>
-    <h3>{t('双语科研报告','Bilingual scientific report')}</h3><button disabled={working} onClick={()=>void save('reports')}>{t('生成双语报告','Generate bilingual report')}</button>{reports.data?.items.map(r=><ReportDownload key={r.snapshot_id} row={r} base={base} en={en} t={t}/>)}{(failure||reports.error)&&<p role="alert">{failure||reports.error}</p>}</section>;
+    {failure&&<p role="alert">{failure}</p>}</section>;
 }

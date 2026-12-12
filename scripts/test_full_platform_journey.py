@@ -65,8 +65,9 @@ class FullJourney(Journey):
         self.record("simulated AI with local atom verification",{"generation_id":result["id"],"proposal_id":proposal["proposal_id"],"child":proposal["receipt"]["child"]["identity"]["full_inchikey"],"external_requests":0})
 
     def fishing(self):
-        self.navigate("Candidate screening")
-        handoff=self.exchange(self.button("Generate target-fishing query package"),"/fishing/handoffs")
+        self.navigate("target-fishing")
+        check(self.page.locator(".study-pipeline li").count()==6,"Missing research steps")
+        handoff=self.exchange(self.button("Generate and download 3D query (.sdf)"),"/fishing/handoffs")
         self.page.wait_for_url(re.compile("/target-fishing"))
         for label,name,field in [("Download query SDF","query.sdf","sdf_sha256"),("Download handoff manifest","fishing-manifest.json","manifest_sha256")]:
             local=self.download(self.button(label),name)

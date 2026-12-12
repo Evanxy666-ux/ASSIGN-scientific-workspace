@@ -395,7 +395,7 @@ def create_app(settings=None):
     from . import cpu_research, cpu_reports, cpu_admet, cpu_contacts, cpu_fishing
     from . import cpu_nominations
     from . import cpu_manuscript_report
-    app.include_router(cpu_manuscript_report.router(db,mutate))
+    app.include_router(cpu_manuscript_report.router(db,mutate,vault))
     app.include_router(cpu_nominations.router(db,mutate))
     app.include_router(cpu_fishing.router(db,mutate))
     from . import cpu_context, cpu_references, cpu_pose_evidence

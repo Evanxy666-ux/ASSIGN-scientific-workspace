@@ -95,7 +95,8 @@ def evidence_targets(conn, rid):
     study, molecules, constructs = m2_packages.available(conn, rid)
     return {
         "target_accession": study["target_accession"],
-        "molecules": [{"id": key, "name": row.get("name"), "identity_hash": row.get("identity_hash")}
+        "molecules": [{"id": key, "name": row.get("name"), "role": row.get("role"),
+                       "edit_origin": row.get("edit_origin"), "identity_hash": row.get("identity_hash")}
                       for key, row in molecules.items()],
         "constructs": [{"id": row["id"], "type": row["type"], "sequence_sha256": row["sequence_sha256"],
                         "positions": row["canonical_positions"]} for row in constructs],

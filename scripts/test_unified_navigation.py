@@ -53,7 +53,16 @@ def audit(port, parent, journey_file):
             route.continue_()
 
     def nav(page, name, path):
-        page.get_by_role('navigation').get_by_role('link', name=name, exact=True).click()
+        link=page.locator(f'#research-navigation a[href^="/{path}?"]').first
+        if link.count():
+            link.click()
+        else:
+            page.goto(f'{base}/{path}?study={rid}')
+        if path in ('candidates','literature','binding-predictions','syncraft','reports','target-fishing'):
+            expect(page.locator('.study-pipeline li')).to_have_count(6)
+            expect(page.locator('.study-pipeline [aria-current="step"]')).to_have_count(1)
+        if path!='reports':
+            expect(page.get_by_test_id('manuscript-controls')).to_have_count(0)
         page.wait_for_load_state('networkidle')
         url = urlsplit(page.url)
         assert url.path.rstrip('/')=='/'+path and parse_qs(url.query).get('study')==[rid], (name,url.path)
@@ -102,14 +111,17 @@ def audit(port, parent, journey_file):
             p.get_by_role('button',name='English',exact=True).click()
             p.get_by_role('button').filter(has=p.get_by_text(journey['study'],exact=True)).click()
             expect(p.get_by_role('heading',name=journey['study'],exact=True)).to_be_visible()
-            for name,path in [('Candidate screening','candidates'),('Parent prioritization','nominations'),('Structure contacts','interactions'),('ADMET','admet'),('SynCraft editing','syncraft'),('Task center','tasks'),('Scientific evidence','evidence'),('Target fishing','target-fishing')]:
+            for path in ('candidates','literature','binding-predictions','interactions','admet','syncraft','evidence','target-fishing'):
+                name=path
                 nav(p,name,path)
                 if path == 'candidates':
+                    scope=p.locator('.scope-panel')
+                    if scope.get_attribute('open') is None:scope.locator('summary').click()
                     p.get_by_label('Screening version').select_option(version)
                     expect(p.get_by_test_id('candidate-comparison')).to_have_attribute('data-version',version)
                 if path == 'interactions':
                     verify_coordinates(p)
-            res=post(p,'Prepare handoff files','/handoffs')
+            res=post(p,'Generate and download 3D query (.sdf)','/handoffs')
             sdf=collect(p,p.get_by_role('button',name='Download query SDF'),'query.sdf')
             manifest=collect(p,p.get_by_role('button',name='Download handoff manifest'),'handoff-manifest.json')
             mf=json.loads(manifest.read_text(encoding='utf-8'))
@@ -122,6 +134,7 @@ def audit(port, parent, journey_file):
                 w.writerow(['query_sdf_sha256','query_inchikey','result_sha256'])
                 w.writerow([mf['sdf_sha256'],mf['full_inchikey'],sourcehash])
             p.get_by_label('Returned original CSV').set_input_files(source)
+            p.get_by_text('Advanced · attribution').click()
             p.get_by_label('Query attribution receipt (optional CSV)').set_input_files(binding)
             p.get_by_label('Return source').select_option('SIMULATED')
             rr=post(p,'Register returned result','/returns')
@@ -134,23 +147,19 @@ def audit(port, parent, journey_file):
             receipt['fishing']={'handoff':mf.get('handoff_id'),'return':rr['id'],'source_sha256':sourcehash,'sdf_sha256':mf['sdf_sha256'],'binding':rr['binding_status'],'provenance':rr['provenance'],'observed_rows':rr['row_count']}
             p.screenshot(path=out/'target-fishing.png',full_page=True)
             nav(p,'Research reports','reports')
-            v=p.get_by_label('Screening version')
-            v.select_option(mf['version_id'])
-            report=post(p,'Generate and save report','/reports')
-            snapshot=report['snapshot_id']
-            for lang,s in [('en',None),('zh','中文')]:
-                if s:
-                    p.get_by_role('button',name=s,exact=True).click()
-                report_row=p.locator('article.report').filter(has_text=snapshot)
-                link=report_row.get_by_role('button',name=('Download ZIP' if lang=='en' else '下载 ZIP'),exact=True)
-                file=collect(p,link,lang+'-fishing.zip')
-                assert digest(file.read_bytes())==report['files'][lang]['report.zip']
+            for lang in ('en','zh'):
+                p.get_by_test_id('manuscript-controls').locator('select[name=locale]').select_option(lang)
+                report=post(p,'Generate report','/manuscript-reports')
+                snapshot=report['snapshot_sha256']
+                row=p.get_by_test_id('manuscript-library').locator('[data-report-id="'+report['id']+'"]')
+                file=collect(p,row.get_by_role('button',name='ZIP',exact=True),lang+'-fishing.zip')
+                assert digest(file.read_bytes())==report['exports']['zip']
                 with ZipFile(file) as z:
                     m=json.loads(z.read('manifest.json'))
-                    assert m['snapshot_id']==snapshot and all(digest(z.read(k))==v for k,v in m['files'].items())
-                    for key in ['report.html','report.csv']:
-                        data=z.read(key).decode('utf-8-sig')
-                        assert all(v in data for v in (sourcehash,mf['sdf_sha256'],'SIMULATED','MATCHED_USER_SUPPLIED','DEMO-MODEL-A-POCKET-1','DEMO-MODEL-B-POCKET-2'))
+                    assert m['snapshot_sha256']==snapshot and all(digest(z.read(k))==v for k,v in m['files'].items())
+                    assert 'evidence/'+sourcehash in m['files'] and 'evidence/'+mf['sdf_sha256'] in m['files']
+                    data=z.read('snapshot.json').decode('utf-8')
+                    assert all(v in data for v in ('SIMULATED','MATCHED_USER_SUPPLIED','DEMO-MODEL-A-POCKET-1','DEMO-MODEL-B-POCKET-2'))
                 p.screenshot(path=out/f'report-{lang}.png',full_page=False)
             receipt['snapshot']=snapshot
             p.get_by_role('button',name='English',exact=True).click()

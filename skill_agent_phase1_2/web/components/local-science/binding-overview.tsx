@@ -74,7 +74,7 @@ export function StudyOverview({base,study,t,en}:ViewProps){
     <h2>{t('研究概览','Study overview')}</h2>
     <Tiles items={[[t('已登记分子','Registered molecules'),c.molecules,bp('overview')],[t('预测构建体','Constructs'),c.constructs,bp('tasks')],
       [t('预测任务','Prediction runs'),c.runs,bp('overview')],[t('登记构象','Registered poses'),c.poses,bp('structure')],
-      [t('对齐框架','Alignment frames'),c.frames,bp('structure')],[t('报告快照','Report snapshots'),c.reports,c.report_sources.M2_OUTPUT_SNAPSHOT?bp('outputs'):destination('reports',study)]]}/>
+      [t('对齐框架','Alignment frames'),c.frames,bp('structure')],[t('报告快照','Report snapshots'),c.reports,destination('reports',study)]]}/>
     {single&&single.concentration!=null&&<div className="hub-finding"><strong>{single.ligand_name||data.molecules.find(m=>m.aliases.includes(single.molecule_id||''))?.name||t('已登记分子','Registered molecule')} · {single.seed===null?t('Seed 未知','Unknown seed'):'Seed '+single.seed}</strong>
       <p>{t('Run 级模型预测 IC50-like','Run-level model prediction IC50-like')} <b>{Number(single.concentration.toFixed(1))} nM</b></p>
       <small>{single.seed!==null?t('仅有一个已知 Seed，无法评估跨 Seed 波动。','One known seed. Cross-seed variation cannot be estimated.'):t('Seed 信息不足，无法评估跨 Seed 波动。','Seed metadata is insufficient to assess variation.')}</small></div>}
@@ -82,7 +82,7 @@ export function StudyOverview({base,study,t,en}:ViewProps){
     <nav className="hub-links" aria-label={t('专业视图直达','Open saved results')}>
       {!!c.runs&&<Link href={bp('overview')}>{t('查看预测结果','View predictions')} →</Link>}{!!c.poses&&<Link href={bp('structure')}>{t('查看三维结构','View structures')} →</Link>}
       {!!c.pairs&&<SavedContactShortcut study={study} base={base} t={t}/>}
-      {!!c.reports&&<Link href={c.report_sources.M2_OUTPUT_SNAPSHOT?bp('outputs'):destination('reports',study)}>{t('查看已保存报告','Open saved reports')} →</Link>}
+      {!!c.reports&&<Link href={destination('reports',study)}>{t('查看已保存报告','Open saved reports')} →</Link>}
     </nav></section>
     <section className="panel hub-stages"><h2>{t('科研阶段进度','Study progress')}</h2><ol>{stages.map(([name,value,href])=><li key={name}><Link href={href}><span>{name}</span><strong>{value}</strong></Link></li>)}</ol>
     <details><summary>{t('登记来源与科研记录','Registration and scientific records')}</summary>
@@ -94,6 +94,7 @@ export function StudyOverview({base,study,t,en}:ViewProps){
         [t('M2 两两比较','M2 pairwise comparisons'),c.pairs],[t('M2 群组结果','M2 group results'),c.groups],
         [t('既有结构分析','Earlier structural analyses'),c.legacy_analyses],[t('既有残基比较','Earlier residue comparisons'),c.legacy_pairs],
         [t('旧筛选报告快照','Screening report snapshots'),c.report_sources.CPU_REPORT],
+        [t('类论文报告','Manuscripts'),c.report_sources.CPU_MANUSCRIPT_REPORT],
         [t('研究证据报告快照','Discovery report snapshots'),c.report_sources.CPU_DISCOVERY_REPORT],
         [t('M2 输出快照','M2 output snapshots'),c.report_sources.M2_OUTPUT_SNAPSHOT],[t('M2 报告文件','M2 report files'),c.m2_report_files],
         [t('M2 科研图','M2 figures'),c.m2_figures]] as [string,number][]).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl></details>
@@ -169,7 +170,7 @@ export function BindingOverview({base,study,t,en}:ViewProps){
             {native&&run&&<small>iPTM {metricValue(run.iptm)} · ligand iPTM {metricValue(run.ligand_iptm)}</small>}</td></tr>;
       });
     })}</tbody></table></div>}
-    <nav className="actions"><Link href={target(study,'residues')}>{t('比较残基','Compare residues')}</Link><Link href={target(study,'outputs')}>{t('打开报告','Open reports')}</Link></nav>
+    <nav className="actions"><Link href={target(study,'residues')}>{t('比较残基','Compare residues')}</Link><Link href={destination('reports',study)}>{t('打开报告','Open reports')}</Link></nav>
     <details><summary>{t('构建体、预测身份与来源','Constructs, prediction identities and sources')}</summary>
       <ul>{data.constructs.map(v=><li key={v.id}>{v.accession} · {v.type} · {v.length} aa</li>)}</ul>
       <ul>{data.molecules.map(m=><li key={m.id}>{identityName(m,t)} · {m.roles.map(v=>roleLabel(v,t)).join(', ')} · {m.grade} · <code>{m.full_inchikey||m.id}</code></li>)}</ul>

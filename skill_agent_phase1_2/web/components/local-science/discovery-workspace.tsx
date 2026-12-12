@@ -100,22 +100,3 @@ export function DiscoveryWorkspace({base,study,t,initialSubject,initialRef,initi
     {tab==='papers'&&doc?.funnel&&<Funnel doc={doc} t={t}/>}
   </section>;
 }
-
-export function ResearchReports({base,t}:{base:string;t:Translate}){
-  const [rev,refresh]=useState(0),[pending,setPending]=useState(false),[error,setError]=useState('');
-  const [selection,select]=useState('');
-  const options=useRecord<LibraryView>(base+'/evidence/reference-library',0);
-  const list=useRecord<{items:{snapshot_id:string;source_hash:string}[]}>(base+'/evidence/reports',rev);
-  async function save(){
-    setPending(true);setError('');try{await post(base+'/reports',{scope:'RESEARCH',
-      reference_objective_version:selection.startsWith('v:')?selection.slice(2):undefined,
-      reference_snapshot_id:selection.startsWith('s:')?selection.slice(2):undefined},crypto.randomUUID());refresh(i=>i+1);}
-    catch(e){setError(explain(e,true));}finally{setPending(false);}
-  }
-  return <section className="panel"><h2>{t('研究报告与证据档案','Scientific summary and evidence archive')}</h2><label>{t('参考证据','Reference evidence')}<select value={selection} onChange={e=>select(e.target.value)}>
-      <option value="">{t('当前目标累计库','Current objective library')}</option>
-      {options.data?.objectives.map(x=><option key={x.version} value={'v:'+x.version}>{term(x.intent,t)} · {x.version.slice(0,8)}</option>)}
-      {options.data?.snapshots.map((x,i)=><option key={x.job_id} value={'s:'+x.job_id}>{t('历史快照','Snapshot')} {options.data!.snapshots.length-i} · {term(x.objective,t)}</option>)}
-    </select></label><button disabled={pending} onClick={()=>void save()}>{t('冻结并生成双语报告','Generate bilingual research reports')}</button>{(error||list.error)&&<p role="alert">{error||list.error}</p>}
-    {list.data?.items.map((r,i)=><article key={r.snapshot_id}><h3>{t('研究快照','Research snapshot')} {list.data!.items.length-i}</h3><div className="actions">{['zh','en'].flatMap(lang=>['summary.pdf','summary.html','archive.zip'].map(file=><a key={lang+file} download href={'/api/v1'+base+'/evidence/reports/'+r.snapshot_id+'/'+lang+'/'+file}>{lang.toUpperCase()} {file}</a>))}</div></article>)}</section>;
-}

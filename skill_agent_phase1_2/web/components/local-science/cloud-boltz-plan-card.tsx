@@ -7,7 +7,7 @@ import {cloudError, explain, get, post} from './api-client';
 import {profileEndpoint, type CloudProfile} from './cloud-server-panel';
 import styles from './m3-cloud.module.css';
 
-type Options = {target_accession:string;molecules:{id:string;name:string}[];
+type Options = {target_accession:string;molecules:{id:string;name:string;role?:string;edit_origin?:string}[];
   constructs:{id:string;type:string;positions:(number|null)[]}[]};
 type Plan = {id:string;status:string;plan_sha256:string;seeds_json:number[];molecule_ids_json:string[];
   max_job_runtime_sec:number;max_plan_runtime_sec:number;protocol:string;msa_mode:string;external_msa_disclosed:boolean;
@@ -116,7 +116,7 @@ export function CloudBoltzPlanCard({study,en,compact=false}:{study:string;en:boo
         const file=form.get('fasta');
         if(kind==='full-length'&&(!(file instanceof File)||file.size<4||file.size>45000))throw Error('TARGET_FASTA_REQUIRED');
         const saved=await post<{sequence_sha256:string}>(base+'/constructs/full-length',kind==='uniprot'?{source:'UNIPROT'}:{source:'FASTA',fasta:await (file as File).text()},crypto.randomUUID());
-        setOptions(await get<Options>(base+'/options'));setInputReceipt('FASTA · SHA-256 '+saved.sequence_sha256);
+        setOptions(await get<Options>(base+'/options'));setInputReceipt(t('序列已登记','Sequence registered'));
       } else if(kind==='windows') {
         await post(base+'/windows',{source_construct_id:form.get('source'),start:Number(form.get('start')),end:Number(form.get('end'))},crypto.randomUUID());
         setOptions(await get<Options>(base+'/options'));
@@ -173,12 +173,15 @@ export function CloudBoltzPlanCard({study,en,compact=false}:{study:string;en:boo
       <Link href={'/binding-predictions?study='+encodeURIComponent(study)+'&bpTab=tasks'}>{t('结合预测与构建体','Binding predictions and constructs')}</Link>
       {t('查看登记结果或创建草案。',' to review results or draft a plan.')}</p>}
     {!compact && <button type="button" onClick={()=>setShow(!show)}>{show?t('关闭草案表单','Close draft form'):t('新建云端方案','New cloud plan')}</button>}
-    {!compact && options && <details open={options.constructs.length===0||undefined}>
-      <summary>{t('登记构建体窗口或冻结本地 MSA','Register a construct window or freeze a local MSA')}</summary>
+    {!compact && options && <div className="cloud-wizard">
+      <h3>{t('第 1 步：准备靶点蛋白序列','1 · Prepare the target sequence')}</h3>
+      {options.constructs.some(r=>r.type==='full length')?options.constructs.filter(r=>r.type==='full length').map(r=>
+        <p className="ready-card" key={r.id}>✓ {t('已就绪','Ready')} · {options.target_accession} {t('全长序列','full length')} · {r.positions[0]}–{r.positions.at(-1)} · {r.positions.length} aa</p>):
+        <form onSubmit={event=>void prepareInput(event,'uniprot')}><button className="primary" disabled={busy}>{t('一键拉取 UniProt 标准全长序列（推荐）','Fetch the canonical UniProt sequence (recommended)')} · {options.target_accession}</button></form>}
+      {inputReceipt&&<p role="status">{inputReceipt}</p>}
+      <details><summary>{t('高级选项（自定义 FASTA / 截取窗口）','Advanced · FASTA or sequence window')}</summary>
       <form onSubmit={event=>void prepareInput(event,'full-length')}><label>{t('靶点全长 FASTA','Full-length target FASTA')}<input type="file" name="fasta" required accept=".fa,.fasta,.faa,.txt"/></label>
         <button disabled={busy}>{t('登记全长序列','Register full-length sequence')}</button></form>
-      <form onSubmit={event=>void prepareInput(event,'uniprot')}><button disabled={busy}>{t('读取并登记 UniProt 标准序列','Register canonical sequence from UniProt')} · {options.target_accession}</button></form>
-      {inputReceipt&&<p role="status">{inputReceipt}</p>}
       <form onSubmit={event=>void prepareInput(event,'windows')}>
         <label>{t('已登记全长来源','Registered full-length source')}<select name="source" required>
           <option value="">{t('请选择','Choose')}</option>{options.constructs.filter(row=>row.type==='full length').map(row=><option key={row.id} value={row.id}>{options.target_accession} · {row.positions.length}</option>)}
@@ -187,14 +190,21 @@ export function CloudBoltzPlanCard({study,en,compact=false}:{study:string;en:boo
         <label>{t('标准编号终点','Canonical end')}<input min={1} type="number" name="end" required/></label>
         <button disabled={busy}>{t('登记窗口','Register window')}</button>
       </form>
-      <form onSubmit={event=>void prepareInput(event,'msa')}>
+      </details>
+      <h3>{t('第 2 步：多序列比对 (MSA)','2 · Multiple sequence alignment (MSA)')}</h3>
+      <p>{t('复用同一份冻结的 MSA，控制母体与改构分子比较时的序列输入差异。','Reuse the frozen alignment to hold sequence input constant across designs.')}</p>
+      {([['FROZEN_REUSE',t('复用已冻结 MSA（推荐）','Reuse frozen MSA (recommended)')],['UPLOAD',t('上传本地 .a3m / CSV','Upload local .a3m / CSV')],['STAGE0_FREEZE_EXTERNAL',t('云端自动生成并冻结 MSA','Generate and freeze on the server')],['SINGLE_SEQUENCE',t('单序列试跑','Single-sequence trial')]]).map(([value,name])=>
+      <label key={value}><input type="radio" name="msa_mode" checked={mode===value} onChange={()=>setMode(value)}/>{name}</label>)}
+      {mode==='UPLOAD'&&<form onSubmit={event=>void prepareInput(event,'msa')}>
         <label>{t('对应构建体','Matching construct')}<select name="construct" required>
           {options.constructs.map(row=><option key={row.id} value={row.id}>{row.type} · {row.positions[0]}–{row.positions.at(-1)}</option>)}
         </select></label>
         <label>{t('A3M 或 CSV','A3M or CSV')}<input type="file" name="alignment" accept=".a3m,.csv" required/></label>
         <button disabled={busy}>{t('验签并冻结对齐','Validate and freeze alignment')}</button>
-      </form>
-    </details>}
+      </form>}
+      <h3>{t('第 3 步：选择待测分子并启动云端 Boltz-2','3 · Select molecules and review a cloud plan')}</h3>
+      {!show&&<button onClick={()=>setShow(true)}>{t('选择分子与服务器','Select molecules and server')}</button>}
+    </div>}
     {show && options && <form onSubmit={event=>void submit(event)}>
       <label>{t('已探测云服务器','Verified server')}<select name="profile" required>
         <option value="">{t('请选择','Choose')}</option>{profiles.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}
@@ -204,18 +214,13 @@ export function CloudBoltzPlanCard({study,en,compact=false}:{study:string;en:boo
         {options.constructs.map(row=><option key={row.id} value={row.id}>{options.target_accession} · {row.type} · {row.positions[0]}–{row.positions.at(-1)}</option>)}
       </select></label>
       <label>{t('已登记分子','Registered molecules')}<select name="molecules" multiple required>
-        {options.molecules.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}
+        {options.molecules.map(row=><option key={row.id} value={row.id}>{row.name} · {row.role==='DERIVATIVE'?(row.edit_origin==='LOCAL_RULE'?t('规则衍生物','Rule derivative'):t('AI 衍生物','AI derivative')):row.role==='PARENT'?t('母体','Parent'):t('候选','Candidate')}</option>)}
       </select></label>
       <label>Seed<input name="seeds" defaultValue="17" pattern="[0-9]+(,\\s*[0-9]+)*" required/></label>
-      <label>{t('MSA 模式','MSA mode')}<select value={mode} onChange={event=>setMode(event.target.value)}>
-        <option value="FROZEN_REUSE">{t('复用已冻结 MSA','Reuse frozen MSA')}</option>
-        <option value="STAGE0_FREEZE_EXTERNAL">{t('先生成并冻结 MSA','Generate and freeze MSA first')}</option>
-        <option value="SINGLE_SEQUENCE">{t('单序列试跑','Single-sequence trial')}</option>
-      </select></label>
       {mode==='STAGE0_FREEZE_EXTERNAL'&&<p>{disclosure}</p>}
       <label>{t('单任务秒数上限','Per-job seconds limit')}<input name="job_sec" type="number" defaultValue={2700} min={60} max={14400} required/></label>
       <label>{t('整卡秒数上限','Plan seconds limit')}<input name="plan_sec" type="number" defaultValue={10800} min={60} max={43200} required/></label>
-      <button disabled={busy||profiles.length===0}>{t('生成待审批方案','Create draft')}</button>
+      <button disabled={busy||profiles.length===0||mode==='UPLOAD'}>{t('生成待审批方案','Create draft')}</button>
     </form>}
     {reused&&<p role="status">{t('已找到符合条件的登记结果。请在预测总览查看。','Matching registered results are available in prediction overview.')}</p>}
     {plans.length>0&&<label>{t('已登记方案','Saved plans')}<select value={active?.id||''} onChange={event=>{
@@ -254,7 +259,7 @@ export function CloudBoltzPlanCard({study,en,compact=false}:{study:string;en:boo
         {t('我同意本方案将此蛋白窗口序列发送到 ColabFold。','I approve sending this protein window sequence to ColabFold for this plan.')}
       </label>}
       {active.msa_mode==='SINGLE_SEQUENCE'&&<p>{t('单序列试跑。结果带 SINGLE_SEQUENCE_MODE 科学限制。','Single-sequence trial. Results are qualified SINGLE_SEQUENCE_MODE.')}</p>}
-      {active.frozen_msa_sha256&&<p>{t('冻结 MSA','Frozen MSA')} <code>{active.frozen_msa_sha256}</code></p>}
+      {active.frozen_msa_sha256&&<details className="provenance-drawer"><summary>{t('冻结 MSA · 数据溯源与校验哈希（点击展开）','Frozen MSA · Provenance and checksums')}</summary><code>{active.frozen_msa_sha256}</code></details>}
       <div className={styles.planActions}>
         {active.status==='PROPOSED'&&<button type="button" disabled={busy||(requiresConsent&&confirmedPlan!==active.id)}
           className="primary" onClick={()=>void approve()}>{t('按此范围批准一次','Approve this exact scope once')}</button>}

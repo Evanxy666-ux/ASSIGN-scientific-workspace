@@ -91,9 +91,9 @@ def overview(c, rid):
         "SELECT kind, count(*) AS n FROM input_batches WHERE research_id=%s GROUP BY kind", (rid,))}
     snapshots = records(c, rid, "M2_OUTPUT_SNAPSHOT")
     reports = {}
-    for kind in ("CPU_REPORT", "CPU_DISCOVERY_REPORT", "M2_OUTPUT_SNAPSHOT"):
+    for kind in ("CPU_REPORT", "CPU_DISCOVERY_REPORT", "M2_OUTPUT_SNAPSHOT", "CPU_MANUSCRIPT_REPORT"):
         docs = snapshots if kind == "M2_OUTPUT_SNAPSHOT" else records(c, rid, kind)
-        reports[kind] = len({r.get("snapshot_sha256") or r.get("snapshot_id") or r["id"] for r in docs})
+        reports[kind] = len(docs) if kind == "CPU_MANUSCRIPT_REPORT" else len({r.get("snapshot_sha256") or r.get("snapshot_id") or r["id"] for r in docs})
     analyses = Counter(r["method"] for r in records(c, rid, "M2_CONTACT_RESULT"))
     constructs = records(c, rid, history.CONSTRUCT)
     seeds = sorted({s for row in predictions_view["summaries"] for s in row.get("seeds", [])})

@@ -102,7 +102,7 @@ export function referenceRowKey(record:Reference){
 export function ReferenceTable({refs,selected,pick,t}:{refs:Reference[];selected?:string;pick:(id:string)=>void;t:Translate}){
   return <div className={styles.scroll}><table className={styles.table}><thead><tr>{[t('结构','Structure'),t('参考化合物','Reference compound'),t('机制','Mechanism'),t('代表性测定','Representative assay')].map(h=><th key={h}>{h}</th>)}</tr></thead>
     <tbody>{refs.map(r=><tr key={referenceRowKey(r)} aria-selected={(referenceRowKey(r))===selected}><td><Diagram r={r}/></td>
-      <td><button type="button" aria-pressed={(referenceRowKey(r))===selected} onClick={()=>pick(referenceRowKey(r))}>{r.name||r.id}</button>{r.name&&r.name!==r.id&&<small>{r.id}</small>}</td>
+      <td><button type="button" aria-pressed={(referenceRowKey(r))===selected} onClick={()=>pick(referenceRowKey(r))}>{r.name||r.id}</button>{r.name&&r.name!==r.id&&<details className="provenance-drawer"><summary>ID</summary>{r.id}</details>}</td>
       <td>{term(r.mechanism,t)}{r.context_mechanism?<small>{t('当前研究目标','Current objective')} · {term(r.context_mechanism,t)}</small>:r.objective_relevance==='OTHER_OBJECTIVE'&&<small>{term('OTHER_OBJECTIVE',t)}</small>}</td><td>{activity(representative(r))}</td></tr>)}</tbody></table></div>;
 }
 type SavedForecast={source_sha256:string;model?:string;model_version?:string;endpoints:{endpoint_id:string;value:number|null;units:string;status?:string}[]};
@@ -119,7 +119,7 @@ export function ReferenceDetails({r,t,compare,base,job}:{r:Reference;t:Translate
     {smiles&&<a download={r.id+'.smi'} href={'data:text/plain;charset=utf-8,'+encodeURIComponent(smiles+' '+r.id+'\n')}>{t('下载 SMILES','Download SMILES')}</a>}
     {r.source_url&&<External url={r.source_url}>{t('分子来源','Molecule source')}</External>}</div>
     <details><summary>{t('化学身份与性质','Chemical identity and properties')}</summary>
-    <p>{r.identity?.full_inchikey}</p><code className={styles.wrap}>{smiles}</code><dl className="metrics">{Object.entries(r.properties||{}).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{String(v)}</dd></div>)}</dl></details></div></div>
+    <details className="provenance-drawer"><summary>{t('数据溯源与校验哈希（点击展开）','Provenance and checksums')}</summary>{r.identity?.full_inchikey}</details><code className={styles.wrap}>{smiles}</code><dl className="metrics">{Object.entries(r.properties||{}).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{String(v)}</dd></div>)}</dl></details></div></div>
     {!!r.assertions?.length&&<details><summary>{t('目标及原始药理证据','Objective and source pharmacology')}</summary>
       <ul>{r.assertions.map((s,i)=><li key={s.artifact_hash+i}>{term(s.objective,t)} · {term(s.original_mechanism||s.mechanism,t)} · {term(s.mechanism_status,t)}</li>)}</ul></details>}
     {job&&<details onToggle={e=>setShowForecast(e.currentTarget.open)}><summary>{t('已有 ADMET','Saved ADMET predictions')}</summary>

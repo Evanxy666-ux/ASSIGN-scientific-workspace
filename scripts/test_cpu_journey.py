@@ -121,6 +121,9 @@ class Journey:
 
     def upload(self, path, threshold=None):
         panel=self.page.get_by_test_id("molecular-intake")
+        panel.wait_for(state="attached")
+        if panel.get_attribute("open") is None:
+            panel.locator("summary").first.click()
         panel.get_by_label("Select local file").set_input_files(str(path))
         if threshold is not None:
             panel.get_by_label("Upload Vina threshold").fill(str(threshold))
@@ -182,6 +185,8 @@ class Journey:
         self.record("real local SynCraft edits",edits)
 
     def batch(self):
+        self.navigate("SynCraft")
+        self.page.get_by_test_id("design-tabs").get_by_text("Compare ADMET").click()
         panel=self.page.get_by_test_id("batch-admet")
         with self.page.expect_response(lambda r:r.request.method=="POST" and urlsplit(r.url).path.endswith("/admet-predictions/batch"),timeout=240000) as received:
             panel.get_by_role("button",name=re.compile("^Batch ADMET")).click()
@@ -283,35 +288,35 @@ class Journey:
 
     def reports(self):
         self.navigate("Research reports")
-        report = self.action("Generate and save report", "/reports")
-        for language, verb in [("en", "Download"), ("zh", "下载")]:
-            if language == "zh":
-                self.button("中文").click()
-            for extension in ["html", "pdf", "csv", "zip"]:
-                link = self.page.locator("article.report").filter(has_text=report["snapshot_id"]).get_by_role("button", name=verb + " " + extension.upper(), exact=True)
-                local = self.download(link, language + "." + extension)
-                check(sha256(local.read_bytes()) == report["files"][language]["report." + extension],
-                      "Downloaded report digest mismatch")
-            if hasattr(self, "model_result"):
-                html = (self.output / (language + ".html")).read_text(encoding="utf-8")
-                check(self.model_result["source_sha256"] in html and "REAL_COMPUTED" in html
-                      and all(row["endpoint_id"] in html for row in self.model_result["endpoints"]),
-                      "Report lost ADMET endpoints or source")
-            with ZipFile(self.output / (language + ".zip")) as bundle:
-                manifest = json.loads(bundle.read("manifest.json"))
-                for name, digest in manifest["files"].items():
-                    check(sha256(bundle.read(name)) == digest, "Evidence package member hash mismatch")
-                for extension in ["html", "pdf", "csv"]:
-                    check(bundle.read("report." + extension) == (self.output / (language + "." + extension)).read_bytes(),
-                          "ZIP contents differ from the individual download")
-            self.record("verified report " + language, report["snapshot_id"])
+        controls=self.page.get_by_test_id("manuscript-controls")
+        for language in ("en","zh"):
+            controls.locator('[name="locale"]').select_option(language)
+            controls.locator('[name="narrative_mode"]').select_option("deterministic")
+            report=self.action("Generate report","/manuscript-reports")
+            row=self.page.get_by_test_id("manuscript-library").locator('[data-report-id="'+report["id"]+'"]')
+            check(report["locale"]==language and len(report["article"]["sections"])==6,"Manuscript content mismatch")
+            for extension in ("html","pdf","zip"):
+                link=row.get_by_role("button",name=extension.upper(),exact=True)
+                local=self.download(link,language+"."+extension)
+                check(sha256(local.read_bytes())==report["exports"][extension],"Downloaded report digest mismatch")
+            with ZipFile(self.output/(language+".zip")) as bundle:
+                manifest=json.loads(bundle.read("manifest.json"))
+                check(manifest["snapshot_sha256"]==report["snapshot_sha256"],"Wrong research snapshot")
+                for name,digest in manifest["files"].items():
+                    check(sha256(bundle.read(name))==digest,"Evidence package member hash mismatch")
+                for extension in ("html","pdf"):
+                    check(bundle.read("report."+extension)==(self.output/(language+"."+extension)).read_bytes(),
+                          "ZIP contents differ from individual download")
+                if hasattr(self,"model_result"):
+                    check("evidence/"+self.model_result["source_sha256"] in manifest["files"],"Lost ADMET input")
+            self.record("verified manuscript "+language,report["snapshot_sha256"])
 
     def formats_and_isolation(self, first_id):
         self.button("English").click()
         second_id = self.create(self.study+"-formats")
         check(second_id!=first_id,"Duplicated study identity")
         self.navigate("Research reports")
-        check(not self.page.get_by_role("button",name="Download ZIP").count(),"Cross-study report")
+        check(not self.page.get_by_test_id("manuscript-library").locator("[data-report-id]").count(),"Cross-study report")
         self.navigate("Candidate screening")
         smiles = self.output / "batch.smi"
         smiles.write_text("CCO sample-1\nOCC alias\nCC(F)Cl ambiguous\n", encoding="utf-8")

@@ -104,10 +104,10 @@ function BoundViewer({cameraKey,nativeScope,externalDownload,path,expected,t,lin
       {links.length>0&&<label><input type="checkbox" checked={show} onChange={e=>setShow(e.target.checked)}/>{t('接触线','Contacts')}</label>}
       <button aria-pressed={fullscreen.active} onClick={()=>void fullscreen.toggle()}>{fullscreen.active?t('退出全屏','Exit fullscreen'):t('全屏查看','Fullscreen view')}</button>
       <button type="button" onClick={()=>void capture()}>{busy?t('正在处理图件…','Preparing figure…'):t('导出 PNG','Export PNG')}</button>
-      {canSave && view!=='interactions' && <button type="button" onClick={()=>void capture(true)}>{t('保存为报告图件','Save figure for report')}</button>}
+      {canSave && view!=='interactions' && <button type="button" onClick={()=>void capture(true)}>{t('保存当前 3D 视图到报告图件','Save current 3D view to report gallery')}</button>}
     </fieldset>
     {!externalDownload&&error&&path.startsWith('/researches/')&&<a download href={'/api/v1'+(cifPath||path)}>{t('下载结构','Download structure')}</a>}
-    {receipt&&<p role="status" className="mol-receipt">PNG · {String(receipt.png_sha256).slice(0,12)}{receipt.figure_id?' · '+String(receipt.figure_id).slice(0,8):''}</p>}
+    {receipt&&<p role="status" className="mol-receipt">PNG · {String(receipt.png_sha256).slice(0,12)}{receipt.figure_id?' · '+t('已存入报告图库，将在第 ⑥ 步类论文报告 Figure 2 中自动引用','Saved to the report gallery for Figure 2 in Step 6'):''}</p>}
     {receipt&&<button type="button" onClick={()=>downloadJson(receipt,'ASSIGN-figure-'+String(receipt.png_sha256).slice(0,12)+'.json')}>{t('下载图件来源','Download figure manifest')}</button>}
     {problem&&<p role="alert">{problem}</p>}</>}
   </section>;

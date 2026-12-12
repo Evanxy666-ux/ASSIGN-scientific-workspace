@@ -63,7 +63,8 @@ def test_bilingual_figures_archive_and_missing_data():
     raw=nominations.canonical(snap);sid=sha(raw)
     for locale in ("zh","en"):
         article=report.narrative(snap,locale)
-        assert len(article["sections"])==6 and article["table"]["rows"][0][5:8]==["—"]*3
+        assert len(article["sections"])==6 and article["table"]["rows"][0][4:7]==["—"]*3
+        assert article["narrative_mode"]=="deterministic" and all(len(sec["paragraphs"])>=2 for sec in article["sections"])
         files={"snapshot.json":raw}
         for n in range(1,5):
             caption,svg=manuscript_figures.figure(snap,n,locale,sid)

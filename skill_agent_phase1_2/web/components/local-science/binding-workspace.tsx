@@ -1,12 +1,13 @@
 'use client';
-import {ExperimentalNominationPanel} from './experimental-nomination-panel';
+import Link from 'next/link';
+import {destination} from './navigation';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {ApiError,explain,get,post} from './api-client';
 import type {Translate} from './science-types';
 import {BindingPackages} from './binding-packages';
 import {BindingContacts} from './binding-contacts';
 import {BindingOverlay,type BindingRunSource} from './binding-overlay';
-import {BindingOutputs} from './binding-outputs';
+
 
 import {BindingOverview,seedEstimateLabel} from './binding-overview';
 import {BindingOptimization} from './binding-optimization';
@@ -16,9 +17,9 @@ import {useBindingPreference} from './binding-preferences';
 import './binding-ui.css';
 
 const tabs=[
-  ['overview','预测总览','Overview'],['tasks','任务与导入','Tasks & Import'],
-  ['structure','三维结构','3D Structure'],['residues','残基比较','Residue Comparison'],
-  ['optimization','改构评估','Optimization'],['outputs','图件与报告','Figures & Reports']
+  ['overview','预测总览','Prediction overview'],['tasks','发起预测 (云端/导入)','Run prediction'],
+  ['structure','三维口袋','3D pocket'],['residues','残基与 PLIP 相互作用','Residues & PLIP'],
+  ['optimization','改构前后对比','Compare derivatives']
 ] as const;
 
 type Kind='historical_research_assets'|'boltz_native'|'historical_d2';
@@ -189,8 +190,8 @@ export function BindingWorkspace({base,study,t,en}:{base:string;study:string;t:T
     </details></div>}
     {active==='structure'&&<BindingOverlay base={base} study={study} runs={data.predictions.runs} registryRevision={data.predictions.runs.length} t={t} en={en}/>}
     {active==='residues'&&<BindingContacts base={base} study={study} runs={data.predictions.runs} names={names} t={t} en={en} revision={data.predictions.runs.length}/>}
-    {active==='optimization'&&<><BindingOptimization {...{base,study,t,en}}/><ExperimentalNominationPanel {...{base,study,t,en}}/></>}
-    {active==='outputs'&&<BindingOutputs {...{base,study,t,en}}/>}
+    {active==='optimization'&&<BindingOptimization {...{base,study,t,en}}/>}
+    {requestedTab==='outputs'&&<Link className="primary" href={destination('reports',study,{bpSnapshot:new URLSearchParams(location.search).get('bpSnapshot')})+'#legacy-reports'}>{t('前往报告中心查看历史快照','Open archived snapshots in the report center')}</Link>}
     </div>
   </div>;
 }
@@ -199,7 +200,7 @@ function ResultRows({values,t}:{values:Record<string,unknown>;t:Translate}){
   type Summary={full_inchikey:string;valid_seed_count:number;seeds:number[];median_ic50_like_nm:number|null;minimum_ic50_like_nm:number|null;maximum_ic50_like_nm:number|null};
   const runs=(values.runs||[]) as Prediction[],summaries=(values.summaries||[]) as Summary[];
   const format=(n:number|null|undefined)=>typeof n==='number'?Number(n.toPrecision(6)).toString():'—';
-  return <div>{summaries.length>0&&<table><caption>{t('按有效 Seed 汇总','Summary by valid seed')}</caption><thead><tr><th>{t('分子','Molecule')}</th><th>n</th><th>{t('预测 IC50-like','Predicted IC50-like')} (nM)</th></tr></thead><tbody>{summaries.map((s,i)=><tr key={i}><td>{runs.find(r=>r.full_inchikey===s.full_inchikey)?.ligand_name||s.full_inchikey}</td><td>{s.valid_seed_count}</td><td>{format(s.median_ic50_like_nm)} · {seedEstimateLabel(s,t)}{s.valid_seed_count>=2&&<small> ({format(s.minimum_ic50_like_nm)}–{format(s.maximum_ic50_like_nm)} nM)</small>}</td></tr>)}</tbody></table>}
+  return <div>{summaries.length>0&&<table><caption>{t('按有效 Seed 汇总','Summary by valid seed')}</caption><thead><tr><th>{t('分子','Molecule')}</th><th>n</th><th>{t('预测 IC50-like','Predicted IC50-like')} (nM)</th></tr></thead><tbody>{summaries.map((s,i)=><tr key={i}><td>{runs.find(r=>r.full_inchikey===s.full_inchikey)?.ligand_name||t('分子','Molecule')+' '+(i+1)}</td><td>{s.valid_seed_count}</td><td>{format(s.median_ic50_like_nm)} · {seedEstimateLabel(s,t)}{s.valid_seed_count>=2&&<small> ({format(s.minimum_ic50_like_nm)}–{format(s.maximum_ic50_like_nm)} nM)</small>}</td></tr>)}</tbody></table>}
     {runs.length>0&&<table><caption>{t('各次预测及选中样本','Prediction runs and selected samples')}</caption><thead><tr><th>{t('分子','Molecule')}</th><th>Seed</th><th>{t('亲和力样本','Affinity sample')}</th><th>{t('模型原始输出','Raw model output')}</th><th>IC50-like (nM)</th><th>{t('结合概率','Binder probability')}</th><th>iPTM</th></tr></thead><tbody>{runs.map((r,i)=><tr key={i}><td>{r.ligand_name||r.molecule_label}</td><td>{r.seed??'—'}</td><td>{r.selected_index??'—'}</td><td>{format(r.affinity?.raw?.affinity_pred_value)}</td><td>{format(r.affinity?.ic50_like_nm)}</td><td>{format(r.affinity?.raw?.affinity_probability_binary)}</td><td>{format(r.display_iptm)}</td></tr>)}</tbody></table>}
     {Object.entries(values).filter(([k,v])=>Array.isArray(v)&&!['runs','summaries'].includes(k)).map(([key,value])=><details key={key} open={key==='conflicts'&&(value as unknown[]).length>0}><summary>{key} ({(value as unknown[]).length})</summary><pre>{JSON.stringify(value,null,2)}</pre></details>)}
     <details><summary>{t('完整来源与校验记录','Full provenance and validation')}</summary><pre>{JSON.stringify(values,null,2)}</pre></details></div>;

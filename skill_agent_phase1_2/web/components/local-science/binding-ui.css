@@ -44,3 +44,10 @@
 .bp-dialog-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
 @media(max-width:1200px){.research-main>main:has(.binding-ui){padding:10px 14px 20px}.research-shell:has(.binding-ui) .research-topbar{height:42px}.research-shell main .bp-tabs button{padding:7px 9px;font-size:13px}}
 @media(max-width:780px){.binding-ui .bp-report-layout,.binding-ui .bp-task-actions{grid-template-columns:minmax(0,1fr)}.binding-ui .bp-report-index{padding:10px 12px}.binding-ui .bp-tabs{margin-bottom:9px}}
+.science .cloud-wizard{display:grid;gap:10px;min-width:0}
+.science :is(.cloud-wizard h3,.wizard-step,.parent-decision){padding-top:16px;margin:12px 0 0;border-top:1px solid #dae6e6}
+.science .cloud-wizard label:has(input[type=radio]){display:flex;align-items:center;gap:8px;padding:8px;background:#f5f8f9;border-radius:7px}
+.science .cloud-wizard input[type=radio]{width:auto;accent-color:#136c65}
+.science .cloud-wizard .ready-card{background:#ecf8f1;color:#195945;padding:10px 14px;border-radius:8px}
+.science [role=tablist]{overflow-x:auto;scrollbar-width:thin}
+.science [role=tab][aria-selected=true]{color:#105d57;background:#e1f2ed;border-color:#257f75}

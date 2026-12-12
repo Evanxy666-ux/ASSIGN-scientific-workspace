@@ -138,8 +138,8 @@ function Viewer({root,frame,t}:{root:string;frame:Frame;t:Translate}){
       <select aria-label={t('高亮标准残基','Highlight canonical residue')} value={active} onChange={e=>{const v=e.target.value;select(v);setManifest(null);command(rt=>rt.select(v?Number(v):null));}}>
         <option value="">{t('选择残基','Select residue')}</option>{sites.map(n=><option key={n}>{n}</option>)}</select>
       <button type="button" onClick={()=>void png(false)}>{t('导出高清 PNG','Export high-resolution PNG')}</button>
-      <button type="button" onClick={()=>void png(true)}>{t('保存为报告图件','Save figure for report')}</button>
-      {savedFigure&&<span role="status">{t('已保存报告图件','Report figure saved')} · {savedFigure.slice(0,8)}</span>}
+      <button type="button" onClick={()=>void png(true)}>{t('保存当前 3D 视图到报告图件','Save current 3D view to report gallery')}</button>
+      {savedFigure&&<span role="status">{t('已存入报告图库，将在第 ⑥ 步类论文报告 Figure 2 中自动引用','Saved to the report gallery for Figure 2 in Step 6')} · {savedFigure.slice(0,8)}</span>}
       {manifest&&<button onClick={()=>downloadJson(manifest,'ASSIGN-M2-figure-'+String(manifest.png_sha256).slice(0,10)+'.json')}>{t('下载图件来源','Download figure provenance')}</button>}
 
       {ids.map(k=><div key={k}><strong style={{color:'#'+color(frame.inputs[k],ids.indexOf(k)).toString(16).padStart(6,'0')}}>{frame.inputs[k].label}</strong>
@@ -177,7 +177,7 @@ function NativeViewer({base,pose,t}:{base:string;pose:NativePose;t:Translate}){
       if(saveToReport){
         const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer())),v=>v.toString(16).padStart(2,'0')).join('');
         const saved=await post<{id:string}>(base+'/poses/'+pose.id+'/report-figure',{coordinate_sha256:pose.source_sha256,png_base64:shot.uri.split(',')[1],png_sha256:hash,camera:shot.camera,
-          view,representation:mode,surface,receptor,ligand},crypto.randomUUID());setReceipt(name+' · '+saved.id.slice(0,8));return;
+          view,representation:mode,surface,receptor,ligand},crypto.randomUUID());setReceipt(t('已存入报告图库，将在第 ⑥ 步类论文报告 Figure 2 中自动引用','Saved to the report gallery for Figure 2 in Step 6'));return;
       }
       const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1500);setReceipt(name);}
     catch(e){setFault(errorText(e));}finally{setBusy(false);}
@@ -190,7 +190,7 @@ function NativeViewer({base,pose,t}:{base:string;pose:NativePose;t:Translate}){
     <label><input type="checkbox" checked={ligand} onChange={e=>setLigand(e.target.checked)}/>{t('配体显隐','Show ligand')}</label>
     <label><input type="checkbox" checked={surface} onChange={e=>setSurface(e.target.checked)}/>{t('表面','Surface')}</label>
     <button aria-pressed={full.active} onClick={()=>void full.toggle()}>{full.active?t('退出全屏','Exit fullscreen'):t('全屏查看','Fullscreen view')}</button>
-    <button onClick={()=>void png()}>{busy?t('正在导出…','Exporting…'):t('导出高清 PNG','Export high-resolution PNG')}</button><button onClick={()=>void png(true)}>{t('保存为报告图件','Save figure for report')}</button></fieldset>
+    <button onClick={()=>void png()}>{busy?t('正在导出…','Exporting…'):t('导出高清 PNG','Export high-resolution PNG')}</button><button onClick={()=>void png(true)}>{t('保存当前 3D 视图到报告图件','Save current 3D view to report gallery')}</button></fieldset>
     {receipt&&<p className="mol-receipt" role="status">{receipt}</p>}{fault&&<p role="alert">{fault}</p>}
     <p>{pose.label} · {t('结构阶段','Structure stage')} · Seed {pose.seed??'—'} · <a download href={'/api/v1'+path}>{t('下载原始结构','Download original structure')}</a></p></section>;
 }

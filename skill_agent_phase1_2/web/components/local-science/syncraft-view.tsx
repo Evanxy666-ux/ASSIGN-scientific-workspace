@@ -41,6 +41,7 @@ export function SynCraft(props:Props){
   const q=new URLSearchParams(search);
   const [revision,refresh]=useState(0);
   const history=useRecord<{items:Generation[]}>(base+'/syncraft/generations?version_id='+encodeURIComponent(version.id),revision);
+  const inventory=useRecord<{molecules:{name:string;role:string;identity_hash:string;version_id:string;full_inchikey:string}[]}>(base+'/nominations',revision+props.derivatives.length);
   const parentHash=q.get('candidate')??q.get('parent')??selections.find(s=>version.candidates.some(c=>c.identity_hash===s.identity_hash))?.identity_hash;
   const c=version.candidates.find(c=>c.identity_hash===parentHash);
   const rows=(history.data?.items||[]).filter(g=>g.identity_hash===c?.identity_hash);
@@ -48,18 +49,30 @@ export function SynCraft(props:Props){
   const choices=accepted.filter((a,i)=>accepted.findIndex(b=>b.p.receipt?.child?.identity?.full_inchikey===a.p.receipt?.child?.identity?.full_inchikey)===i);
   const explicit=q.has('generation')||q.has('proposal');
   const derivativeFor=(g:Generation,p:Proposal)=>props.edits?.find(e=>e.generation_id===g.id&&e.proposal_id===p.proposal_id)?.child_identity_hash||p.receipt?.child?.identity?.identity_hash;
-  const item=explicit?accepted.find(a=>a.g.id===q.get('generation')&&a.p.proposal_id===q.get('proposal')&&(!q.get('derivative')||derivativeFor(a.g,a.p)===q.get('derivative'))):
+  const local=props.derivatives.filter(d=>d.parent_identity_hash===c?.identity_hash);
+  const rule=local.find(d=>d.id===q.get('localChild'));
+  const readable=(hash:string|undefined,i:number,ai:boolean)=>{
+    const entry=inventory.data?.molecules.find(m=>m.role==='DERIVATIVE'&&m.identity_hash===hash&&m.version_id===version.id);
+    return (entry?.name||((c?.mol_id||'')+(ai?'-SC':'-R')+(i+1)))+'（'+(ai?t('AI 辅助改构','AI-assisted'):t('本地规则改构','Local rule'))+'）';
+  };
+  const item=rule&&!explicit?undefined:explicit?accepted.find(a=>a.g.id===q.get('generation')&&a.p.proposal_id===q.get('proposal')&&(!q.get('derivative')||derivativeFor(a.g,a.p)===q.get('derivative'))):
     q.get('derivative')?choices.find(a=>derivativeFor(a.g,a.p)===q.get('derivative')):choices[0];
   const childHash=item?derivativeFor(item.g,item.p):undefined;
   const mode=q.get('mode')??(item?'AI':'LOCAL'),tab=q.get('tab')??(item?'comparison':'new');
   const invalid=(parentHash&&!c)||((explicit||q.has('derivative'))&&history.data&&!item)||['parent','generation','proposal','mode','tab'].some(k=>q.getAll(k).length>1);
-  function select(g:Generation,p:Proposal){navigate({candidate:null,parent:g.identity_hash,derivative:derivativeFor(g,p)||null,pose:null,construct:null,generation:g.id,proposal:p.proposal_id,tab:'comparison'});}
+  function select(g:Generation,p:Proposal){navigate({localChild:null,candidate:null,parent:g.identity_hash,derivative:derivativeFor(g,p)||null,pose:null,construct:null,generation:g.id,proposal:p.proposal_id,tab:'comparison'});}
   const reset=()=>navigate({candidate:null,parent:null,derivative:null,pose:null,construct:null,generation:null,proposal:null,tab:null,mode:null});
   return <div className="sc-workbench" data-testid="syncraft-results">
     <div className="sc-controls"><label>{t('选择母体','Selected parent')}<select aria-label={t('选择母体','Selected parent')} value={c?.identity_hash||''} onChange={e=>navigate({candidate:e.target.value,parent:null,derivative:null,pose:null,construct:null,generation:null,proposal:null,tab:null,mode:null})}><option disabled value="">{t('选择合格母体','Choose a qualified parent')}</option>{version.candidates.map(m=><option key={m.identity_hash} value={m.identity_hash}>{m.mol_id}</option>)}</select></label>
-      {choices.length>0&&<label>{t('已接纳衍生物','Accepted derivative')}<select aria-label={t('已接纳衍生物','Accepted derivative')} value={item?.p.receipt?.child?.identity?.full_inchikey||''} onChange={e=>{const a=choices.find(x=>x.p.receipt?.child?.identity?.full_inchikey===e.target.value);if(a)select(a.g,a.p);}}><option disabled value="">{t('选择衍生物','Choose derivative')}</option>{choices.map(({p})=>{const key=p.receipt!.child!.identity!.full_inchikey;return <option key={p.proposal_id} value={key}>{key}</option>;})}</select></label>}
+      {!!(choices.length+local.length)&&<label>{t('已接纳衍生物','Accepted derivative')}<select aria-label={t('已接纳衍生物','Accepted derivative')} value={rule?.id||item?.p.proposal_id||''} onChange={e=>{
+        const a=choices.find(x=>x.p.proposal_id===e.target.value);
+        if(a)select(a.g,a.p);else navigate({localChild:e.target.value,mode:'LOCAL',tab:'new',derivative:null,generation:null,proposal:null,pose:null});
+      }}><option disabled value="">{t('选择衍生物','Choose derivative')}</option>
+      {choices.map(({g,p},i)=><option key={p.proposal_id} value={p.proposal_id}>{readable(derivativeFor(g,p),i,true)}</option>)}
+      {local.map((d,i)=><option key={d.id} value={d.id}>{readable(d.child_identity_hash,i,false)}</option>)}</select></label>}
+      {rule&&<p>{readable(rule.child_identity_hash,local.indexOf(rule),false)} · {rule.rule}</p>}
       {c&&!invalid&&<Link href={destination('literature',currentContext().study,{version:version.id,source:version.source_id,candidate:c.identity_hash,parent:null,derivative:null,generation:null,proposal:null,pose:null,construct:null,tab:'comparison'})}>{t('母体与参考物比较','Compare parent with references')}</Link>}
-      {c&&<small>{selections.some(s=>s.identity_hash===c.identity_hash)?t('已保存的母体选择','Saved parent selection'):t('筛选候选','Screened candidate')} · {choices.length} {t('个已登记衍生物','registered derivatives')}</small>}
+      {c&&<small>{selections.some(s=>s.identity_hash===c.identity_hash)?t('已保存的母体选择','Saved parent selection'):t('筛选候选','Screened candidate')} · {choices.length+local.length} {t('个已登记衍生物','registered derivatives')}</small>}
     </div>
     {item&&childHash&&<nav className="actions" aria-label={t('衍生物分析','Derivative analyses')}>{([['admet','ADMET','ADMET'],['literature','参考物比较','Reference comparison'],['constructs','可用结构','Available structures']] as const).map(([view,z,en])=><Link key={view} href={destination(view,currentContext().study,{version:version.id,source:version.source_id,parent:item.g.identity_hash,candidate:null,derivative:childHash,pose:null,construct:null,generation:item.g.id,proposal:item.p.proposal_id,tab:view==='literature'?'comparison':null})}>{t(z,en)}</Link>)}</nav>}
     {invalid?<div role="alert">{t('此选择与当前研究或筛选版本不一致。','This selection is unavailable in the current study or screening version.')} <button onClick={reset}>{t('恢复已登记结果','Restore saved selection')}</button></div>:
