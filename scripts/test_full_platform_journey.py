@@ -105,10 +105,14 @@ class FullJourney(Journey):
                       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
                       const rect=name=>document.querySelector('.research-'+name).getBoundingClientRect();
                       const root=document.documentElement;
-                      return [rect('nav').right,rect('main').left,rect('topbar').left,root.scrollWidth,root.clientWidth];
+                      const bar=rect('topbar');
+                      const visible=[...document.querySelectorAll('.research-topbar :is(a,select,button,b)')]
+                        .map(el=>el.getBoundingClientRect()).filter(box=>box.width);
+                      const fits=visible.every(box=>box.top>=bar.top-.5&&box.bottom<=bar.bottom+.5&&box.left>=bar.left-.5&&box.right<=bar.right+.5);
+                      return [rect('nav').right,rect('main').left,bar.left,root.scrollWidth,root.clientWidth,fits];
                     }""")
-                    nav,main,top,scroll,client=bounds
-                    check(nav>0 and nav<=main+.5 and nav<=top+.5 and scroll<=client,f"Sidebar overlap or overflow {route} {width}: {bounds}")
+                    nav,main,top,scroll,client,fits=bounds
+                    check(fits and nav>0 and nav<=main+.5 and nav<=top+.5 and scroll<=client,f"Sidebar overlap or overflow {route} {width}: {bounds}")
                     self.record("workflow layout",{"route":route,"width":width,"bounds":bounds})
         finally:
             if original:

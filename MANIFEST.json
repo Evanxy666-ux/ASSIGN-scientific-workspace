@@ -455,8 +455,8 @@
     },
     {
       "path": "scripts/test_full_platform_journey.py",
-      "bytes": 20279,
-      "sha256": "292e80700809a0a0f9593a182957ac66ae869a4cfced22d5026460f2c986963e"
+      "bytes": 20679,
+      "sha256": "9f2a95736e13c9c9ae341b57870dc45954d7ed950ee97aabb3d82a04671fdf92"
     },
     {
       "path": "scripts/test_m3_unified_release.py",
@@ -2925,8 +2925,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/app/research.css",
-      "bytes": 43451,
-      "sha256": "4dd5807b1e7a4650d9a6756dac313b670e003f118ac8b4c965d0ea7e6b92f41d"
+      "bytes": 43791,
+      "sha256": "28cdef0fcba8b16bf69d576b9a81d5d2201dcf861488bafa3a36dbb32756efb5"
     },
     {
       "path": "skill_agent_phase1_2/web/app/research/page.tsx",
@@ -3060,8 +3060,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/binding-ui.css",
-      "bytes": 5231,
-      "sha256": "b9ef1240f15af95094268bf259c57eec3029bdc7bbb0d6906d69bd1ef89a8d1b"
+      "bytes": 5106,
+      "sha256": "d005161519762a0bd3fd2b683da7dc9005eec54a95c81bfea4450e8439c35f9a"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/binding-viewers.css",

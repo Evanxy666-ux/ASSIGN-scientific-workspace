@@ -77,8 +77,14 @@
 .ux-shell .research-nav nav>div>a svg{color:#a7c8c2}
 .ux-shell .research-nav nav a:hover{background:#28484d}
 .ux-shell .research-nav nav a[aria-current=page]{background:#31575a;border-left-color:#89d4bd;color:white}
-.ux-shell .research-topbar{background:#fff;gap:12px;padding-inline:clamp(14px,3vw,40px)}
-.ux-shell .context-crumb{display:flex;align-items:center;gap:9px;min-width:0}.ux-shell .context-crumb>a{color:var(--ux-accent)}
+.ux-shell .research-topbar{background:#fff;height:auto;min-height:64px;padding-block:8px;gap:12px;padding-inline:clamp(14px,3vw,40px)}
+.ux-shell .context-crumb{display:flex;align-items:center;gap:9px;min-width:0}.ux-shell .context-crumb>a{color:var(--ux-accent);white-space:nowrap}
+.ux-shell .context-controls{flex:none;flex-wrap:nowrap}
+@media(min-width:769px) and (max-width:1100px){
+  .ux-shell .context-crumb{flex:1}
+  .ux-shell .context-crumb select{flex:1}
+  .ux-shell .context-crumb:has(select)>b,.ux-shell .context-crumb select+span{display:none}
+}
 .ux-shell .context-crumb select{font:inherit;font-weight:600;padding:5px 8px;max-width:min(28vw,330px);min-width:0}
 .ux-shell .context-controls,.ux-shell .context-controls a{white-space:nowrap}
 .ux-shell .research-page-heading{margin-bottom:16px}

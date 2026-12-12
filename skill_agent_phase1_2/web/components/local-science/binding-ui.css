@@ -1,6 +1,5 @@
 /* Binding prediction uses the available study area; other study views retain their layout. */
 .research-main>main:has(.binding-ui){width:100%;max-width:none;padding:14px clamp(16px,2vw,32px) 26px;box-sizing:border-box}
-.research-shell:has(.binding-ui) .research-topbar{height:48px}
 .research-shell main:has(.binding-ui) .research-page-heading{margin:0 0 4px}
 .research-shell main:has(.binding-ui) .research-page-heading>div{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
 .research-shell main:has(.binding-ui) .research-page-heading h1{font-size:clamp(21px,1.8vw,30px);margin:0}
@@ -42,7 +41,7 @@
 .bp-figure-dialog::backdrop{background:rgba(14,35,46,.68)}
 .bp-figure-dialog img{display:block;width:100%;height:min(66dvh,740px);object-fit:contain}
 .bp-dialog-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
-@media(max-width:1200px){.research-main>main:has(.binding-ui){padding:10px 14px 20px}.research-shell:has(.binding-ui) .research-topbar{height:42px}.research-shell main .bp-tabs button{padding:7px 9px;font-size:13px}}
+@media(max-width:1200px){.research-main>main:has(.binding-ui){padding:10px 14px 20px}.research-shell main .bp-tabs button{padding:7px 9px;font-size:13px}}
 @media(max-width:780px){.binding-ui .bp-report-layout,.binding-ui .bp-task-actions{grid-template-columns:minmax(0,1fr)}.binding-ui .bp-report-index{padding:10px 12px}.binding-ui .bp-tabs{margin-bottom:9px}}
 .science .cloud-wizard{display:grid;gap:10px;min-width:0}
 .science :is(.cloud-wizard h3,.wizard-step,.parent-decision){padding-top:16px;margin:12px 0 0;border-top:1px solid #dae6e6}
