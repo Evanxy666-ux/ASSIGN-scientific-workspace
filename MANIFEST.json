@@ -340,8 +340,8 @@
     },
     {
       "path": "scripts/capture_showcase_plates.cjs",
-      "bytes": 14398,
-      "sha256": "e44f29ff15d77f2467a310031c8478a30602eca4367c9512373d5a58bfdc4d2b"
+      "bytes": 16361,
+      "sha256": "4ce4a04f402b6fc203da63bb8260f9865638eaed54516fa70b2c69434861bbaa"
     },
     {
       "path": "scripts/configure_cpu_role.sql",

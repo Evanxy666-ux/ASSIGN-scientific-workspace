@@ -194,11 +194,39 @@ async function run(){
       await fig.evaluate(img=>img.decode());await plate('figure'+(i+1),fig,true);
     }
     const table=report.locator('table').first();
-    await table.evaluate(el=>{
-      const container=el.closest('.table-wrap');if(container)container.style.overflow='visible';
-      el.style.width='1650px';el.style.maxWidth='none';el.style.background='#ffffff';
+    // Reflow a read-only print copy outside the horizontal scroller. Repeat
+    // the identifier on continuation lines and retain every source cell.
+    const layout=await table.evaluate(el=>{
+      const panel=document.createElement('div');
+      panel.id='showcase-print-table';
+      panel.style.cssText='all:initial;position:fixed;z-index:2147483646;top:0;left:0;width:1200px;min-height:656px;box-sizing:border-box;background:white;color:#102d36;padding:24px 36px;display:flex;flex-direction:column;justify-content:space-between;gap:14px;font:18px/1.35 "Microsoft YaHei",sans-serif';
+      const title=document.createElement('div');
+      title.textContent=el.caption.textContent;
+      title.style.cssText='color:#12676a;font-size:26px;letter-spacing:1px;font-weight:700';
+      panel.appendChild(title);
+      const selected=[[0,1,2,3,4,5],[0,6,7,8,9,10,11],[0,12,13,14,15,16,17]];
+      for(const group of selected){
+        const block=document.createElement('table');
+        block.style.cssText='all:unset;display:table;width:100%;table-layout:fixed;border-collapse:collapse;border-block:3px solid #173c44;color:#102d36';
+        for(const row of el.rows){
+          const line=block.insertRow();
+          for(const index of group){
+            const original=row.cells[index],cell=line.insertCell(),heading=original.tagName==='TH';
+            cell.textContent=original.textContent;
+            cell.style.cssText='all:unset;display:table-cell;white-space:normal;overflow-wrap:anywhere;vertical-align:middle;padding:8px 5px;text-align:center';
+            if(heading)cell.style.cssText+=';color:#105d60;font-weight:700;background:#f0f8f7;border-bottom:1px solid #1a5861';
+            else if(index===0)cell.style.fontWeight='700';
+          }
+        }
+        panel.appendChild(block);
+      }
+      document.body.appendChild(panel);
+      return {columns:new Set(selected.flat()).size,rows:el.rows.length-1,height:panel.offsetHeight};
     });
-    await plate('table',table,true);
+    assert(layout.columns===18&&layout.rows>0&&layout.height<1050,'UNFIT_REPORT_TABLE');
+    meta.table_layout=layout;
+    const print=page.locator('#showcase-print-table');
+    try{await plate('table',print,true);}finally{await print.evaluate(el=>el.remove());}
     const appendix=report.locator('.provenance-drawer').last();
     await appendix.evaluate(d=>{d.open=true;});
     await plate('appendix',appendix);
