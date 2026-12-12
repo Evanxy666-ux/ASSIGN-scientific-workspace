@@ -455,8 +455,8 @@
     },
     {
       "path": "scripts/test_full_platform_journey.py",
-      "bytes": 17914,
-      "sha256": "fae0f3455fb163d15a55a584452f815f11a24e3e26ab57013d0abf7d2bdfbfb3"
+      "bytes": 20279,
+      "sha256": "292e80700809a0a0f9593a182957ac66ae869a4cfced22d5026460f2c986963e"
     },
     {
       "path": "scripts/test_m3_unified_release.py",
@@ -2925,8 +2925,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/app/research.css",
-      "bytes": 43475,
-      "sha256": "93ddf696cc216a95e1de75dc4751cb9a06f40728f1e5b0206b2129c9c4c9eba5"
+      "bytes": 43451,
+      "sha256": "4dd5807b1e7a4650d9a6756dac313b670e003f118ac8b4c965d0ea7e6b92f41d"
     },
     {
       "path": "skill_agent_phase1_2/web/app/research/page.tsx",
@@ -3164,9 +3164,14 @@
       "sha256": "a591ad150ef6f1e23b1cb62b9d62158c0d96687cd73135664bdfd5bc434cd9ec"
     },
     {
+      "path": "skill_agent_phase1_2/web/components/local-science/fishing-selection.ts",
+      "bytes": 1708,
+      "sha256": "f0c6e4879a712ed3ec78c550f4c99fd0713c4c5398a1051fcf5153904c5ec8d2"
+    },
+    {
       "path": "skill_agent_phase1_2/web/components/local-science/fishing-view.tsx",
-      "bytes": 14467,
-      "sha256": "d970798e6ab9a700c03ec2d805160b0bacb4b4a1ff5b06082d6bc889edea6cb4"
+      "bytes": 14239,
+      "sha256": "6100ae2e6c88a55e50d10a03ae6ff8ff39984953f5ffbf2fb59e09abce006bfb"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/historical-evidence.tsx",
@@ -3470,8 +3475,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/tests/workflow-report.test.mjs",
-      "bytes": 2135,
-      "sha256": "4fdc9238b8bfd83aa82ae372152d30ea7e4d79cf9128d81877958d468493c746"
+      "bytes": 4713,
+      "sha256": "5eeadc9daf7b329d77babb22d79b2b32f92f8f3c5a6006e33fce39290f45c80a"
     },
     {
       "path": "skill_agent_phase1_2/web/tsconfig.json",

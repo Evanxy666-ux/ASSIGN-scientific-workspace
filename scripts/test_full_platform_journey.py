@@ -76,7 +76,43 @@ class FullJourney(Journey):
         self.page.get_by_label(re.compile("^Return source")).select_option("SIMULATED")
         result=self.exchange(self.button("Register returned result"),"/returns")
         check(result.get("source_sha256")==sha256((EXAMPLES/"target_fishing_demo.csv").read_bytes()),"Return source hash mismatch")
+        self.page.goto(f"{self.url}/target-fishing?study={self.rid}")
+        panel=self.page.get_by_test_id("fishing-handoff")
+        chart=panel.get_by_test_id("fishing-return").first.locator("svg[data-research-figure]")
+        chart.wait_for()
+        check(panel.get_attribute("data-identity")==handoff["identity_hash"],"Returned molecule not selected")
+        query=panel.get_by_label("Query molecule")
+        selected=query.input_value()
+        other=query.evaluate("(el)=>Array.from(el.options).find(o=>o.value!==el.value)?.value")
+        check(bool(other),"Missing second query molecule")
+        query.select_option(other)
+        chart.wait_for(state="detached")
+        query.select_option(selected)
+        chart.wait_for()
         self.record("target fishing export and return",{"handoff":handoff["id"],"return":result["source_sha256"]})
+
+    def workflow_layout(self):
+        original=self.page.viewport_size
+        try:
+            for route in ("candidates","literature","binding-predictions","target-fishing","syncraft","reports"):
+                self.page.goto(f"{self.url}/{route}?study={self.rid}")
+                self.page.locator(f'.study-pipeline a[aria-current="step"][href^="/{route}?"]').wait_for(state="attached")
+                self.page.locator(".workflow-goal" if route!="reports" else '[data-testid="manuscript-library"]').wait_for()
+                for width,height in ((1440,900),(960,800)):
+                    self.page.set_viewport_size({"width":width,"height":height})
+                    bounds=self.page.evaluate("""async()=>{
+                      await document.fonts.ready;
+                      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+                      const rect=name=>document.querySelector('.research-'+name).getBoundingClientRect();
+                      const root=document.documentElement;
+                      return [rect('nav').right,rect('main').left,rect('topbar').left,root.scrollWidth,root.clientWidth];
+                    }""")
+                    nav,main,top,scroll,client=bounds
+                    check(nav>0 and nav<=main+.5 and nav<=top+.5 and scroll<=client,f"Sidebar overlap or overflow {route} {width}: {bounds}")
+                    self.record("workflow layout",{"route":route,"width":width,"bounds":bounds})
+        finally:
+            if original:
+                self.page.set_viewport_size(original)
 
     def native(self, golden):
         proof=json.loads((golden/"receipt.json").read_bytes())
@@ -249,6 +285,7 @@ def main():
                 journey.failure_guidance()
                 journey.syn_ai(state)
                 journey.fishing()
+                journey.workflow_layout()
                 if args.with_plip:journey.contacts()
                 journey.reports()
                 journey.formats_and_isolation(rid)

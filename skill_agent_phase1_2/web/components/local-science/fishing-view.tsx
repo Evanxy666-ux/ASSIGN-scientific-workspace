@@ -1,6 +1,8 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
 import Link from 'next/link';
+import {useSearch} from './research-context';
+import {fishingSelection} from './fishing-selection';
 import {explain,get,getFile,post} from './api-client';
 import {filePayload,metric} from './science-types';
 import {contextToken,destination} from './navigation';
@@ -39,13 +41,16 @@ export function Fishing({base,data,versionId,en,t,submit}:{submit:Submit;base:st
   const [reason,setReason]=useState('');
   const current=()=>scope.current!==null&&scope.current===contextToken();
   useEffect(()=>{let live=true;setItems(null);setSubjects([]);
-    get<Subject[]>(endpoint+'/subjects').then(rows=>{if(live)setSubjects(rows);}).catch(e=>{if(live)setError(e);});
-    get<{items:Handoff[]}>(endpoint+(versionId?'?version_id='+encodeURIComponent(versionId):'')).then(r=>{if(live)setItems(r.items);}).catch(e=>{if(live)setError(e);});
+    Promise.all([
+      get<Subject[]>(endpoint+'/subjects'),
+      get<{items:Handoff[]}>(endpoint+(versionId?'?version_id='+encodeURIComponent(versionId):'')),
+    ]).then(([rows,result])=>{if(live){setSubjects(rows);setItems(result.items);}})
+      .catch(e=>{if(live)setError(e);});
     return()=>{live=false;};},[endpoint,generation,versionId]);
-  const parents=subjects.filter(s=>!versionId||s.version_id===versionId).map(s=>({value:s.id,version:s.version_id,c:{mol_id:s.name,identity_hash:s.identity_hash,identity:{full_inchikey:s.full_inchikey}},role:s.role}));
-  const choice=parents.find(p=>p.value===parent)??parents[0];
-  const scoped=(items??[]).filter(h=>h.research_id===data.research_id&&h.version_id===choice?.version&&h.identity_hash===choice?.c.identity_hash&&h.full_inchikey===choice?.c.identity.full_inchikey);
-  const active=scoped.find(h=>h.id===selected)??scoped[0];
+  const query=new URLSearchParams(useSearch());
+  const {available,subject:choice,scoped,active}=fishingSelection(
+    subjects,items??[],data.research_id,versionId,query,parent,selected,
+  );
   function resetFiles(){setInput(null);setReceipt(null);setSource('USER_SUPPLIED');}
   async function perform(fn:()=>Promise<void>){if(lock.current||!current())return;lock.current=true;setBusy(true);setError(null);try{await fn();}catch(e){if(current())setError(e);}finally{lock.current=false;if(current())setBusy(false);}}
   async function write<T>(path:string,body:Record<string,string>){
@@ -54,11 +59,11 @@ export function Fishing({base,data,versionId,en,t,submit}:{submit:Submit;base:st
     const result=await post<T>(path,body,pending.current.key);if(!current())throw Error('FISHING_CONTEXT_CHANGED');pending.current={signature:'',key:''};reload(x=>x+1);return result;
   }
   const feedback=error instanceof Error&&error.message==='CHECKSUM_MISMATCH'?t('下载的原件与登记哈希不一致。','The download did not match its registered checksum.'):error instanceof Error&&error.message==='INVALID_FILE_SIZE'?t('CSV 需为非空文件。结果上限 1 MB，回执上限 16 KiB。','Select a nonempty CSV. The result limit is 1 MB and the receipt limit is 16 KiB.'):explain(error,en);
-  return <section className="panel" data-testid="fishing-handoff" data-version={choice?.version} data-identity={choice?.c.identity_hash}><h2>{t('第一步：生成查询分子 3D 构象（供 DrugCLIP 反钓）','1 · Prepare a 3D query for DrugCLIP')}</h2>
+  return <section className="panel" data-testid="fishing-handoff" data-version={choice?.version_id} data-identity={choice?.identity_hash}><h2>{t('第一步：生成查询分子 3D 构象（供 DrugCLIP 反钓）','1 · Prepare a 3D query for DrugCLIP')}</h2>
     <p>{t('选择初筛合格分子、已保存母体或衍生物生成 3D 查询文件，再登记返回数据及来源。','Choose a screened molecule, parent or derivative to generate a 3D query, then register the returned data and its source.')}</p>
     {error!=null&&<p role="alert" className="error">{feedback} <button onClick={()=>{setError(null);reload(n=>n+1);}}>{t('重新读取','Reload')}</button></p>}
-    {choice?<><label>{t('查询分子','Query molecule')}<select value={choice.value} disabled={busy} onChange={e=>{setParent(e.target.value);setSelected('');resetFiles();}}>{(['CANDIDATE','PARENT','DERIVATIVE'] as const).map(role=><optgroup key={role} label={{CANDIDATE:t('初筛候选','Screened candidates'),PARENT:t('母体','Parents'),DERIVATIVE:t('衍生物','Derivatives')}[role]}>{parents.filter(p=>p.role===role).map(p=><option key={p.value} value={p.value}>{p.c.mol_id}（{({CANDIDATE:t('初筛候选','Candidate'),PARENT:t('母体','Parent'),DERIVATIVE:t('衍生物','Derivative')})[p.role]}）</option>)}</optgroup>)}</select></label>
-    <button className="primary" disabled={busy} onClick={()=>void perform(async()=>{const result=await write<Handoff>(endpoint,{version_id:choice.version,identity_hash:choice.c.identity_hash,...(choice.role==='DERIVATIVE'?{derivative_id:choice.value}:{})});setSelected(result.id);await download(endpoint+'/'+result.id+'/sdf',result.sdf_sha256,'query.sdf',current);})}>{t('生成并下载 3D 查询文件 (.sdf)','Generate and download 3D query (.sdf)')}</button></>:<p>{t('请先运行筛选以登记合格分子。','Run screening to register an eligible molecule.')}</p>}
+    {choice?<><label>{t('查询分子','Query molecule')}<select value={choice.id} disabled={busy} onChange={e=>{setParent(e.target.value);setSelected('');resetFiles();}}>{(['CANDIDATE','PARENT','DERIVATIVE'] as const).map(role=><optgroup key={role} label={{CANDIDATE:t('初筛候选','Screened candidates'),PARENT:t('母体','Parents'),DERIVATIVE:t('衍生物','Derivatives')}[role]}>{available.filter(p=>p.role===role).map(p=><option key={p.id} value={p.id}>{p.name}（{({CANDIDATE:t('初筛候选','Candidate'),PARENT:t('母体','Parent'),DERIVATIVE:t('衍生物','Derivative')})[p.role]}）</option>)}</optgroup>)}</select></label>
+    <button className="primary" disabled={busy} onClick={()=>void perform(async()=>{const result=await write<Handoff>(endpoint,{version_id:choice.version_id,identity_hash:choice.identity_hash,...(choice.role==='DERIVATIVE'?{derivative_id:choice.id}:{})});setParent(choice.id);setSelected(result.id);await download(endpoint+'/'+result.id+'/sdf',result.sdf_sha256,'query.sdf',current);})}>{t('生成并下载 3D 查询文件 (.sdf)','Generate and download 3D query (.sdf)')}</button></>:items&&<p>{t('请先运行筛选以登记合格分子。','Run screening to register an eligible molecule.')}</p>}
     {items===null&&error===null&&<p role="status">{t('正在读取交接记录…','Loading handoffs…')}</p>}
     {choice&&items&&!active&&<p>{t('当前分子尚无交接记录。','No handoff registered for this molecule.')}</p>}
     {active&&<><label>{t('已登记交接','Saved handoff')}<select value={active.id} disabled={busy} onChange={e=>{setSelected(e.target.value);resetFiles();}}>{scoped.map(h=><option value={h.id} key={h.id}>{h.mol_id} · {h.id.slice(0,8)}</option>)}</select></label>

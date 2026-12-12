@@ -63,7 +63,7 @@
 
 /* Study selection and the scoped scientific workspace */
 .ux-shell {--ux-ink:#152e3a;--ux-accent:#09675f;--ux-line:#cfddda;--ux-paper:#f5f7f4;background:var(--ux-paper)}
-.ux-shell .research-main {min-width:0;color:var(--ux-ink)}
+.ux-shell .research-main {min-width:0;overflow-x:clip;color:var(--ux-ink)}
 .ux-shell .research-main>main{padding:clamp(20px,3vw,46px);max-width:1580px}
 .ux-shell .research-nav{background:#19383e;border:0;color:#e2efec}
 .ux-shell .research-brand{padding:4px 14px 22px}
@@ -107,12 +107,12 @@
 .hub-assistant dl>div{display:flex;justify-content:space-between;gap:6px;font-size:13px}.hub-assistant dd{margin:0;font-weight:650}
 .hub-assistant>a,.hub-last a{display:block;margin:7px 0;color:#14594e;font-weight:600}.hub-assistant a.hub-main-action{color:#fff;padding:8px 12px;border-radius:5px}
 .hub-last{border-top:1px solid #c6d8cd;margin-top:14px;padding-top:8px}.hub-last a{font-size:13px}
-@media(min-width:769px){.ux-shell{display:grid;grid-template-columns:222px minmax(0,1fr);align-items:start}.ux-shell .research-nav{position:sticky;inset:auto;top:0;height:100vh;width:100%;min-height:0;overflow-y:auto}.ux-shell .research-main{margin:0}}
+@media(min-width:769px){.ux-shell{display:grid;grid-template-columns:258px minmax(0,1fr);align-items:start}.ux-shell .research-nav{box-sizing:border-box;position:sticky;inset:auto;top:0;height:100vh;width:100%;min-height:0;overflow-y:auto}.ux-shell .research-main{margin:0}}
 @media(max-width:1050px){.hub-columns{grid-template-columns:minmax(0,1.45fr) minmax(205px,1fr)}.dir-colnames,.ux-shell a.dir-study{grid-template-columns:1.4fr 1fr 1rem}.dir-colnames span:nth-child(3),.dir-study time{display:none}}
-@media(max-width:768px){.ux-shell{display:block}.ux-shell .research-nav{position:fixed}.ux-shell .research-close{color:white}.ux-shell .research-main>main{padding:18px 12px}.ux-shell .context-crumb>a,.ux-shell .context-crumb>span,.ux-shell .context-crumb>b:not(:first-child){display:none}.ux-shell .context-crumb select{max-width:33vw}.ux-shell .context-controls{gap:6px}.ux-shell .context-controls a,.ux-shell .context-controls button{font-size:12px}.ux-shell .context-crumb{flex:1}.ux-shell .research-topbar{gap:6px}.ux-shell .research-menu{flex-shrink:0}.hub-columns{grid-template-columns:minmax(0,1fr)}.dir-heading{flex-wrap:wrap}.dir-heading input{width:100%}.dir-colnames{display:none}.ux-shell a.dir-study{grid-template-columns:minmax(0,1fr) 1rem;gap:4px}.dir-study .dir-assets{grid-row:2;grid-column:1}.dir-study>span:last-child{grid-column:2;grid-row:1 / span 2}.hub-stages ol{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:768px){.ux-shell{display:block}.ux-shell .research-nav{position:fixed;box-sizing:border-box;width:min(258px,90vw)}.ux-shell .research-close{color:white}.ux-shell .research-main>main{padding:18px 12px}.ux-shell .context-crumb>a,.ux-shell .context-crumb>span,.ux-shell .context-crumb>b:not(:first-child){display:none}.ux-shell .context-crumb select{max-width:33vw}.ux-shell .context-controls{gap:6px}.ux-shell .context-controls a,.ux-shell .context-controls button{font-size:12px}.ux-shell .context-crumb{flex:1}.ux-shell .research-topbar{gap:6px}.ux-shell .research-menu{flex-shrink:0}.hub-columns{grid-template-columns:minmax(0,1fr)}.dir-heading{flex-wrap:wrap}.dir-heading input{width:100%}.dir-colnames{display:none}.ux-shell a.dir-study{grid-template-columns:minmax(0,1fr) 1rem;gap:4px}.dir-study .dir-assets{grid-row:2;grid-column:1}.dir-study>span:last-child{grid-column:2;grid-row:1 / span 2}.hub-stages ol{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media print{.ux-shell{display:block}.ux-shell .research-main{margin:0}.ux-shell .research-nav{display:none}}
 .ux-shell.research-shell{background:#f4f7f8;color:#19343f;--line:#dce5e8;--accent:#146d69}
-.ux-shell .research-nav{background:#132f38;color:#f2faf8;width:258px;overflow:auto}
+.ux-shell .research-nav{background:#132f38;color:#f2faf8;overflow:auto}
 .ux-shell .research-nav :is(a,button){color:#dfebee;line-height:1.45;white-space:normal}
 .ux-shell .research-nav a svg{flex:none}
 .ux-shell .research-nav :is(.research-brand a,.research-brand){color:white}
@@ -129,4 +129,3 @@
 .ux-shell .science :is(button.primary,.next-step){background:#10675f;color:white;border:1px solid #10675f;border-radius:8px;text-decoration:none;padding:.57rem .95rem;font-weight:600;line-height:1.4}
 .ux-shell .science :is(button.primary,.next-step):hover{background:#074f4d}
 .ux-shell .science button:disabled{opacity:.52}
-@media(min-width:1101px){.ux-shell.research-shell{grid-template-columns:258px minmax(0,1fr)}}
