@@ -3,6 +3,7 @@ import {Suspense,type ReactNode} from 'react';
 import {RouteContextObserver} from '../components/local-science/research-context';
 import {FigureLightbox} from '../components/local-science/figure-lightbox';
 import './globals.css';
+import './showcase.css';
 import './research.css';
 import './local-science.css';
 import './syncraft.css';

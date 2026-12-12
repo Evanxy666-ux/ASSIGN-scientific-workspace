@@ -22,7 +22,7 @@ MAX_BLOB_BYTES = 10_000_000
 FORBIDDEN_DIRECTORIES = {
     b"artifacts", b"environments", b"postgres", b"qa", b"releases", b"runtime", b"secrets",
 }
-FORBIDDEN_EXTENSIONS = (b".ckpt", b".dpapi", b".dump", b".ppk")
+FORBIDDEN_EXTENSIONS = (b".ckpt", b".dpapi", b".dump", b".ppk", b".mp4", b".wav")
 CONTENT_RULES = {
     "API_KEY": re.compile(rb"(?<![A-Za-z0-9_])sk-[A-Za-z0-9_-]{16,}"),
     "GITHUB_TOKEN": re.compile(rb"(?<![A-Za-z0-9_])(?:ghp_|gho_|ghu_|ghs_|ghr_|github_pat_)[A-Za-z0-9_]{16,}"),
@@ -211,11 +211,11 @@ def scan_history(git, base, head):
         for rule in path_findings(path):
             add(rule, oid, commit, path)
     for oid in sorted(blobs):
-        if inventory[oid][1] > MAX_BLOB_BYTES:
+        if inventory[oid][1] >= MAX_BLOB_BYTES:
             for path in sorted(blob_paths[oid]):
                 add("BLOB_TOO_LARGE", oid, entries[oid, path], path)
 
-    readable = sorted(oid for oid in blobs if inventory[oid][1] <= MAX_BLOB_BYTES)
+    readable = sorted(oid for oid in blobs if inventory[oid][1] < MAX_BLOB_BYTES)
     for oid, content in read_object_contents(git, [*commits, *readable], inventory):
         for rule in content_findings(content):
             if oid in blobs:

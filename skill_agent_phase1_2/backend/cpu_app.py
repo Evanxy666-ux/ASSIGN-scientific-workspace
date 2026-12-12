@@ -176,6 +176,8 @@ def create_app(settings=None):
     app = FastAPI(lifespan=lifespan, title="ASSIGN CPU Scientific Workspace", docs_url=None, redoc_url=None,
                   openapi_url=None)
     app.state.settings = settings
+    from . import showcase
+    app.include_router(showcase.router(showcase.media_directory(settings)))
     app.state.sessions = Sessions()
     from . import case_library, cpu_byok, cpu_syncraft_generation
     app.state.unified_assistant = os.environ.get("ASSIGN_AGENT_AUTH_MODE") == "local-byok"

@@ -1,7 +1,7 @@
 {
   "format": "ASSIGN-unified-source-v1",
-  "status": "PHASE_UX_REPORT_OVERHAUL six-step workflow and manuscript reports",
-  "source_base": "1855d79149c452bfedf86f92ed014eb950df5308",
+  "status": "PHASE_ASTRAL_SHOWCASE_VIDEO cinematic showcase and local media",
+  "source_base": "2717a5a9549c2efa0d30301bea10b73706dc5c91",
   "files": [
     {
       "path": ".env.example",
@@ -15,8 +15,8 @@
     },
     {
       "path": ".gitignore",
-      "bytes": 404,
-      "sha256": "c56ddbad6e6f83fd4669cfc9a5df6a6e75a686e52dd3edcd13e3eda8ddc3f335"
+      "bytes": 543,
+      "sha256": "cb339caadd445056033c9565c46fb3ff7af5377604f8c24a2d97c10633a03315"
     },
     {
       "path": "AGENTS.md",
@@ -325,8 +325,8 @@
     },
     {
       "path": "scripts/assign_handoff.py",
-      "bytes": 2403,
-      "sha256": "00b1567d9335e0740e8c06c7b4facfd8ca2069db0398628af15273c2e5de74e9"
+      "bytes": 2402,
+      "sha256": "edc129baeca17ea98add0228ecea20e48dbab495e5195ae39cfb3d74613741a5"
     },
     {
       "path": "scripts/assign_supervisor.py",
@@ -370,8 +370,8 @@
     },
     {
       "path": "scripts/pre-push-hygiene-audit.py",
-      "bytes": 12680,
-      "sha256": "9afe74dfda977652c51570c29c032799593d831d339926bb43f1fc14fd40c1cb"
+      "bytes": 12698,
+      "sha256": "bb33957359351e8eda906db1c1e9d3e3b4c8d2a87af6d0274ca554470902bcdb"
     },
     {
       "path": "scripts/preview.ps1",
@@ -437,6 +437,11 @@
       "path": "scripts/switch_unified_release.py",
       "bytes": 10457,
       "sha256": "292430b49a602ac32f5c8ba521a9b0b71fef885ab9c27b3c54a63013ac4c206f"
+    },
+    {
+      "path": "scripts/synthesize_showcase_audio.py",
+      "bytes": 3728,
+      "sha256": "a429cb85deb6f2edea7c5fe7ab0904a7ef6e0121d91b33d9fae6f2ce2b48c4c9"
     },
     {
       "path": "scripts/test-unified-paths.ps1",
@@ -735,8 +740,8 @@
     },
     {
       "path": "skill_agent_phase1_2/backend/cpu_app.py",
-      "bytes": 22678,
-      "sha256": "9fd88621aab487390ed692ad8896a89f0d755ad4391551c4cc1c38b56842f12d"
+      "bytes": 22781,
+      "sha256": "7ae78f3647ba71c4d0a02c8356ea6349e1476630bc41053adde47ee8e39ac54a"
     },
     {
       "path": "skill_agent_phase1_2/backend/cpu_byok.py",
@@ -1527,6 +1532,11 @@
       "path": "skill_agent_phase1_2/backend/security.py",
       "bytes": 9003,
       "sha256": "5659b45355f74992304348d5b3bce34201c57900396b86cc1f83e555ebe5b00a"
+    },
+    {
+      "path": "skill_agent_phase1_2/backend/showcase.py",
+      "bytes": 2857,
+      "sha256": "c58d62a7229a4f8c5f4e8a176ee16c3a9c759ef87b13b685656cdef50ecd9f5c"
     },
     {
       "path": "skill_agent_phase1_2/backend/staging_recovery.py",
@@ -2875,8 +2885,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/app/layout.tsx",
-      "bytes": 737,
-      "sha256": "0a0f6eb55e236c35a6952e61fabcb3225515764923e40e6b7b5ad4086d31a8f9"
+      "bytes": 762,
+      "sha256": "3a0884c5f018f0777a14c4fce91018558c4cf1910f1b7e38a602ae9c607e747e"
     },
     {
       "path": "skill_agent_phase1_2/web/app/literature/page.tsx",
@@ -2942,6 +2952,16 @@
       "path": "skill_agent_phase1_2/web/app/selection.css",
       "bytes": 5523,
       "sha256": "ddf966749f5b9105eea3af8ddd22ba68462fab6d3fff138bc2821e903cd6a1ed"
+    },
+    {
+      "path": "skill_agent_phase1_2/web/app/showcase-render/page.tsx",
+      "bytes": 178,
+      "sha256": "4ffc3b9ef70a9d95550ef8e0b997fca9f25a7115f295f87a98908bc6d28414c9"
+    },
+    {
+      "path": "skill_agent_phase1_2/web/app/showcase.css",
+      "bytes": 2463,
+      "sha256": "373fdba1a3aeb91875294287e2570b2d81d72872e3fc5f6525b95c718d5e10ec"
     },
     {
       "path": "skill_agent_phase1_2/web/app/syncraft.css",
@@ -3220,8 +3240,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/navigation.tsx",
-      "bytes": 9355,
-      "sha256": "ae119593ae4ad4e6dce44585cb977b2ec92c336f59f96d208ef0a87d7bfd4531"
+      "bytes": 9466,
+      "sha256": "9de5192881c4acd426e6c0b44ab249bdde2d68dd567644b4cb8df0954f4cc138"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/pose-comparison.tsx",
@@ -3257,6 +3277,36 @@
       "path": "skill_agent_phase1_2/web/components/local-science/science-workspace.tsx",
       "bytes": 26956,
       "sha256": "d596e0fceab30c37f49d0695803712ad3a96a0307b31bff8d1f9198a7309fa5f"
+    },
+    {
+      "path": "skill_agent_phase1_2/web/components/local-science/showcase-audio.ts",
+      "bytes": 3220,
+      "sha256": "ecf26f51728e899e843c3abec9db5175767805a354a1f2c689af240e5f2d2779"
+    },
+    {
+      "path": "skill_agent_phase1_2/web/components/local-science/showcase-data.ts",
+      "bytes": 4708,
+      "sha256": "d5a347b9e60b4c47e372cfcd0110fd7ee96d76633f403be22edd7bc500f14021"
+    },
+    {
+      "path": "skill_agent_phase1_2/web/components/local-science/showcase-pocket.ts",
+      "bytes": 7015,
+      "sha256": "6007401995c9cfcab4976d5e6525196e8733882bb31b3ad7676bd04b3fd5123d"
+    },
+    {
+      "path": "skill_agent_phase1_2/web/components/local-science/showcase-scene.ts",
+      "bytes": 13226,
+      "sha256": "9d1150d77d867df69da1446a6c3f924a337e57e48f58b34e8a206eb6ea5f0963"
+    },
+    {
+      "path": "skill_agent_phase1_2/web/components/local-science/showcase-score.json",
+      "bytes": 558,
+      "sha256": "ce3b53f13178e5c3a0a3fae2ffea732917224fc6c6a8e4ccc7783446b3240407"
+    },
+    {
+      "path": "skill_agent_phase1_2/web/components/local-science/showcase-theater.tsx",
+      "bytes": 7667,
+      "sha256": "90b6e016f6f45d82407fb891f541df1b78d7ebb14606110ce602b3ddac5b065f"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/structure-view.tsx",
@@ -3315,8 +3365,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/workspace.tsx",
-      "bytes": 18419,
-      "sha256": "8c699e47990d93ada0101f44a16aa0260f5772745918ebe81911abae7a571de0"
+      "bytes": 18480,
+      "sha256": "97e7ce7a78059056c25e8addd4f00ac99a8b30f987a02abb3dbff07a5aa4a9b3"
     },
     {
       "path": "skill_agent_phase1_2/web/components/molecule-3d.tsx",

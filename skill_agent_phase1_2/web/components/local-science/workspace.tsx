@@ -145,7 +145,7 @@ export default function Workspace({view}:{view:View}){
   const external=view==='approvals'||view==='replay';
   const displayName=study?.display_name||study?.name;
   const guardScope=(children:ReactNode)=>study&&scope&&scope!=='["",""]'?<ScienceWorkspace key={study.id+view+scope} study={study.id} view={view} en={en} admetAvailable={false}>{children}</ScienceWorkspace>:children;
-  return <Navigation studies={studies} view={toolsView?'system':view} resolvingStudy={busy&&!study} study={!historical&&study?study.id:''} studyName={!historical?displayName:undefined} en={en} t={t} onStudies={back} onLanguage={language}>
+  return <Navigation home={view==='overview'&&!toolsView&&!selected&&!historical} studies={studies} view={toolsView?'system':view} resolvingStudy={busy&&!study} study={!historical&&study?study.id:''} studyName={!historical?displayName:undefined} en={en} t={t} onStudies={back} onLanguage={language}>
     <div className="title research-page-heading"><div>{study&&!historical&&!toolsView&&<button className="back" onClick={back}>← {index?t('全部研究','All studies'):t('返回研究主页','Return to study home')}</button>}
       <h1>{toolsView?t('本地科学工具','Local scientific tools'):index&&!historical?(study?displayName:t('全部研究','All studies')):title}</h1></div>
       

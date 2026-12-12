@@ -1,4 +1,5 @@
 'use client';
+import {ShowcaseEntry} from './showcase-theater';
 import {useRouter} from 'next/navigation';
 import Link from 'next/link';
 import {useEffect,useRef,useState} from 'react';
@@ -79,7 +80,7 @@ export function destination(view:View,study:string,changes:Record<string,string|
   for(const [key,val] of Object.entries(changes))if(val)query.set(key,val);else query.delete(key);
   return path+'?'+query.toString();
 }
-export function Navigation({view,study,resolvingStudy=false,t,en,onLanguage,studies=[],children}:{view:View;study:string;studyName?:string;resolvingStudy?:boolean;t:Translate;en:boolean;onLanguage:()=>void;onStudies:()=>void;studies?:{id:string;name:string;display_name?:string;target_accession:string}[];children:ReactNode}){
+export function Navigation({home=false,view,study,resolvingStudy=false,t,en,onLanguage,studies=[],children}:{home?:boolean;view:View;study:string;studyName?:string;resolvingStudy?:boolean;t:Translate;en:boolean;onLanguage:()=>void;onStudies:()=>void;studies?:{id:string;name:string;display_name?:string;target_accession:string}[];children:ReactNode}){
   useSearch();
   const [open,setOpen]=useState(false);
   const menu=useRef<HTMLButtonElement>(null),drawer=useRef<HTMLElement>(null);
@@ -121,6 +122,6 @@ export function Navigation({view,study,resolvingStudy=false,t,en,onLanguage,stud
       <div className="context-crumb"><Link href="/">{t('科研工作区','Workspace')}</Link><span aria-hidden="true"> / </span>
         {study&&studies.length>0&&<><select aria-label={t('快速切换研究','Switch study')} value={study} onChange={e=>router.push('/?'+new URLSearchParams({study:e.target.value}))}>{studies.map(s=><option key={s.id} value={s.id}>{s.display_name||s.name} · {s.target_accession}</option>)}</select><span aria-hidden="true"> / </span></>}
         <b>{heading?t(heading[1],heading[2]):label(view,t)}</b></div>
-      <div className="context-controls">{study&&<><Link href={destination('cases',study)}>{t('案例库','Cases')}</Link><Link href={destination('system',study)}>{t('工具状态','Tools')}</Link></>}<button onClick={onLanguage} lang={en?'zh-CN':'en'}>{en?'中文':'English'}</button></div>
+      <div className="context-controls"><ShowcaseEntry home={home} en={en}/>{study&&<><Link href={destination('cases',study)}>{t('案例库','Cases')}</Link><Link href={destination('system',study)}>{t('工具状态','Tools')}</Link></>}<button onClick={onLanguage} lang={en?'zh-CN':'en'}>{en?'中文':'English'}</button></div>
     </header><main id="main" tabIndex={-1}>{children}</main></div></div>;
 }

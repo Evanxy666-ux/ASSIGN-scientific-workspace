@@ -1,0 +1,156 @@
+'use client';
+
+import {useCallback,useEffect,useRef,useState} from 'react';
+import {createPortal} from 'react-dom';
+import {get} from './api-client';
+import {autoIntro,duration,INTRO_SEEN,LOCKED_ASSIGN_TITLE,Mode,plateNames,VIDEO_ROOT} from './showcase-data';
+import {ShowcaseAudio} from './showcase-audio';
+import {drawShowcase,Plates} from './showcase-scene';
+
+declare global {
+  interface Window { __ASSIGN_SHOWCASE_SEEK__?:(ms:number)=>number }
+}
+type Status={videos:Record<'full'|'intro'|'poster',boolean>;plates:string[]};
+const sec=(ms:number)=>Math.floor(ms/60000)+':'+String(Math.floor(ms/1000)%60).padStart(2,'0');
+
+async function loadPlates(status:Status,images:Plates){
+  const names=plateNames.filter(name=>status.plates.includes(name)&&!images.has(name));
+  await Promise.all(names.map(async name=>{
+    const image=new Image();
+    image.src=VIDEO_ROOT+'/plate/'+name;
+    try{await image.decode();images.set(name,image);}catch{/* A missing local plate uses the vector illustration. */}
+  }));
+}
+
+export function ShowcaseEntry({home,en}:{home:boolean;en:boolean}){
+  const [open,setOpen]=useState(false);
+  useEffect(()=>{
+    if(!home)return;
+    try{
+      if(autoIntro(location.pathname,location.search,matchMedia('(prefers-reduced-motion: reduce)').matches,
+        localStorage.getItem(INTRO_SEEN)))setOpen(true);
+    }catch{/* No persistent storage: manual playback only. */}
+  },[home]);
+  const close=useCallback(()=>{
+    try{localStorage.setItem(INTRO_SEEN,'1');}catch{/* Storage may be unavailable. */}
+    setOpen(false);
+  },[]);
+  return <>
+    <button type="button" data-testid="open-showcase-theater" className="showcase-open" onClick={()=>setOpen(true)}>
+      {en?'▶ Concept film':'▶ 概念片头'}</button>
+    {open&&createPortal(<AssignShowcaseTheater onClose={close}/>,document.body)}
+  </>;
+}
+
+export function AssignShowcaseTheater({renderOnly=false,onClose}:{renderOnly?:boolean;onClose?:()=>void}){
+  const [mode,setMode]=useState<Mode>('intro15');
+  const [muted,setMuted]=useState(true),[playing,setPlaying]=useState(!renderOnly);
+  const [ms,setMs]=useState(0),[status,setStatus]=useState<Status>();
+  const [audio]=useState(()=>new ShowcaseAudio());
+  const canvas=useRef<HTMLCanvasElement>(null),dialog=useRef<HTMLDivElement>(null);
+  const images=useRef<Plates>(new Map()),at=useRef(0);
+  const limit=duration(mode);
+  const paint=useCallback((pos:number)=>{
+    const ctx=canvas.current?.getContext('2d',{alpha:false});
+    return ctx?drawShowcase(ctx,pos,images.current):0;
+  },[]);
+  useEffect(()=>{
+    let live=true;
+    const query=new URLSearchParams(location.search);
+    const clip:Mode=query.get('mode')==='full75'?'full75':'intro15';
+    if(renderOnly)setMode(clip);
+    async function prepare(){
+      const info=await get<Status>('/showcase/status').catch(()=>undefined);
+      if(!live)return;
+      if(info)setStatus(info);
+      if(renderOnly){
+        if(info&&query.get('plates')==='1'&&clip==='full75')await loadPlates(info,images.current);
+        await document.fonts.ready;
+        if(!live||!canvas.current)return;
+        canvas.current.dataset.plates=String(images.current.size);
+        window.__ASSIGN_SHOWCASE_SEEK__=value=>paint(Math.max(0,Math.min(duration(clip),value)));
+        paint(0);
+      }
+    }
+    void prepare();
+    return()=>{live=false;if(renderOnly)delete window.__ASSIGN_SHOWCASE_SEEK__;};
+  },[paint,renderOnly]);
+  useEffect(()=>{
+    if(renderOnly||mode!=='full75'||!status)return;
+    let live=true;
+    void loadPlates(status,images.current).then(()=>{if(live)paint(at.current);});
+    return()=>{live=false;};
+  },[mode,paint,renderOnly,status]);
+  useEffect(()=>{
+    if(renderOnly)return;
+    const previous=document.activeElement,overflow=document.body.style.overflow;
+    const el=dialog.current!;
+    document.body.style.overflow='hidden';
+    el.focus({preventScroll:true});
+    function key(e:KeyboardEvent){
+      if(e.key==='Escape'){e.preventDefault();e.stopPropagation();onClose?.();}
+      if(e.key==='Tab'){
+        const items=el.querySelectorAll<HTMLElement>('button,input,a[href]');
+        if(e.shiftKey&&(document.activeElement===items[0]||document.activeElement===el)){
+          e.preventDefault();items[items.length-1]?.focus();
+        }else if(!e.shiftKey&&document.activeElement===items[items.length-1]){e.preventDefault();items[0]?.focus();}
+      }
+    }
+    function hidden(){if(document.hidden)setPlaying(false);}
+    document.addEventListener('keydown',key,true);document.addEventListener('visibilitychange',hidden);
+    return()=>{
+      document.removeEventListener('keydown',key,true);document.removeEventListener('visibilitychange',hidden);
+      document.body.style.overflow=overflow;audio.close();
+      if(previous instanceof HTMLElement)previous.focus({preventScroll:true});
+    };
+  },[audio,renderOnly,onClose]);
+  const clock=useRef(0);
+  useEffect(()=>{
+    if(renderOnly)return;
+    if(!playing){audio.pause();paint(at.current);return;}
+    clock.current=performance.now()-at.current;audio.play(at.current,limit);
+    let raf=0,last=-100;
+    function tick(now:number){
+      const pos=Math.max(0,Math.min(limit,now-clock.current));
+      at.current=pos;paint(pos);
+      if(now-last>=80||pos===limit){setMs(Math.round(pos));last=now;}
+      if(pos===limit){setPlaying(false);if(mode==='intro15')onClose?.();return;}
+      raf=requestAnimationFrame(tick);
+    }
+    tick(performance.now());
+    return()=>{cancelAnimationFrame(raf);audio.pause();};
+  },[audio,mode,limit,playing,renderOnly,onClose,paint]);
+  function seek(pos:number){
+    at.current=pos;clock.current=performance.now()-pos;setMs(pos);
+    paint(pos);audio.seek(pos,limit,playing);
+  }
+  function choose(clip:Mode){
+    if(mode===clip)seek(0);
+    else{at.current=0;setMs(0);setMode(clip);}
+    setPlaying(true);
+  }
+  const screen=<>
+    <canvas width={1920} height={1080} ref={canvas} data-testid="showcase-canvas" aria-label="ASSIGN 科研工作流概念影片"/>
+    <span className="showcase-title" data-testid="showcase-title">{LOCKED_ASSIGN_TITLE}</span>
+  </>;
+  if(renderOnly)return <div className="showcase-render">{screen}</div>;
+  const key=mode==='full75'?'full':'intro';
+  return <div ref={dialog} role="dialog" aria-modal="true" aria-label="ASSIGN 概念片头" tabIndex={-1}
+    data-testid="showcase-theater" data-mode={mode} data-playing={playing} data-muted={muted} className="showcase-theater">
+    <div className="showcase-bar">
+      <button data-testid="showcase-intro" aria-pressed={mode==='intro15'} onClick={()=>choose('intro15')}>15 秒概念片头</button>
+      <button data-testid="showcase-full" aria-pressed={mode==='full75'} onClick={()=>choose('full75')}>75 秒完整介绍大片</button>
+      <button data-testid="showcase-skip" onClick={onClose}>跳过进入工作台 · Esc</button>
+    </div>
+    <div className="showcase-picture">{screen}</div>
+    <div className="showcase-bar">
+      <button data-testid="showcase-play" onClick={()=>{if(at.current>=limit)seek(0);setPlaying(!playing);}}>{playing?'Ⅱ 暂停':'▶ 播放'}</button>
+      <span>{sec(ms)} / {sec(limit)}</span>
+      <input aria-label="影片进度" type="range" data-testid="showcase-time" min={0} max={limit} step={1} value={ms} onChange={e=>seek(Number(e.target.value))}/>
+      <button data-testid="showcase-sound" onClick={()=>{
+        try{audio.setMuted(!muted);audio.seek(at.current,limit,playing);setMuted(!muted);}catch{setMuted(true);}
+      }}>{muted?'开启音效':'静音'}</button>
+      {status?.videos[key]&&<a download data-testid="showcase-download" href={VIDEO_ROOT+'/video/'+key}>下载 1080p60 MP4</a>}
+    </div>
+  </div>;
+}
