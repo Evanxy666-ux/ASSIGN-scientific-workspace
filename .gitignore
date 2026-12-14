@@ -39,6 +39,11 @@ id_ed25519*
 # Local showcase exports and scratch captures
 *.mp4
 *.wav
+*.m4a
+*.aac
+*.mp3
+*.ogg
+*.flac
 **/showcase-render-cache/
 **/showcase-frames/
 **/showcase-plates/

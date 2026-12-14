@@ -12,6 +12,8 @@ from starlette.responses import FileResponse
 FILES = {"intro": "ASSIGN_v0.7_Intro_15s_1080p60.mp4",
          "full": "ASSIGN_v0.7_Showcase_Full_1080p60.mp4",
          "poster": "ASSIGN_v0.7_Poster_1080p.png"}
+AUDIOS = {"intro": "ASSIGN_v0.7_Intro_15s_48k.m4a",
+          "full": "ASSIGN_v0.7_Showcase_Full_48k.m4a"}
 PLATES = ("directory", "screening", "literature", "prediction", "fishing", "design", "reports",
           "pipeline", "cases", "reference", "wizard", "pose", "admet", "library", "table", "appendix",
           "figure1", "figure2", "figure3", "figure4", "molecule")
@@ -20,7 +22,7 @@ PLATES = ("directory", "screening", "literature", "prediction", "fishing", "desi
 def media_directory(settings):
     ports = urlsplit(settings.origin).port, urlsplit("http://" + settings.api_host).port
     if ports == (46770, 46771):
-        return Path("D:/ASSIGN/qa/v070-astral-showcase/promo")
+        return Path("D:/ASSIGN/qa/v071-astral-score/promo")
     if ports == (20770, 20771):
         return Path("D:/ASSIGN/media/promo")
     return None
@@ -54,7 +56,8 @@ def router(root):
         if match is None:
             raise HTTPException(404, "SHOWCASE_MEDIA_NOT_FOUND")
         path, version = match
-        return FileResponse(path, media_type=content_type, filename=path.name if attachment else None,
+        return FileResponse(path, media_type=content_type, filename=path.name if attachment or content_type == "audio/mp4" else None,
+                            content_disposition_type="attachment" if attachment else "inline",
                             headers={"X-Content-SHA256": digest(path, version),
                                      "Cache-Control": "private, no-cache", "Accept-Ranges": "bytes"})
 
@@ -92,12 +95,17 @@ def router(root):
 
     @api.get("/status")
     def status():
-        return {"facts": captured_facts(), "videos": {k: bool(available(v)) for k, v in FILES.items()},
+        return {"audios": {k: bool(available(v)) for k, v in AUDIOS.items()},
+                "facts": captured_facts(), "videos": {k: bool(available(v)) for k, v in FILES.items()},
                 "plates": [name for name in PLATES if available("plates/" + name + ".png")]}
 
     @api.api_route("/video/{kind}", methods=["GET", "HEAD"])
     def video(kind: str):
         return serve(FILES.get(kind), "image/png" if kind == "poster" else "video/mp4", True)
+
+    @api.api_route("/audio/{kind}", methods=["GET", "HEAD"])
+    def audio(kind: str):
+        return serve(AUDIOS.get(kind), "audio/mp4")
 
     @api.api_route("/plate/{name}", methods=["GET", "HEAD"])
     def plate(name: str):

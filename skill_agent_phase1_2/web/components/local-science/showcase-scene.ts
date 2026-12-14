@@ -21,11 +21,13 @@ function space(c:C,t:number,hero:boolean){
   const g=c.createLinearGradient(100,0,1700,1080);
   g.addColorStop(0,'#07181f');g.addColorStop(.55,'#0b222b');g.addColorStop(1,'#05141d');
   c.fillStyle=g;c.fillRect(0,0,1920,1080);
-  glow(c,1230+330*sin(.21*t),289,1000,'#147d8352');
-  glow(c,155,846,705,'#12626336');
+  // The camera and title stay fixed. Only the coloured penumbra moves.
+  const breath=1+(.12+.06*ease((t-15)/19)*(1-ease((t-56)/11)))*Math.cos(2*PI*t*96/60);
+  glow(c,1230+330*sin(.21*t),289,1000*breath,'#147d8352');
+  glow(c,155,846,705*breath,'#12626336');
   glow(c,1750,1000,570,'#e0a23a11');
   // Tilted orbital lines weave behind the review windows.
-  c.save();c.translate(1120+110*sin(t*.16),510);c.rotate(-.34+.04*cos(t*.21));
+  c.save();c.globalAlpha=breath/1.18;c.translate(1120+110*sin(t*.16),510);c.rotate(-.34+.04*cos(t*.21));
   for(let j=0;j<18;j++){
     c.beginPath();c.strokeStyle=j%4===0?'#7fdde12a':'#78dfda12';c.lineWidth=1;
     c.ellipse(0,0,920+j*25,365+j*22,0,0,2*PI);c.stroke();

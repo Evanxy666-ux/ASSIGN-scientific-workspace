@@ -4,6 +4,8 @@ from hashlib import sha256
 import math
 from types import SimpleNamespace
 import wave
+from time import perf_counter
+from scripts.showcase_dsp import measure
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -13,13 +15,31 @@ from scripts.synthesize_showcase_audio import synthesize
 from skill_agent_phase1_2.backend.showcase import FILES, router, media_directory
 
 
+@pytest.fixture(scope="module")
+def masters(tmp_path_factory):
+    result = {}
+    for duration in (15,75):
+        path = tmp_path_factory.mktemp("score")/"score.wav"
+        start = perf_counter()
+        synthesize(path, duration)
+        assert perf_counter()-start < 15
+        with wave.open(str(path)) as f:
+            assert (f.getframerate(),f.getnchannels(),f.getsampwidth(),f.getnframes()) == (48000,2,2,duration*48000)
+            result[duration] = f.readframes(f.getnframes())
+    return result
+
+
 @pytest.mark.parametrize("duration", [15, 75])
-def test_audio(tmp_path, duration):
-    path = tmp_path / "score.wav"
-    synthesize(path, duration)
-    with wave.open(str(path)) as f:
-        assert (f.getframerate(), f.getnchannels(), f.getsampwidth(), f.getnframes()) == (48000, 2, 2, duration*48000)
-        data = array("h", f.readframes(f.getnframes()))
+def test_audio(masters, duration):
+    stats = measure(masters[duration], duration)
+    assert stats["harmonic_overtone_energy_ratio"] >= .22
+    assert .08 <= stats["side_to_mid_energy_ratio"] <= .8
+    assert -19.5 <= stats["rms_dbfs"] <= -13 and stats["peak_dbfs"] <= -1
+    if duration == 75:
+        assert stats["section_range_db"] >= 2
+        for v in [stats["section_rms_db"], stats["brightness_1500_4000"]]:
+            assert min(v[3:5]) > max(v[0], v[6])
+    data = array("h",masters[duration])
     assert data[0] == data[-1] == 0 and data[::2] != data[1::2]
     assert 20*math.log10(max(map(abs, data))/32768) < -.5
     assert -24 < 10*math.log10(sum(x*x for x in data)/len(data)/32768**2) < -12
@@ -60,7 +80,7 @@ def test_files_and_seek(tmp_path):
 @pytest.mark.parametrize("bad", ["private", "%2e%2e", "..%2fsecret", "%5c..%5csecret", "secret.png", "full.mp4"])
 def test_unknown_paths(tmp_path, bad):
     (tmp_path/"secret.png").write_bytes(b"fixture")
-    for kind in ["video","plate"]:
+    for kind in ["video","plate","audio"]:
         assert client(tmp_path).get(kind+"/"+bad).status_code in (400,404)
 
 
@@ -94,3 +114,37 @@ def test_plate_bound_measurements(tmp_path):
     assert facts["plip"] == "16" and "other" not in facts and not facts["polished"]
     (tmp_path/"plates/pose.png").write_bytes(b"another snapshot")
     assert c.get("status").json()["facts"] is None
+
+
+def test_audio_route(tmp_path):
+    from skill_agent_phase1_2.backend.showcase import AUDIOS
+    c = client(tmp_path)
+    assert c.get("status").json()["audios"] == {"intro": False, "full": False}
+    for kind, name in AUDIOS.items():
+        uri = "audio/"+kind
+        assert c.get(uri).status_code == 404
+        data = bytes(range(256))*20
+        (tmp_path/name).write_bytes(data)
+        assert c.get("status").json()["audios"][kind]
+        for response in (c.get(uri), c.head(uri)):
+            assert response.status_code == 200
+            assert response.headers["content-type"] == "audio/mp4"
+            assert response.headers["content-disposition"].startswith("inline")
+            assert response.headers["accept-ranges"] == "bytes"
+            assert response.headers["x-content-sha256"] == sha256(data).hexdigest()
+        assert c.head(uri).content == b"" and c.get(uri).content == data
+        partial = c.get(uri, headers={"Range":"bytes=67-70"})
+        assert partial.status_code == 206 and partial.content == data[67:71]
+        assert c.get(uri, headers={"Range":"bytes=5120-"}).status_code == 416
+        assert c.post(uri).status_code == 405
+        (tmp_path/kind).hardlink_to(tmp_path/name)
+        assert c.head(uri).status_code == 404 and not c.get("status").json()["audios"][kind]
+
+
+def test_distinct_cadences(masters):
+    intro, full = masters[15], masters[75]
+    assert intro[:9*192000] == full[:9*192000]
+    assert intro[11*192000:] != full[11*192000:15*192000]
+    for pcm in (intro,full):
+        assert max(map(abs,array("h",pcm[-1920:]))) < 300
+    assert max(map(abs,array("h",full[14*192000:15*192000]))) > 3000

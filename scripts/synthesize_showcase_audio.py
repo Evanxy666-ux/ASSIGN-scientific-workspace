@@ -1,88 +1,267 @@
-"""Original stereo score. Shared cues and voicings also drive the browser synthesizer."""
+"""An original score for ASSIGN. Deterministic 48 kHz offline instrument rack."""
 from array import array
-from pathlib import Path
-import argparse
+from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 import json
-import math
+from math import exp, sin, tanh, tau
+import os
+from pathlib import Path
+import random
+import subprocess
 import sys
 import wave
 
-RATE = 48000
 SCORE = json.loads((Path(__file__).resolve().parents[1] /
-                    "skill_agent_phase1_2/web/components/local-science/showcase-score.json").read_bytes())
+    "skill_agent_phase1_2/web/components/local-science/showcase-score.json").read_bytes())
+RATE = 48000
+BEAT = 60 / SCORE["bpm"]
+BLOCK = RATE * 5
+LAP = 2400
+TABLE = 4096
 
 
-def events():
-    chords = SCORE["chords"]
-    # Open fifths, sustained upper extensions and a slowly beating detuned layer.
-    for bar in range(15):
-        start = 5 * bar
-        chord = chords[[0, 1, 2, 0, 1, 2, 3, 0, 2, 3, 0, 1, 2, 3, 0][bar]]
-        for index, note in enumerate(chord):
-            pan = (-.08, .25, -.56, .68, -.34)[index]
-            level = (.26, .13, .115, .085, .067)[index]
-            yield start, 6.45, note, level, pan, .78
-            yield start, 6.55, note + .067, level * .56, -pan, 1.26
-            if bar >= 11:
-                yield start, 6.5, note + 12, .036, -pan, 1.55
-        if 3 <= bar < 14:
-            for tick in range(16):
-                if tick % 2 and bar not in (7, 8, 9, 10, 12):
-                    continue
-                at = start + tick * .3125
-                note = chord[SCORE["arpeggio"][tick % 8]] + 12
-                yield at, .8, note, .116 if not tick % 4 else .18, (-1) ** (tick // 2) * .45, .009
-                yield at + .234375, .6, note + 12, .032, (-1) ** (1 + tick // 2) * .65, .012
-                if not tick % 4:
-                    yield at, .57, chord[0] - 12, .24, 0, .02
-    for i, at in enumerate(SCORE["cuts"]):
-        yield at, 1.48, 33 if i % 2 else 38, .34, 0, .027
-        if i:
-            for n, pitch in enumerate([74, 81, 88, 93] if at in (7.5, 11, 67, 70.5) else [69, 81]):
-                yield at + n * .064, 2.6 if n < 2 else 1.75, pitch, .145 / (1 + .3 * n), (-1)**n * .36, .012
+def hz(note):
+    return 440 * 2 ** ((note - 69) / 12)
+
+
+@lru_cache(None)
+def bank(voice):
+    # Limited partials even at the highest written note. FM ratios are integral
+    # so that the table wraps without a discontinuity.
+    s = [sin(i * tau / TABLE) for i in range(TABLE)]
+    if voice == "glass":
+        return [(.72*sin(i*tau/TABLE + .64*s[2*i % TABLE]) + .26*s[i] +
+                 .17*s[4*i % TABLE] + .08*s[7*i % TABLE]) for i in range(TABLE)]
+    if voice == "pad":
+        partials = [(.65/k + (.35*(-1)**(k//2)/k**2 if k % 2 else 0))
+                    * (1 - k/24) for k in range(1, 23)]
+    else:
+        partials = {"harp": [1, .48, .18, .08, .09, .05, .025],
+                    "bass": [1, .26, .1], "body": [1, .11, .04]}[voice]
+    wavelet = [0.] * TABLE
+    for k, gain in enumerate(partials, 1):
+        for i in range(TABLE):
+            wavelet[i] += gain*s[(i*k) & 4095]
+    return wavelet
+
+
+def filter_pad(x, origin):
+    low = band = 0.
+    for j in range(0, len(x), 96):
+        t = (origin+j)/RATE
+        if t < 15:
+            cutoff = 650+50*t
+        elif t < 34:
+            cutoff = 1400+800*(t-15)/19
+        elif t < 56:
+            cutoff = 2600+1200*(t-34)/22
+        elif t < 67:
+            cutoff = 2600-600*(t-56)/11
+        else:
+            cutoff = 1300-400*(t-67)/8
+        f = 2*sin(.5*tau*cutoff/RATE)
+        for i in range(j, min(len(x), j+96)):
+            low += f*band
+            band += f*(x[i]-low-1.05*band)
+            x[i] = low
+
+
+def section(block, seconds):
+    # Pre-roll the effects from score time, then overlap two neighbouring tails.
+    start = block*BLOCK
+    origin = max(0, start - RATE)
+    end = min(seconds*RATE, start+BLOCK+LAP)
+    size = end-origin
+    left, right = [0.]*size, [0.]*size
+
+    def span(t, length):
+        a = round(t*RATE)-origin
+        return a, range(max(0, a), min(size, a+round(length*RATE)))
+
+    def pad(t, length, note, cents, gain, channel, offset):
+        a, play = span(t, length+.72)
+        if not play:
+            return
+        lut = bank("pad")
+        step = hz(note+cents/100)*TABLE/RATE
+        phase = offset+step*(play.start-a)
+        stop = a+round(length*RATE)
+        attack, tail = gain/(.49*RATE), gain/(.72*RATE)
+        for i in play:
+            level = (i-a)*attack if i < a+23520 else gain if i < stop else (stop+34560-i)*tail
+            channel[i] += level*lut[int(phase) & 4095]
+            phase += step
+
+    def ring(t, note, voice, gain, pan, decay, attack=.013):
+        a, play = span(t, decay*6)
+        if not play:
+            return
+        lut = bank(voice)
+        step = TABLE*hz(note)/RATE
+        phase = step*(play.start-a)
+        amp = gain*exp(-(play.start-a)/(decay*RATE))
+        loss = exp(-1/(decay*RATE))
+        rise = 1/(attack*RATE)
+        for i in play:
+            v = amp*lut[int(phase) & 4095]
+            if i < a+attack*RATE:
+                v *= (i-a)*rise
+            if i >= a+round(decay*6*RATE)-480:
+                v *= (a+round(decay*6*RATE)-i)/480
+            left[i] += v*(1-pan)
+            right[i] += v*(1+pan)
+            phase += step
+            amp *= loss
+
+    def thump(t, gain, tom=False):
+        a, play = span(t, .59)
+        for i in play:
+            r = (i-a)/RATE
+            phase = tau*((81 if tom else 48)*r + 67*.038*(1-exp(-r/.038)))
+            v = gain*exp(-10*r)*(1-exp(-210*r))*(sin(phase)+.18*sin(phase*2))
+            left[i] += v
+            right[i] += v
+
+    def air(t, length, gain, pan, rise=False):
+        a, play = span(t, length)
+        if not play:
+            return
+        noise = random.Random(round(t*RATE)+1207).random
+        low = band = 0.
+        for i in range(a, play.stop):
+            p = (i-a)/(length*RATE)
+            f = .06+.39*p*p if rise else .83
+            low += f*band
+            band += f*(noise()-.5-low-.86*band)
+            if i >= 0:
+                v = gain*band*(p*p*sin(2.92*p) if rise else sin(3.14*p)*exp(-3*p))
+                left[i] += v*(1-pan)
+                right[i] += v*(1+pan)
+
+    short = seconds == 15
+    bars = [(i*4*BEAT, chord) for i, chord in enumerate(SCORE["chords"])]
+    if short:
+        bars = bars[:5]+[(11, SCORE["cadence"])]
+    else:
+        bars[-1] = (70.5, SCORE["cadence"])
+    ends = [t for t, _ in bars[1:]]+[seconds-.85]
+    for (t, chord), stop in zip(bars, ends):
+        level = .038 if t < 15 else .044 if t < 34 else .056 if t < 56 else .047 if t < 67 else .039
+        for j, (note, detune) in enumerate(zip(chord[1:], (5, 7, 9, 6, 11))):
+            pad(t, stop-t, note, -detune, level, left, j*813)
+            pad(t, stop-t, note, detune, level, right, j*813+511)
+    filter_pad(left, origin)
+    filter_pad(right, origin)
+
+    for (t, chord), stop in zip(bars, ends):
+        peak = 34 <= t < 56
+        last = t == (11 if short else 70.5)
+        a, play = span(t, stop-t)
+        if play:
+            lut = bank("bass")
+            root = chord[0]
+            step = TABLE*hz(root)/RATE
+            walk = TABLE*hz(root+(7 if root <= 41 else -5))/RATE
+            turn = a+round(3*BEAT*RATE) if 15 <= t < 56 else play.stop
+            phase = step*(min(turn,play.start)-a)+walk*max(0,play.start-turn)
+            amp = .161 if peak else .126 if 15 <= t < 67 else .109
+            for i in play:
+                side = min(1., .62+((i-a)%30000)/16500)
+                v = amp*side*min(1., (i-a)/3600, (play.stop-i)/6600)*lut[int(phase) & 4095]
+                left[i] += v
+                right[i] += v
+                phase += step if i < turn else walk
+        if last or t >= 67:
+            continue
+        for k in range(16):
+            u = t+k*BEAT/4
+            if u >= min(stop,67):
+                break
+            if k in ((0,6,8,14) if 34 <= u < 56 else (0,8) if 15 <= u < 56 else (0,)):
+                thump(u, (.29 if peak else .21 if u >= 15 else .125)*(.7 if k%4 else 1))
+            if (15 <= u < 56 and (k%2 == 0 or peak)) or (4 <= u < 15 and k%4 == 2):
+                air(u, .114 if k%2 == 0 else .064, (.13 if peak else .08)*(.55 if k%4 != 2 else 1),
+                    .53 if k%4 else -.48)
+            if u >= 4 and (k%2 == 0 or peak and k in (3,11)) and (u < 56 or k%4 == 0):
+                index = SCORE["harp"][(k//2+int(t/2.5)*3)%16]
+                ring(u+.008, chord[index]+12, "harp", .059 if peak else .039,
+                     -.52 if k%4 else .54, .14)
+
+    for t, note in SCORE["melody"] + SCORE["introEnd" if short else "answer"]:
+        peak = 34 <= t < 56
+        power = .192 if peak else .15 if t < 15 or t >= 56 else .131
+        ring(t, note, "glass", power, -.16 if peak else -.07, .34)
+        ring(t+.006, note, "body", power*.54, .18, .55, .026)
+        if peak:
+            ring(t+.014, note-12, "harp", .112, .41, .38)
+    for t in SCORE["locks"]:
+        if t < seconds:
+            ring(t, 86 if t != 49.5 else 88, "glass", .042, .27, .19)
+            thump(t, .045, True)
+    if not short:
+        for t in SCORE["rises"]:
+            air(t-1.2, 1.2, .082, -.42, True)
+            air(t-1.17, 1.17, .082, .42, True)
+            if t < 67:
+                thump(t, .17, True)
+
+    # Two pairs of mutually prime comb lengths, mixed with a normalized
+    # Hadamard feedback matrix. A dotted eighth echo swaps channels.
+    combs = [[0.]*n for n in (1499,1789,2017,2311)]
+    c1,c2,c3,c4 = combs
+    dl,dr = [0.]*22500,[0.]*22500
+    out = array("h")
+    for i in range(size):
+        x,y = left[i],right[i]
+        a,b,c,d = i%1499,i%1789,i%2017,i%2311
+        p,q,r,s = c1[a],c2[b],c3[c],c4[d]
+        c1[a] = x+.355*(p+q+r+s)
+        c2[b] = y+.355*(p-q+r-s)
+        c3[c] = x+.355*(p+q-r-s)
+        c4[d] = y+.355*(p-q-r+s)
+        j = i%22500
+        l, h = dl[j],dr[j]
+        dl[j],dr[j] = y+.32*h,x+.32*l
+        if origin+i < start:
+            continue
+        scale = min(1., (origin+i)/1600, (seconds*RATE-1-origin-i)/(RATE*1.45))
+        x += .175*(p-r)+.19*l
+        y += .175*(q-s)+.19*h
+        out.append(int(26000*tanh(1.41*x)*scale))
+        out.append(int(26000*tanh(1.41*y)*scale))
+    if sys.byteorder != "little":
+        out.byteswap()
+    return out.tobytes()
 
 
 def synthesize(path, seconds):
     if seconds not in (15, 75):
-        raise ValueError("Duration must be 15 or 75 seconds")
-    frames = RATE * seconds
-    stereo = array("d", [0]) * (frames * 2)
-    sin, cos = math.sin, math.cos
-    for at, duration, note, level, pan, attack in events():
-        start = round(at * RATE)
-        if start >= frames:
-            continue
-        length = round(duration * RATE)
-        rise = round(attack * RATE)
-        phase = 2 * math.pi * 440 * 2 ** ((note - 69) / 12) / RATE
-        left, right = level * math.sqrt(1 - pan), level * math.sqrt(1 + pan)
-        for i in range(min(length, frames - start)):
-            if i < rise:
-                env = .5 - .5 * cos(math.pi * i / rise)
-            else:
-                remain = (length - i) / (length - rise)
-                env = remain ** 4 if attack < .1 else .5 - .5 * cos(math.pi * remain)
-            amp = sin(phase * i) * env
-            idx = (start + i) * 2
-            stereo[idx] += amp * left
-            stereo[idx + 1] += amp * right
-    gain = .86 / max(map(abs, stereo))
-    pcm = array("h")
-    fade = int((1.6 if seconds == 75 else .6) * RATE)
-    for j, sample in enumerate(stereo):
-        remain = frames - 1 - j // 2
-        tail = 1 if remain >= fade else .5 - .5 * cos(math.pi * remain / fade)
-        pcm.append(round(32767 * math.tanh(sample * gain * 1.24) * tail))
-    if sys.byteorder != "little":
-        pcm.byteswap()
-    with wave.open(str(path), "wb") as out:
-        out.setparams((2, 2, RATE, frames, "NONE", "not compressed"))
-        out.writeframes(pcm.tobytes())
+        raise ValueError("Expected 15 or 75 seconds")
+
+    def render(i):
+        return subprocess.check_output([sys.executable, "-B", __file__, "--part", str(i), str(seconds)],
+                                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+    with ThreadPoolExecutor(min(15, os.cpu_count() or 1)) as pool, wave.open(str(path), "wb") as target:
+        target.setparams((2, 2, RATE, seconds*RATE, "NONE", "PCM"))
+        previous = b""
+        for pcm in pool.map(render, range(seconds//5)):
+            if previous:
+                old, new = array("h", previous), array("h", pcm[:4*LAP])
+                if sys.byteorder != "little":
+                    old.byteswap()
+                    new.byteswap()
+                for i in range(2*LAP):
+                    new[i] = old[i]+int((new[i]-old[i])*(i//2)/LAP)
+                if sys.byteorder != "little":
+                    new.byteswap()
+                pcm = new.tobytes()+pcm[4*LAP:]
+            target.writeframesraw(pcm[:4*BLOCK])
+            previous = pcm[4*BLOCK:]
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("output", type=Path)
-    parser.add_argument("--seconds", type=int, choices=(15, 75), required=True)
-    args = parser.parse_args()
-    synthesize(args.output, args.seconds)
+    if len(sys.argv) == 4 and sys.argv[1] == "--part":
+        sys.stdout.buffer.write(section(int(sys.argv[2]), int(sys.argv[3])))
+    else:
+        synthesize(sys.argv[1], int(sys.argv[2]))

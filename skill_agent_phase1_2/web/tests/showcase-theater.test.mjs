@@ -49,3 +49,44 @@ test('isolated and signed callouts cannot switch or invent facts',()=>{
   assert(!data.shotAt(38,real).lines.includes('Predicted IC50-like'));
   for(let frame=900;frame<4020;frame++)assert.equal(data.shotAt(frame/60).act,data.actAt(frame*1000/60));
 });
+
+test('the score preserves all 22 cuts and both endings',()=>{
+  const s=JSON.parse(read('score.json'));
+  assert.equal(s.bpm,96);
+  assert.deepEqual(s.rises,[15,24,34,46,56,67]);
+  assert.deepEqual(s.cuts,[0,7.5,11,15,18.25,20.75,24,28.5,31.25,34,37.7,42,46,49.5,52.5,56,59,61,64,65.5,67,70.5]);
+  assert(s.locks.every(t=>s.cuts.includes(t)));
+  assert(s.introEnd.every(([t])=>t>=11&&t<15));
+  assert(s.answer.at(-1)[0]>70);
+});
+
+test('clock follows master, supports seeking and abandons the old stream',async()=>{
+  const source=read('audio.ts').replace(/^import score .*$/m,'const score='+read('score.json'))
+    .replace(/^import \{VIDEO_ROOT\}.*$/m,"const VIDEO_ROOT='/api/v1/showcase';");
+  const js=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText;
+  const {ShowcaseAudio}=await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));
+  const players=[];
+  const old=globalThis.Audio;
+  globalThis.Audio=class {
+    readyState=4;
+    constructor(){players.push(this);}
+    async play(){this.running=true;}
+    pause(){this.running=false;}
+    removeAttribute(){this.src='';}
+    load(){}
+  };
+  try{
+    const a=new ShowcaseAudio();
+    a.play(0,15000);assert.equal(players.length,0);
+    a.setMuted(false);a.play(930,15000);
+    const el=players[0],stale=el.onerror;
+    assert.equal(el.src,'/api/v1/showcase/audio/intro');
+    el.currentTime=3;assert.equal(a.time(3220),3000);
+    a.seek(7000,15000,true);assert.equal(el.currentTime,7);
+    a.play(0,75000);stale();
+    assert(!el.running);assert.equal(a.source,'master');
+    assert.equal(players[1].src,'/api/v1/showcase/audio/full');
+    a.setMuted(true);assert(!players[1].running);
+    a.close();assert.equal(a.source,'silent');
+  }finally{globalThis.Audio=old;}
+});

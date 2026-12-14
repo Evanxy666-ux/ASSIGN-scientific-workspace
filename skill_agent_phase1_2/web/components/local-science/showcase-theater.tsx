@@ -10,7 +10,7 @@ import {drawShowcase,Plates} from './showcase-scene';
 declare global {
   interface Window { __ASSIGN_SHOWCASE_SEEK__?:(ms:number)=>number }
 }
-type Status={videos:Record<'full'|'intro'|'poster',boolean>;plates:string[];facts?:Facts};
+type Status={audios:Record<'full'|'intro',boolean>;videos:Record<'full'|'intro'|'poster',boolean>;plates:string[];facts?:Facts};
 const sec=(ms:number)=>Math.floor(ms/60000)+':'+String(Math.floor(ms/1000)%60).padStart(2,'0');
 
 async function loadPlates(status:Status,images:Plates){
@@ -63,7 +63,7 @@ export function AssignShowcaseTheater({renderOnly=false,onClose}:{renderOnly?:bo
     async function prepare(){
       const info=await get<Status>('/showcase/status').catch(()=>undefined);
       if(!live)return;
-      if(info)setStatus(info);
+      if(info){setStatus(info);if(!renderOnly)audio.configure(info.audios);}
       if(renderOnly){
         if(info&&query.get('plates')==='1'&&clip==='full75')await loadPlates(info,images.current);
         await document.fonts.ready;
@@ -76,7 +76,7 @@ export function AssignShowcaseTheater({renderOnly=false,onClose}:{renderOnly?:bo
     }
     void prepare();
     return()=>{live=false;if(renderOnly)delete window.__ASSIGN_SHOWCASE_SEEK__;};
-  },[paint,renderOnly]);
+  },[audio,paint,renderOnly]);
   useEffect(()=>{
     if(renderOnly||mode!=='full75'||!status)return;
     let live=true;
@@ -98,7 +98,7 @@ export function AssignShowcaseTheater({renderOnly=false,onClose}:{renderOnly?:bo
         }else if(!e.shiftKey&&document.activeElement===items[items.length-1]){e.preventDefault();items[0]?.focus();}
       }
     }
-    function hidden(){if(document.hidden)setPlaying(false);}
+    function hidden(){if(document.hidden){audio.pause();setPlaying(false);}}
     document.addEventListener('keydown',key,true);document.addEventListener('visibilitychange',hidden);
     return()=>{
       document.removeEventListener('keydown',key,true);document.removeEventListener('visibilitychange',hidden);
@@ -113,7 +113,14 @@ export function AssignShowcaseTheater({renderOnly=false,onClose}:{renderOnly?:bo
     clock.current=performance.now()-at.current;audio.play(at.current,limit);
     let raf=0,last=-100;
     function tick(now:number){
-      const pos=Math.max(0,Math.min(limit,now-clock.current));
+      const pos=Math.max(0,Math.min(limit,audio.time(now-clock.current)));
+      clock.current=now-pos;
+      const data=canvas.current?.dataset;
+      if(data){
+        data.audioSource=audio.source;
+        data.audioMs=String(audio.time(pos));
+        data.videoMs=String(pos);
+      }
       at.current=pos;paint(pos);
       if(now-last>=80||pos===limit){setMs(Math.round(pos));last=now;}
       if(pos===limit){setPlaying(false);if(mode==='intro15')onClose?.();return;}
@@ -124,7 +131,7 @@ export function AssignShowcaseTheater({renderOnly=false,onClose}:{renderOnly?:bo
   },[audio,mode,limit,playing,renderOnly,onClose,paint]);
   function seek(pos:number){
     at.current=pos;clock.current=performance.now()-pos;setMs(pos);
-    paint(pos);audio.seek(pos,limit,playing);
+    audio.seek(pos,limit,playing);paint(pos);
   }
   function choose(clip:Mode){
     if(mode===clip)seek(0);

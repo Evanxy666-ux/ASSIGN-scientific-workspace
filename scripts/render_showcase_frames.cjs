@@ -5,7 +5,7 @@ const [mode,output,count='4500',workers='4']=process.argv.slice(2);
 assert(['candidate','formal'].includes(mode));
 const official=mode==='formal';
 const origin='http://127.0.0.1:'+(official?20770:46770);
-const locationRoot=path.resolve(official?'D:/ASSIGN/media/promo':'D:/ASSIGN/qa/v070-astral-showcase/promo');
+const locationRoot=path.resolve(official?'D:/ASSIGN/media/promo':'D:/ASSIGN/qa/v071-astral-score/promo');
 const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
 const launch=()=>chromium.launch({channel:'chrome',headless:true,args:['--no-proxy-server','--no-first-run','--disable-background-networking','--disable-renderer-backgrounding','--disable-background-timer-throttling','--disable-backgrounding-occluded-windows','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
 

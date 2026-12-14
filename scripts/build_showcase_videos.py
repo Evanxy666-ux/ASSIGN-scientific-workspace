@@ -17,10 +17,12 @@ from synthesize_showcase_audio import synthesize
 FF = imageio_ffmpeg.get_ffmpeg_exe()
 HERE = Path(__file__).resolve().parent
 HOME = Path("D:/ASSIGN")
-QA = HOME / "qa/v070-astral-showcase"
-BOX = HOME / "qa/v070-astral-showcase-handoff"
+QA = HOME / "qa/v071-astral-score"
+BOX = HOME / "qa/v071-astral-score-handoff"
 FULL = "ASSIGN_v0.7_Showcase_Full_1080p60.mp4"
 INTRO = "ASSIGN_v0.7_Intro_15s_1080p60.mp4"
+AUDIO_FULL = "ASSIGN_v0.7_Showcase_Full_48k.m4a"
+AUDIO_INTRO = "ASSIGN_v0.7_Intro_15s_48k.m4a"
 POSTER = "ASSIGN_v0.7_Poster_1080p.png"
 SHEET = "contact_sheet_full.png"
 
@@ -44,7 +46,7 @@ def fence(a):
     if state["active_lease_id"] != a.lease:
         print("FENCING_TOKEN_EXPIRED", flush=True)
         raise SystemExit(3)
-    check(state["phase"] == "PHASE_ASTRAL_SHOWCASE_VIDEO" and state["active_owner"] == "CODEX", "No active release")
+    check(state["phase"] == "PHASE_ASTRAL_CINEMATIC_SCORE" and state["active_owner"] == "CODEX", "No active release")
     if a.mode == "formal":
         check(state["gate"] == "FORMAL_CUTOVER" and state["status"] == "CANDIDATE_APPROVED"
               and state["approved_artifact_lock"]["commit_sha"] == a.sha, "Formal release is locked")
@@ -59,13 +61,59 @@ def fence(a):
 
 
 def capture(a, target):
+    """Keep all approved plates and their evidence binding, including on a re-render."""
     fence(a)
-    subprocess.run(["node", HERE / "capture_showcase_plates.cjs", a.mode, target, a.study, a.model_study or a.study],
-                   check=True, timeout=720)
-    doc = read(target / "capture.json")
-    check(doc["study"] == a.study and doc["mode"] == a.mode and len(doc["plates"]) == 21 and doc["facts"]
+    old = QA / "archive/v070-promo-backup" if a.mode == "formal" else HOME / "qa/v070-astral-showcase/promo"
+    expected = {"candidate": "27d93acbd86b027ebff249c42eaca96344556a1b29c66f93bf293adb4e97014e",
+                "formal": "186da177b7e765cd503c71fd539e56bd560a0a91f2c7484e5f3fd6ca864ba708"}
+    manifest = old / "showcase_manifest.json"
+    check(manifest.resolve() == manifest and digest(manifest) == expected[a.mode], "Unknown plate source")
+    previous = read(manifest)
+    doc = previous["capture"]
+    check(doc["study"] == a.study and doc["structure_study"] == (a.model_study or a.study)
+          and doc["mode"] == a.mode and len(doc["plates"]) == 21 and doc["facts"]
           and not doc["denied"], "Unverified capture")
+    (target/"plates").mkdir(exist_ok=True, parents=True)
+    for name, sha in [("capture.json", previous["capture_sha256"])] + [
+            ("plates/"+n+".png", plate["sha256"]) for n, plate in doc["plates"].items()]:
+        src, dst = old/name, target/name
+        check(src.resolve() == src and dst.resolve() == dst and digest(src) == sha, "Invalid source plate")
+        if not dst.exists() and a.mode == "candidate":
+            shutil.copy2(src, dst)
+        check(dst.stat().st_nlink == 1 and digest(dst) == sha, "Unexpected local plate")
     return doc
+
+
+def audio_master(tmp, video, name, seconds):
+    """Copy compressed packets, then verify stream identity and measure the delivered AAC."""
+    master = tmp/name
+    args = [FF, "-nostdin", "-hide_banner", "-xerror", "-loglevel", "error"]
+    subprocess.run([*args, "-i", tmp/video, "-map", "0:a:0", "-c:a", "copy",
+                    "-movflags", "+faststart", master], check=True)
+
+    def essence(path):
+        return subprocess.check_output([*args, "-i", path, "-map", "0:a:0", "-c:a", "copy",
+                                        "-f", "hash", "-hash", "sha256", "-"]).decode().strip().split("=")[1]
+
+    packets = essence(master)
+    check(packets == essence(tmp/video), "AAC packets changed")
+    pcm = subprocess.check_output([*args, "-i", master, "-t", str(seconds), "-f", "s16le", "pipe:1"])
+    from showcase_dsp import measure
+    stats = measure(pcm, seconds)
+    meter = subprocess.run([FF, "-hide_banner", "-nostdin", "-i", master, "-af",
+                            "silencedetect=noise=-58dB:d=0.45,ebur128=peak=true", "-f", "null", "-"],
+                           check=True, capture_output=True).stderr.decode(errors="replace")
+    peak = float(re.findall(r"Peak:\s+([-\d.]+) dBFS", meter)[-1])
+    check(peak <= -1 and -19.5 <= stats["rms_dbfs"] <= -13 and "silence_start:" not in meter, "Level violation")
+    check(.08 <= stats["side_to_mid_energy_ratio"] <= .80 and stats["harmonic_overtone_energy_ratio"] >= .22,
+          "Stereo or harmonic threshold")
+    if seconds == 75:
+        for values in (stats["section_rms_db"], stats["brightness_1500_4000"]):
+            check(min(values[3:5]) > max(values[0], values[-1]), "Climax not prominent")
+        check(stats["section_range_db"] >= 2, "Flat dynamics")
+    return dict(sha256=digest(master), bytes=master.stat().st_size, codec="aac", sample_rate=48000,
+                target_kbps=192, channels=2, duration_seconds=seconds, packet_sha256=packets,
+                video=video, true_peak_dbtp=peak, silence_over_450ms=False, **stats)
 
 
 def encode(a, tmp):
@@ -171,11 +219,13 @@ def main():
     subprocess.run([FF, "-hide_banner", "-loglevel", "error", "-i", tmp / FULL,
                     "-vf", r"select=not(mod(n\,150)),scale=512:288,tile=5x6:padding=6:margin=6:color=0x06141c",
                     "-frames:v", "1", tmp / SHEET], check=True)
-    files = {n: {"sha256":digest(tmp/n), "bytes":(tmp/n).stat().st_size} for n in (FULL, INTRO, POSTER, SHEET)}
+    audio = {AUDIO_INTRO: audio_master(tmp, INTRO, AUDIO_INTRO, 15),
+             AUDIO_FULL: audio_master(tmp, FULL, AUDIO_FULL, 75)}
+    files = {n: {"sha256":digest(tmp/n), "bytes":(tmp/n).stat().st_size} for n in (FULL, INTRO, POSTER, SHEET, AUDIO_FULL, AUDIO_INTRO)}
     doc = dict(status="PASS", schema_version="1.0", commit_sha=a.sha,
                tree_sha=subprocess.check_output(["git","rev-parse","HEAD^{tree}"],cwd=HERE).decode().strip(),
                locked_title="ASSIGN: Agent-aSsisted, Structure-Informed and reference-Guided computational screeNing of small molecules",
-               mode=a.mode, capture=source, clock=clock, files=files, video=video,
+               mode=a.mode, capture=source, clock=clock, files=files, video=video, audio=audio,
                ffmpeg_sha256=digest(Path(FF)), capture_sha256=digest(target / "capture.json"))
     fence(a)
     manifest = "showcase_manifest.json"

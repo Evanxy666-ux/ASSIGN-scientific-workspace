@@ -1,74 +1,150 @@
 import score from './showcase-score.json';
+import {VIDEO_ROOT} from './showcase-data';
 
-// All start times are relative to the movie, not to page load or the first gesture.
+type Kind='intro'|'full';
+type Availability=Partial<Record<Kind,boolean>>;
+const frequency=(key:number)=>440*2**((key-69)/12);
+
+/** Sample clock comes from the selected master. Muted viewing needs no audio connection. */
 export class ShowcaseAudio {
+  private stream?:HTMLAudioElement;
   private context?:AudioContext;
-  private master?:GainNode;
-  private nodes:OscillatorNode[]=[];
+  private since=0;
+  private available:Availability={};
   private muted=true;
+  private offset=0;
+  private limit=15000;
+  private playing=false;
+  private generation=0;
+
+  configure(available?:Availability){
+    this.available=available??{};
+    if(this.context&&this.available[this.kind])this.play(this.time(this.offset),this.limit);
+  }
+  private get kind():Kind{return this.limit===15000?'intro':'full';}
+  get source(){return this.stream?'master':this.context?'fallback':'silent';}
+
+  time(other:number){
+    const el=this.stream;
+    if(el){
+      if(el.ended)return this.limit;
+      if(el.readyState<1||el.seeking)return this.offset;
+      return el.currentTime*1000;
+    }
+    if(this.context)return this.offset+1000*(this.context.currentTime-this.since);
+    return other;
+  }
 
   setMuted(value:boolean){
     this.muted=value;
-    if(value){this.pause();return;}
-    this.context??=new AudioContext({sampleRate:48000});
-    void this.context.resume().catch(()=>{this.muted=true;});
+    if(value)this.pause();
+  }
+
+  play(ms:number,limit:number){
+    this.pause();
+    this.limit=limit;
+    this.offset=ms;
+    if(this.muted||ms>=limit)return;
+    this.playing=true;
+    if(this.available[this.kind]===false){this.fallback();return;}
+    const id=this.generation;
+    const el=new Audio();
+    this.stream=el;
+    const fail=()=>{
+      if(id!==this.generation||this.stream!==el)return;
+      this.offset=this.time(this.offset);
+      this.disposeStream();
+      this.fallback();
+    };
+    el.onerror=fail;
+    el.onstalled=()=>{if(el.readyState<2)fail();};
+    el.preload='auto';
+    el.src=VIDEO_ROOT+'/audio/'+this.kind;
+    try{
+      el.currentTime=ms/1000;
+      void el.play().catch(fail);
+    }catch{fail();}
+  }
+
+  seek(ms:number,limit:number,playing:boolean){
+    if(!playing){this.pause();this.offset=ms;return;}
+    if(this.stream&&limit===this.limit&&!this.stream.ended){
+      this.offset=ms;
+      this.stream.currentTime=ms/1000;
+    }else this.play(ms,limit);
+  }
+  private disposeStream(){
+    const el=this.stream;
+    this.stream=undefined;
+    if(el){
+      el.onstalled=el.onerror=null;
+      el.pause();
+      el.removeAttribute('src');
+      el.load();
+    }
   }
   pause(){
-    const at=this.context?.currentTime??0;
-    this.master?.gain.setTargetAtTime(0,at,.006);
-    for(const n of this.nodes)n.stop(at+.035);
-    this.nodes=[];
+    this.generation++;
+    this.playing=false;
+    this.disposeStream();
+    const context=this.context;
+    this.context=undefined;
+    if(context)void context.close().catch(()=>{});
   }
-  seek(ms:number,limit:number,playing:boolean){
-    this.pause();
-    if(playing)this.play(ms,limit);
-  }
-  play(ms:number,limit:number){
-    const ac=this.context;
-    if(!ac||this.muted)return;
-    this.pause();
-    const zero=ac.currentTime+.02,offset=ms/1000,end=zero+limit/1000-offset;
-    const master=ac.createGain();
-    this.master=master;
-    master.connect(ac.destination);
-    master.gain.setValueAtTime(0,zero);
-    master.gain.linearRampToValueAtTime(.36,Math.min(zero+.035,end));
-    master.gain.setValueAtTime(.36,Math.max(zero+.035,end-(limit===75000?1.6:.6)));
-    master.gain.linearRampToValueAtTime(0,Math.max(zero+.036,end));
-    const tone=(start:number,duration:number,note:number,level:number,pan:number,rise:number)=>{
-      if(start>=limit/1000||start+duration<=offset)return;
-      const begin=zero+Math.max(0,start-offset),elapsed=Math.max(0,offset-start);
-      const node=ac.createOscillator(),gain=ac.createGain(),stereo=ac.createStereoPanner();
-      stereo.pan.value=pan;
-      node.frequency.value=440*Math.pow(2,(note-69)/12);
-      const curve=Float32Array.from({length:128},(_,k)=>{
-        const t=elapsed+(duration-elapsed)*k/127;
-        const r=Math.max(0,(duration-t)/(duration-rise));
-        return level*(t<rise? .5-.5*Math.cos(Math.PI*t/rise):rise<.1?r**4:.5-.5*Math.cos(Math.PI*r));
-      });
-      gain.gain.setValueCurveAtTime(curve,begin,duration-elapsed);
-      node.connect(gain).connect(stereo).connect(master);
-      node.start(begin);node.stop(Math.min(end+.04,begin+duration-elapsed));
-      this.nodes.push(node);
-    };
-    [0,1,2,0,1,2,3,0,2,3,0,1,2,3,0].forEach((v,i)=>{
-      const chord=score.chords[v],start=i*5;
-      chord.forEach((n,j)=>{
-        const pan=[-.08,.25,-.56,.68,-.34][j],vol=[.26,.13,.115,.085,.067][j];
-        tone(start,6.45,n,vol,pan,.78);tone(start,6.55,n+.067,vol*.56,-pan,1.26);
-        if(i>=11)tone(start,6.5,n+12,.036,-pan,1.55);
-      });
-      if(i>=3&&i<14)for(let k=0;k<16;k++){
-        if(k%2&&![7,8,9,10,12].includes(i))continue;
-        const t=start+k*.3125,n=chord[score.arpeggio[k%8]]+12,side=(-1)**Math.floor(k/2);
-        tone(t,.8,n,k%4?.116:.18,side*.45,.009);tone(t+.234375,.6,n+12,.032,-side*.65,.012);
-        if(!(k%4))tone(t,.57,chord[0]-12,.24,0,.02);
+  close(){this.pause();}
+
+  /** A compact polyphonic arrangement, only for a missing local file. */
+  private fallback(){
+    if(!this.playing||this.muted)return;
+    try{
+      const ctx=this.context=new AudioContext();
+      this.since=ctx.currentTime;
+      const base=this.since-this.offset/1000,end=base+this.limit/1000;
+      const bus=ctx.createGain(),filter=ctx.createBiquadFilter();
+      filter.type='lowpass';
+      filter.frequency.setValueAtTime(900,this.since);
+      filter.frequency.linearRampToValueAtTime(3200,Math.min(end,this.since+5));
+      filter.Q.value=.9;
+      filter.connect(bus);
+      bus.gain.setValueAtTime(.72,this.since);
+      bus.gain.linearRampToValueAtTime(.72,Math.max(this.since,end-1));
+      bus.gain.linearRampToValueAtTime(0,end);
+      bus.connect(ctx.destination);
+      for(const pan of [-1,1]){
+        const delay=ctx.createDelay(),send=ctx.createGain(),p=ctx.createStereoPanner();
+        delay.delayTime.value=(pan===1 ? .75:.5)*60/score.bpm;
+        send.gain.value=.19;
+        p.pan.value=pan;
+        filter.connect(delay).connect(send).connect(p).connect(bus);
       }
-    });
-    score.cuts.forEach((t,i)=>{
-      tone(t,1.48,i%2?33:38,.34,0,.027);
-      if(i)([7.5,11,67,70.5].includes(t)?[74,81,88,93]:[69,81]).forEach((n,j)=>tone(t+j*.064,j<2?2.6:1.75,n,.145/(1+.3*j),(-1)**j*.36,.012));
-    });
+      const glass=ctx.createPeriodicWave(new Float32Array(8),new Float32Array([0,1,.22,.45,.16,0,.08,.05]));
+      const note=(t:number,n:number,duration:number,amp:number,pan:number,pad=false)=>{
+        const from=base+t,to=Math.min(end,from+duration),start=Math.max(from,this.since);
+        if(to<=start+.01)return;
+        const osc=ctx.createOscillator(),env=ctx.createGain(),p=ctx.createStereoPanner();
+        if(pad){osc.type='sawtooth';osc.detune.value=pan*11;}else osc.setPeriodicWave(glass);
+        osc.frequency.value=frequency(n);
+        p.pan.value=pan;
+        osc.connect(env).connect(p).connect(filter);
+        env.gain.setValueAtTime(.00001,start);
+        env.gain.linearRampToValueAtTime(amp*(to-start)/duration,Math.min(to,start+(pad ? .27:.014)));
+        if(pad&&to-start>.72)env.gain.linearRampToValueAtTime(amp,to-.45);
+        env.gain.exponentialRampToValueAtTime(.00001,to);
+        osc.start(start);
+        osc.stop(to);
+      };
+      const short=this.kind==='intro';
+      const chords=short?score.chords.slice(0,5):score.chords.slice(0,-1);
+      [...chords,score.cadence].forEach((chord,i)=>{
+        const t=i===chords.length?(short?11:70.5):i*240/score.bpm;
+        const length=i===chords.length?this.limit/1000-t:i===chords.length-1?(short?1.3:3.3):2.85;
+        chord.forEach((n,k)=>note(t,n,length,k ? .024:.049,k%2?-.54:.54,true));
+      });
+      for(const [t,n] of [...score.melody,...(short?score.introEnd:score.answer)]){
+        note(t,n,1.96,.17,-.09);
+        if(t>=34&&t<56)note(t+.01,n-12,1.33,.08,.39);
+      }
+      void ctx.resume().catch(()=>{if(ctx===this.context)this.pause();});
+    }catch{this.pause();}
   }
-  close(){this.pause();void this.context?.close();}
 }
