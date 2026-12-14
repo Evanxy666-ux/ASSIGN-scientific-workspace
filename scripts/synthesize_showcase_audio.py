@@ -94,6 +94,8 @@ def section(block, seconds):
 
     def ring(t, note, voice, gain, pan, decay, attack=.013):
         a, play = span(t, decay*6)
+        finish = a+round(decay*6*RATE)
+        attack_samples = attack*RATE
         if not play:
             return
         lut = bank(voice)
@@ -104,10 +106,10 @@ def section(block, seconds):
         rise = 1/(attack*RATE)
         for i in play:
             v = amp*lut[int(phase) & 4095]
-            if i < a+attack*RATE:
+            if i < a+attack_samples:
                 v *= (i-a)*rise
-            if i >= a+round(decay*6*RATE)-480:
-                v *= (a+round(decay*6*RATE)-i)/480
+            if i >= finish-480:
+                v *= (finish-i)/480
             left[i] += v*(1-pan)
             right[i] += v*(1+pan)
             phase += step
@@ -118,7 +120,7 @@ def section(block, seconds):
         for i in play:
             r = (i-a)/RATE
             phase = tau*((81 if tom else 48)*r + 67*.038*(1-exp(-r/.038)))
-            v = gain*exp(-10*r)*(1-exp(-210*r))*(sin(phase)+.18*sin(phase*2))
+            v = gain*exp(-10*r)*(1-exp(-210*r))*(sin(phase)+.24*sin(phase*2)+.08*sin(phase*3))
             left[i] += v
             right[i] += v
 
@@ -146,7 +148,7 @@ def section(block, seconds):
         bars[-1] = (70.5, SCORE["cadence"])
     ends = [t for t, _ in bars[1:]]+[seconds-.85]
     for (t, chord), stop in zip(bars, ends):
-        level = .038 if t < 15 else .044 if t < 34 else .056 if t < 56 else .047 if t < 67 else .039
+        level = .042 if t < 15 else .043 if t < 34 else .058 if t < 56 else .05 if t < 67 else .04
         for j, (note, detune) in enumerate(zip(chord[1:], (5, 7, 9, 6, 11))):
             pad(t, stop-t, note, -detune, level, left, j*813)
             pad(t, stop-t, note, detune, level, right, j*813+511)
@@ -164,10 +166,11 @@ def section(block, seconds):
             walk = TABLE*hz(root+(7 if root <= 41 else -5))/RATE
             turn = a+round(3*BEAT*RATE) if 15 <= t < 56 else play.stop
             phase = step*(min(turn,play.start)-a)+walk*max(0,play.start-turn)
-            amp = .161 if peak else .126 if 15 <= t < 67 else .109
+            amp = .152 if peak else .115 if 15 <= t < 67 else .109
+            release = round(stop*RATE)-origin
             for i in play:
-                side = min(1., .62+((i-a)%30000)/16500)
-                v = amp*side*min(1., (i-a)/3600, (play.stop-i)/6600)*lut[int(phase) & 4095]
+                side = min(1., .50+((i-a)%30000)/16000)
+                v = amp*side*min(1., (i-a)/3600, (release-i)/6600)*lut[int(phase) & 4095]
                 left[i] += v
                 right[i] += v
                 phase += step if i < turn else walk
@@ -178,32 +181,43 @@ def section(block, seconds):
             if u >= min(stop,67):
                 break
             if k in ((0,6,8,14) if 34 <= u < 56 else (0,8) if 15 <= u < 56 else (0,)):
-                thump(u, (.29 if peak else .21 if u >= 15 else .125)*(.7 if k%4 else 1))
+                thump(u, (.375 if peak else .279 if u >= 15 else .14)*(.7 if k%4 else 1))
             if (15 <= u < 56 and (k%2 == 0 or peak)) or (4 <= u < 15 and k%4 == 2):
-                air(u, .114 if k%2 == 0 else .064, (.13 if peak else .08)*(.55 if k%4 != 2 else 1),
+                air(u, .114 if k%2 == 0 else .064, (.138 if peak else .072 if u < 15 else .096)*(.55 if k%4 != 2 else 1),
                     .53 if k%4 else -.48)
-            if u >= 4 and (k%2 == 0 or peak and k in (3,11)) and (u < 56 or k%4 == 0):
+            if u >= 4 and (k%2 == 0 or peak and k in (3,11,15)) and (u < 56 or k%4 == 0):
                 index = SCORE["harp"][(k//2+int(t/2.5)*3)%16]
-                ring(u+.008, chord[index]+12, "harp", .059 if peak else .039,
-                     -.52 if k%4 else .54, .14)
+                accent = (1., .74, .89, .69)[(k//2)%4]
+                ring(u+.008, chord[index]+12, "harp", (.086 if peak else .056)*accent,
+                     -.52 if k%4 else .54, .125, .007)
 
     for t, note in SCORE["melody"] + SCORE["introEnd" if short else "answer"]:
         peak = 34 <= t < 56
         power = .192 if peak else .15 if t < 15 or t >= 56 else .131
-        ring(t, note, "glass", power, -.16 if peak else -.07, .34)
-        ring(t+.006, note, "body", power*.54, .18, .55, .026)
+        # A short glass transient blooms into the quieter wooden body. Yield
+        # to the upper register on the title and the final upward run.
+        if note > 81:
+            power *= .79
+        if short and t > 11:
+            power *= .79
+        ring(t, note, "glass", power*.94, -.22 if peak else -.07, .21, .009)
+        ring(t+.006, note, "body", power*.52, .18, .43, .026)
+        ring(t+.012, note-12, "harp", power*(.81 if peak else .33), .38, .31)
         if peak:
-            ring(t+.014, note-12, "harp", .112, .41, .38)
+            ring(t+.032, note+.08, "harp", power*.31, -.59, .115)
+        elif t >= 56 or (short and t >= 11):
+            ring(t+.07, note-12, "body", .047, -.37, .59, .11)
     for t in SCORE["locks"]:
         if t < seconds:
-            ring(t, 86 if t != 49.5 else 88, "glass", .042, .27, .19)
-            thump(t, .045, True)
+            cue = .28*(.192 if 34 <= t < 56 else .15)
+            ring(t, 86 if t != 49.5 else 88, "glass", cue, .27, .16)
+            thump(t, cue, True)
     if not short:
         for t in SCORE["rises"]:
             air(t-1.2, 1.2, .082, -.42, True)
             air(t-1.17, 1.17, .082, .42, True)
             if t < 67:
-                thump(t, .17, True)
+                thump(t, .215, True)
 
     # Two pairs of mutually prime comb lengths, mixed with a normalized
     # Hadamard feedback matrix. A dotted eighth echo swaps channels.

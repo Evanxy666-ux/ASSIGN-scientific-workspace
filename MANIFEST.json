@@ -460,8 +460,8 @@
     },
     {
       "path": "scripts/synthesize_showcase_audio.py",
-      "bytes": 10045,
-      "sha256": "5011fd0b9a4aaae21384a5455728f9a2904bbd3ada82c391ae9628e4c485135b"
+      "bytes": 10756,
+      "sha256": "1e2359fa1ea441832e60e61c0c0a3b4108267adad79b5825520cdf7726e76a4f"
     },
     {
       "path": "scripts/test-unified-paths.ps1",
@@ -3325,8 +3325,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/showcase-score.json",
-      "bytes": 2923,
-      "sha256": "26824183136df13dd15e9aaa9f308040cdb373407a6b765c0b6c55280130c7a5"
+      "bytes": 2888,
+      "sha256": "7a19dfe5a9c4df39e32fd942da39d7e6adec5d1722482afc79ecb050905c0580"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/showcase-theater.tsx",
