@@ -18,3 +18,16 @@
 @media(max-width:890px){.ux-shell .context-crumb:has(select)>a,.ux-shell .context-crumb:has(select)>span{display:none}.ux-shell .context-controls .showcase-open{padding:5px 8px;font-size:12px}}
 @media(max-width:650px),(max-height:500px){.showcase-bar{gap:4px;font-size:12px;padding:5px 7px;flex-wrap:wrap}.showcase-bar :is(button,a){min-height:31px;padding:4px 7px}.showcase-bar input{flex-basis:100%;order:-1}.showcase-bar a{margin-left:auto}}
 @media(max-width:420px){.ux-shell .context-controls a{display:none}.ux-shell .context-crumb select{max-width:26vw}}
+
+/* Reserve one fixed area for captions, including inter-act gaps. Never cover the source canvas. */
+.showcase-picture[data-captions=true]{display:grid;grid-template-rows:minmax(0,1fr) auto}
+.showcase-picture canvas{min-height:0;min-width:0}
+.showcase-caption-lane{display:grid;place-items:center;padding:3px 12px 6px;min-height:106px}
+.showcase-captions{max-width:1120px;white-space:normal;text-align:center;text-wrap:balance;font:500 clamp(14px,1.25vw,18px)/1.36 'Segoe UI','Microsoft YaHei UI',sans-serif;letter-spacing:.01em;background:rgb(15 44 54/.87);padding:7px 18px;border-radius:12px;color:#f7fbff}
+.showcase-captions [lang=zh-CN]{color:#a9eee4;font-size:.94em}
+.showcase-captions div+div{margin-top:3px}
+.showcase-bar [data-testid=showcase-track],.showcase-bar [data-testid=showcase-subtitles]{border-color:#356264;min-width:100px}
+@media(max-width:1020px){.showcase-bar:last-child{flex-wrap:wrap;gap:5px;font-size:13px;padding:6px 10px}.showcase-bar:last-child :is(button,a){padding:5px 9px;min-width:auto;min-height:34px}}
+@media(max-width:760px){.showcase-bar input{flex-basis:100%;order:-1}.showcase-caption-lane{padding:2px 6px 4px;min-height:118px}.showcase-captions{padding:5px 8px;font-size:13px}}
+@media(max-width:490px){.showcase-caption-lane{min-height:158px}.showcase-bar:last-child :is(button,a){padding:3px 6px;font-size:12px}.showcase-captions{font-size:12px}}
+@media(max-height:490px){.showcase-caption-lane{min-height:78px}.showcase-captions{font-size:11px;line-height:1.2;padding:4px 10px}.showcase-bar:last-child{padding:3px 7px}}

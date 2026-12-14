@@ -1,12 +1,15 @@
 import score from './showcase-score.json';
 import {VIDEO_ROOT} from './showcase-data';
 
-type Kind='intro'|'full';
+export type AudioTrack='narrated'|'bgm';
+type Kind='intro'|'full'|'bgm';
 type Availability=Partial<Record<Kind,boolean>>;
 const frequency=(key:number)=>440*2**((key-69)/12);
 
 /** Sample clock comes from the selected master. Muted viewing needs no audio connection. */
 export class ShowcaseAudio {
+  private selection:AudioTrack='narrated';
+  private pending?:HTMLAudioElement;
   private stream?:HTMLAudioElement;
   private context?:AudioContext;
   private since=0;
@@ -21,8 +24,56 @@ export class ShowcaseAudio {
     this.available=available??{};
     if(this.context&&this.available[this.kind])this.play(this.time(this.offset),this.limit);
   }
-  private get kind():Kind{return this.limit===15000?'intro':'full';}
+  private get kind():Kind{return this.limit===15000?'intro':this.selection==='bgm'?'bgm':'full';}
   get source(){return this.stream?'master':this.context?'fallback':'silent';}
+
+  private discardPending(){
+    const el=this.pending;
+    this.pending=undefined;
+    if(el){el.pause();el.removeAttribute('src');el.load();}
+  }
+
+  setTrack(track:AudioTrack){
+    if(track===this.selection)return;
+    this.selection=track;
+    this.discardPending();
+    if(this.limit!==75000||!this.playing||this.muted)return;
+    const active=this.stream,url=VIDEO_ROOT+'/audio/'+this.kind;
+    if(active?.src.endsWith(url))return;
+    if(!active||this.available[this.kind]===false){
+      this.play(this.time(this.offset),this.limit);
+      return;
+    }
+    // Keep the audible clock running until the replacement is primed at the same position.
+    const el=this.pending=new Audio();
+    el.muted=true;el.preload='auto';el.src=url;
+    const fail=()=>{
+      if(this.pending===el)this.play(this.time(this.offset),this.limit);
+    };
+    try{
+      el.currentTime=this.time(this.offset)/1000;
+      void el.play().then(()=>{
+        if(this.pending!==el||this.stream!==active)return;
+        const pos=this.time(this.offset);
+        if(Math.abs(el.currentTime*1000-pos)>8)el.currentTime=pos/1000;
+        this.offset=pos;
+        this.pending=undefined;
+        this.disposeStream();
+        this.stream=el;
+        el.onerror=()=>{if(this.stream===el)this.recover(el);};
+        el.onstalled=()=>{if(el.readyState<2)this.recover(el);};
+        el.muted=false;
+      }).catch(fail);
+    }catch{fail();}
+  }
+
+  private recover(el:HTMLAudioElement){
+    if(this.stream!==el)return;
+    this.offset=this.time(this.offset);
+    this.discardPending();
+    this.disposeStream();
+    this.fallback();
+  }
 
   time(other:number){
     const el=this.stream;
@@ -52,9 +103,7 @@ export class ShowcaseAudio {
     this.stream=el;
     const fail=()=>{
       if(id!==this.generation||this.stream!==el)return;
-      this.offset=this.time(this.offset);
-      this.disposeStream();
-      this.fallback();
+      this.recover(el);
     };
     el.onerror=fail;
     el.onstalled=()=>{if(el.readyState<2)fail();};
@@ -85,6 +134,7 @@ export class ShowcaseAudio {
   }
   pause(){
     this.generation++;
+    this.discardPending();
     this.playing=false;
     this.disposeStream();
     const context=this.context;

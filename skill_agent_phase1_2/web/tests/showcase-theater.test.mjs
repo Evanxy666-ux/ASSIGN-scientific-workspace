@@ -86,7 +86,21 @@ test('clock follows master, supports seeking and abandons the old stream',async(
     a.play(0,75000);stale();
     assert(!el.running);assert.equal(a.source,'master');
     assert.equal(players[1].src,'/api/v1/showcase/audio/full');
-    a.setMuted(true);assert(!players[1].running);
+    players[1].currentTime=41.33;
+    a.setTrack('bgm');
+    assert.equal(players[2].src,'/api/v1/showcase/audio/bgm');
+    assert(players[2].muted);
+    await Promise.resolve();
+    assert(!players[2].muted&&!players[1].running);
+    assert.equal(a.time(0),41330);
+    a.setTrack('narrated');
+    a.seek(47000,75000,true);
+    await Promise.resolve();
+    assert.equal(players[3].src,'/api/v1/showcase/audio/full');
+    assert.equal(a.time(0),47000);
+    a.setTrack('bgm');
+    a.setMuted(true);await Promise.resolve();
+    assert(players.every(item=>!item.running));
     a.close();assert.equal(a.source,'silent');
   }finally{globalThis.Audio=old;}
 });
@@ -107,4 +121,14 @@ test('seen.v1 visitors see the new cut once and fallback reads both revised phra
       last=t;
     }
   }
+});
+
+test('six caption windows follow the approved script and default to off',()=>{
+  const {cues,voice}=JSON.parse(read('narration.json'));
+  assert.equal(voice,'en-GB-RyanNeural');
+  assert.deepEqual(cues.map(c=>c.start),[15.35,24.35,34.35,46.35,56.35,67.35]);
+  for(const c of cues)assert(c.en&&c.zh&&c.speechEnd<=c.end&&c.speechEnd>c.start);
+  assert(theater.includes("import script from './showcase-narration.json'"));
+  assert(theater.includes("track==='narrated'&&subtitle!==0"));
+  for(const s of ['showcase-subtitles','showcase-track','showcase-subtitle-overlay','data-audio-track'])assert(theater.includes(s));
 });

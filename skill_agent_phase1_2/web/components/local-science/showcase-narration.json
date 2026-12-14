@@ -1,0 +1,87 @@
+{
+  "voice": "en-GB-RyanNeural",
+  "pronunciations": {
+    "ASSIGN": "assign",
+    "P2Y14R": "P two Y fourteen R",
+    "RDKit": "R D Kit",
+    "Boltz-2": "Boltz two",
+    "PLIP": "Plip",
+    "SynCraft": "Syn-Craft",
+    "ADMET": "ad-met",
+    "SHA-256": "S H A two fifty-six",
+    "discovery—guiding": "discovery guiding",
+    "one auditable, six-step": "one auditable six-step",
+    "scaffold; step": "scaffold, step",
+    "editing, re-evaluating": "editing re-evaluating",
+    "End-to-end S H A two fifty-six": "End to end S H A two fifty six",
+    "auditable—nominating": "auditable, nominating"
+  },
+  "cues": [
+    {
+      "id": "act1_overview",
+      "start": 15.35,
+      "end": 23.55,
+      "en": "Across therapeutic targets, ASSIGN unifies early small-molecule discovery—guiding this P2Y14R study through one auditable, six-step computational workflow.",
+      "zh": "面向跨靶点小分子早期发现，ASSIGN 以 P2Y14R 研究为例，将全流程贯通为六步可审计的计算闭环。",
+      "rate": 17,
+      "headMs": 110,
+      "speechEnd": 23.54,
+      "mp3Sha256": "657ee03880568cffa35fa30b748c3c63803c51e207cbfef1dd3fabdc75bb5305"
+    },
+    {
+      "id": "act2_identity_anchor",
+      "start": 24.35,
+      "end": 33.55,
+      "en": "Step one standardises chemical identities and stereochemistry with RDKit, while step two anchors known literature leads against experimental reference structures.",
+      "zh": "第一步利用 RDKit 统一规范化学身份与立体化学质控；第二步关联文献先导物并锚定公开实验参考结构。",
+      "rate": 4,
+      "headMs": 116,
+      "speechEnd": 33.054,
+      "mp3Sha256": "d256b2e7afa6fa6321d257c65e0d820c129007d342efb93f1b0cbb586bca20cc"
+    },
+    {
+      "id": "act3_boltz_plip",
+      "start": 34.35,
+      "end": 45.55,
+      "en": "In step three, cloud Boltz-2 predicts three-dimensional binding poses and affinity estimates, benchmarked by reference pocket overlap and residue-level PLIP interactions.",
+      "zh": "第三步调用云端 Boltz-2 预测三维结合构象与亲和力指标，并结合参考口袋重叠度与 PLIP 残基接触图谱进行定量评估。",
+      "rate": 2,
+      "headMs": 120,
+      "speechEnd": 44.05,
+      "mp3Sha256": "cfc691eb4e3faac66e8e039c354e8d21fed0ff462df66bd0e9a47b4e32e41354"
+    },
+    {
+      "id": "act4_fishing_syncraft",
+      "start": 46.35,
+      "end": 55.55,
+      "en": "Step four integrates target-fishing hypotheses to lock a parent scaffold; step five applies SynCraft editing, re-evaluating pocket retention alongside multi-parameter ADMET profiles.",
+      "zh": "第四步整合靶点反钓线索锁定优选母体；第五步通过 SynCraft 定向改构，同步复算口袋接触保留率与多维 ADMET 性质。",
+      "rate": 15,
+      "headMs": 112,
+      "speechEnd": 55.538,
+      "mp3Sha256": "6007aeafbc5f1aa1d48d2123c2641389471564157ee9f4b940d3992fac214538"
+    },
+    {
+      "id": "act5_report_center",
+      "start": 56.35,
+      "end": 66.55,
+      "en": "Step six consolidates every verified metric into a single report centre—generating fact-locked bilingual manuscripts, publication figures, and traceable tables.",
+      "zh": "第六步在单一科研报告中心汇总全部受控证据，自动生成数据锁定的中英双语图文手稿、主图组与溯源附表。",
+      "rate": 2,
+      "headMs": 115,
+      "speechEnd": 65.775,
+      "mp3Sha256": "add0d655265b7c69c11087a94e87e9dbffe4c68d19cf78c37f570c22967c3dbe"
+    },
+    {
+      "id": "act6_finale_boundary",
+      "start": 67.35,
+      "end": 71.55,
+      "en": "End-to-end SHA-256 auditable—nominating computational probes ready for experimental validation.",
+      "zh": "全链路 SHA-256 可审计，最终产出待实验验证的计算提名探针。",
+      "rate": 52,
+      "headMs": 80,
+      "speechEnd": 71.54,
+      "mp3Sha256": "1285741e52ef60d958131f84338398ef8047f45f1bddecbf3a22ce5d090bcbbf"
+    }
+  ]
+}

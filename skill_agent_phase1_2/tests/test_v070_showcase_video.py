@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from scripts.synthesize_showcase_audio import synthesize
-from skill_agent_phase1_2.backend.showcase import FILES, router, media_directory
+from skill_agent_phase1_2.backend.showcase import FILES, SUBTITLES, router, media_directory
 
 
 @pytest.fixture(scope="module")
@@ -81,7 +81,7 @@ def test_files_and_seek(tmp_path):
 @pytest.mark.parametrize("bad", ["private", "%2e%2e", "..%2fsecret", "%5c..%5csecret", "secret.png", "full.mp4"])
 def test_unknown_paths(tmp_path, bad):
     (tmp_path/"secret.png").write_bytes(b"fixture")
-    for kind in ["video","plate","audio"]:
+    for kind in ["video","plate","audio","subtitles"]:
         assert client(tmp_path).get(kind+"/"+bad).status_code in (400,404)
 
 
@@ -120,7 +120,7 @@ def test_plate_bound_measurements(tmp_path):
 def test_audio_route(tmp_path):
     from skill_agent_phase1_2.backend.showcase import AUDIOS
     c = client(tmp_path)
-    assert c.get("status").json()["audios"] == {"intro": False, "full": False}
+    assert c.get("status").json()["audios"] == {"intro": False, "full": False, "bgm": False}
     for kind, name in AUDIOS.items():
         uri = "audio/"+kind
         assert c.get(uri).status_code == 404
@@ -177,7 +177,7 @@ def test_showcase_public_links():
     from pathlib import Path
     root = Path(__file__).resolve().parents[2]
     release = "https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/"
-    tag = "v0.7.2-smooth-cinematic-showcase"
+    tag = "v0.7.3-narrated-workflow-showcase"
     url = release+"download/"+tag+"/"
     from skill_agent_phase1_2.backend.showcase import AUDIOS
     for path in ("README.md", "README_CN.md"):
@@ -185,6 +185,52 @@ def test_showcase_public_links():
         assert "ASSIGN: Agent-aSsisted, Structure-Informed and reference-Guided computational screeNing of small molecules" in text
         assert "This private development branch" not in text
         assert f"]({url}{FILES['poster']})]({release}tag/{tag})" in text
-        for name in [*FILES.values(), *AUDIOS.values(), "showcase_manifest.json"]:
+        for name in [*FILES.values(), *AUDIOS.values(), *SUBTITLES.values(), "showcase_manifest.json"]:
             assert f"]({url}{name})" in text
         assert "Predicted IC50-like" in text and "WORKFLOW_FIXTURE" in text
+
+
+def test_ducking_envelope_and_voice_boundaries():
+    from scripts.mix_showcase_narration import ATTACK, RELEASE, envelope, script, pronounce, subtitles
+    doc = script()
+    assert (ATTACK, RELEASE) == (13440, 24960)
+    spoken = " ".join(pronounce(doc, c) for c in doc["cues"])
+    for word in ("assign", "P two Y fourteen R", "R D Kit", "Boltz two", "Plip", "Syn-Craft", "ad-met", "S H A two fifty six"):
+        assert word in spoken
+    last = 15*48000
+    for c in doc["cues"]:
+        s, e = round(c["start"]*48000), round(c["speechEnd"]*48000)
+        assert last <= s-ATTACK < s < e <= c["end"]*48000
+        assert envelope(s-ATTACK,s,e) == envelope(e+RELEASE,s,e) == 0
+        assert envelope(s,s,e) == envelope(e,s,e) == 1
+        assert envelope(s-ATTACK//2,s,e) == pytest.approx(.5)
+        assert envelope(e+RELEASE//2,s,e) == pytest.approx(.5)
+        assert envelope(s-1,s,e) > .999999 and envelope(e+1,s,e) > .999999
+        last = e+RELEASE
+    assert last <= 72.4*48000
+    for lang in SUBTITLES:
+        vtt = subtitles(doc["cues"],lang)
+        assert vtt.startswith("WEBVTT\n\n") and vtt.count(" --> ") == 6
+        assert all(c[lang] in vtt for c in doc["cues"])
+
+
+@pytest.mark.parametrize("lang", ["zh","en"])
+def test_subtitle_route(tmp_path, lang):
+    c = client(tmp_path)
+    key = "subtitles/"+lang
+    assert not c.get("status").json()["subtitles"][lang]
+    raw = "WEBVTT\n\n00:00:15.350 --> 00:00:23.540\n研究\n".encode()
+    file = tmp_path/SUBTITLES[lang]
+    file.write_bytes(raw)
+    assert c.get("status").json()["subtitles"][lang]
+    for response in [c.get(key), c.head(key)]:
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "text/vtt; charset=utf-8"
+        assert response.headers["content-disposition"].startswith("inline")
+        assert response.headers["x-content-sha256"] == sha256(raw).hexdigest()
+    assert c.head(key).content == b"" and c.get(key).content == raw
+    assert c.get(key, headers={"Range":"bytes=0-2"}).content == b"WEB"
+    assert c.post(key).status_code == 405
+    assert c.get("subtitles/fr").status_code == 404
+    (tmp_path/"alias").hardlink_to(file)
+    assert c.head(key).status_code == 404

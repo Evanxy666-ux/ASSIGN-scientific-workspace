@@ -1,7 +1,7 @@
 {
   "format": "ASSIGN-unified-source-v1",
-  "status": "PHASE_SMOOTH_SHOWCASE_RELEASE approved smooth score and release assets",
-  "source_base": "715eca090e65c3be18bb1c2889f13cd577650480",
+  "status": "PHASE_NARRATED_SHOWCASE_RELEASE British narration and bilingual captions",
+  "source_base": "81203c0215ffd5d242382219c6bd706e112334af",
   "files": [
     {
       "path": ".env.example",
@@ -35,13 +35,13 @@
     },
     {
       "path": "README.md",
-      "bytes": 4161,
-      "sha256": "fec5bf8d395e489a455590aa1ece70e89f18f28f51b753f89343e5f674b9af3e"
+      "bytes": 4910,
+      "sha256": "7a19e1da5cb2ee8adad2c0da50bd7687617b416d4ca512195ed44593bad30fa0"
     },
     {
       "path": "README_CN.md",
-      "bytes": 2690,
-      "sha256": "29e3e0e2e95aa02ef05ab7a0af891945a5a1c73052e31ce7c6c9834a40cefb2a"
+      "bytes": 3391,
+      "sha256": "598e801400ff773968ecdb2022f843976d52145461d7c069827e74113aa86841"
     },
     {
       "path": "RELEASE_NOTES.md",
@@ -325,8 +325,8 @@
     },
     {
       "path": "scripts/assign_handoff.py",
-      "bytes": 2402,
-      "sha256": "e45cc4e958f2d54b4b94bfb5eb2f3819d3a472e6b2e92140b3a6191808f70428"
+      "bytes": 2404,
+      "sha256": "6f73e728a66606ea60ea8c36a906dd22732b6d63290f0fd464c3ef6ede0f4b0a"
     },
     {
       "path": "scripts/assign_supervisor.py",
@@ -335,13 +335,13 @@
     },
     {
       "path": "scripts/build_showcase_videos.py",
-      "bytes": 15984,
-      "sha256": "75a495d32621e0fbbe8a5d7fc13f4140a3f6469dc87b1f108a793cb88600af5b"
+      "bytes": 17325,
+      "sha256": "ffb29e9b66aa2f9e56e503c60e0641f10ffceacd6c401528c789ab8664e512d6"
     },
     {
       "path": "scripts/capture_showcase_plates.cjs",
-      "bytes": 29649,
-      "sha256": "2ef988ae24b18858a580b748456402a4291a8c2c346973cb96e00701f080d25a"
+      "bytes": 29651,
+      "sha256": "1cf2550d73f9df88c339b3bb1ca8c2f87e3a7514ddf8eb03f2f79e49908d7fb5"
     },
     {
       "path": "scripts/configure_cpu_role.sql",
@@ -379,6 +379,11 @@
       "sha256": "792ddd368570dfde481054f22b06a06f22323475ea82b4d944fb4ef05479b655"
     },
     {
+      "path": "scripts/mix_showcase_narration.py",
+      "bytes": 6870,
+      "sha256": "55ecb16fbf42f96c21fbc693be89b7d040fcbcbd64b844c5ed5926f77d3d67e9"
+    },
+    {
       "path": "scripts/pre-push-hygiene-audit.py",
       "bytes": 12768,
       "sha256": "7a1fd68e8c760be318cd818c3b736ff1976661a80b510914ecb56bc61824e78b"
@@ -400,8 +405,8 @@
     },
     {
       "path": "scripts/render_showcase_frames.cjs",
-      "bytes": 3792,
-      "sha256": "f86962e0fbc01de01212584766c699ecb8248a2ef76a8b7788a0c01d4bd4f8ad"
+      "bytes": 3794,
+      "sha256": "7b997646ba12f43f4ee43377b121d457e2757cb2ac92e68b41efa208e624af13"
     },
     {
       "path": "scripts/rollback-20770-to-m22.ps1",
@@ -1560,8 +1565,8 @@
     },
     {
       "path": "skill_agent_phase1_2/backend/showcase.py",
-      "bytes": 4953,
-      "sha256": "35f7adbdfc8e3ff5d9ecb1642afe4bb887557d069adfeb92d7c31446b9ec7cab"
+      "bytes": 5376,
+      "sha256": "4c9f16722a9100d2e6f1cfd08e065c332d4196bd0b6cf1a67f293b8f4ad62f7f"
     },
     {
       "path": "skill_agent_phase1_2/backend/staging_recovery.py",
@@ -2830,8 +2835,8 @@
     },
     {
       "path": "skill_agent_phase1_2/tests/test_v070_showcase_video.py",
-      "bytes": 8699,
-      "sha256": "b0925041512241b8455a321959bc3e77560f0ba70aa1baa98ae71d0ce5891f18"
+      "bytes": 10971,
+      "sha256": "5aca894838c38fd820583f340f9a6213d18e974c919100d6794c1ce46c14f4a5"
     },
     {
       "path": "skill_agent_phase1_2/tests/unified_fixtures.py",
@@ -2990,8 +2995,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/app/showcase.css",
-      "bytes": 2463,
-      "sha256": "373fdba1a3aeb91875294287e2570b2d81d72872e3fc5f6525b95c718d5e10ec"
+      "bytes": 4024,
+      "sha256": "7f12ccf72350fa189e235c444a875a6bfd28dc89ff0bf823b97a05b1135cb808"
     },
     {
       "path": "skill_agent_phase1_2/web/app/syncraft.css",
@@ -3310,13 +3315,18 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/showcase-audio.ts",
-      "bytes": 5445,
-      "sha256": "22bd8a52d8b9b2a2179865d8fbdcbc2a44c4e2b1359a10ad2b8dcd34bf597df5"
+      "bytes": 7165,
+      "sha256": "110f3bf1d3fab31cb4e827fbeeece71a07d9961062502e0930df88c786d1a2e6"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/showcase-data.ts",
       "bytes": 6859,
       "sha256": "c7d4cdbb57810bdacacfc99a444986c6bd90d33ec428eda5fc8ff4ba5d59089f"
+    },
+    {
+      "path": "skill_agent_phase1_2/web/components/local-science/showcase-narration.json",
+      "bytes": 3977,
+      "sha256": "52b461c6b3264594a5032e20efaa76d62e726b57d835d9ec5d818881c564559d"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/showcase-pocket.ts",
@@ -3335,8 +3345,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/showcase-theater.tsx",
-      "bytes": 8119,
-      "sha256": "e6536b05f39a7da83985f6d9655890035b462dc380310e3fd8428ae3eda4fc6b"
+      "bytes": 9485,
+      "sha256": "a890fb5d5872524a11a99631127fa496780f3e701dfdfa39e38623b0fe452aed"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/structure-view.tsx",
@@ -3550,8 +3560,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/tests/showcase-theater.test.mjs",
-      "bytes": 6097,
-      "sha256": "9ea1bffbbd5a33a5d8cc8d5400e1932e63e2e581f3af065015ab8d1df0611242"
+      "bytes": 7237,
+      "sha256": "059abb2ea74afb9924e440d3c70c26e52c3d467d51bc4cb6e33d4c8d94789646"
     },
     {
       "path": "skill_agent_phase1_2/web/tests/unified-local-site.test.mjs",

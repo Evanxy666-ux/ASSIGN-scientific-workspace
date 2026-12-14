@@ -6,14 +6,18 @@
 
 从分子筛选到研究报告，跟随 P2Y14R 案例了解 ASSIGN 的六步工作流。
 
-[![查看 ASSIGN 顺滑转场版视频与音轨](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.7.2-smooth-cinematic-showcase/ASSIGN_v0.7_Poster_1080p.png)](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/tag/v0.7.2-smooth-cinematic-showcase)
+[![查看 ASSIGN 英式讲解版影片、字幕与音轨](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.7.3-narrated-workflow-showcase/ASSIGN_v0.7_Poster_1080p.png)](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/tag/v0.7.3-narrated-workflow-showcase)
 
 | 影片 | 1080p60 视频 | 48 kHz 立体声母带 |
 |---|---|---|
-| 全流程介绍 · 75 秒 | [MP4](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.7.2-smooth-cinematic-showcase/ASSIGN_v0.7_Showcase_Full_1080p60.mp4) | [M4A](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.7.2-smooth-cinematic-showcase/ASSIGN_v0.7_Showcase_Full_48k.m4a) |
-| 概念片头 · 15 秒 | [MP4](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.7.2-smooth-cinematic-showcase/ASSIGN_v0.7_Intro_15s_1080p60.mp4) | [M4A](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.7.2-smooth-cinematic-showcase/ASSIGN_v0.7_Intro_15s_48k.m4a) |
+| 全流程介绍 · 75 秒 | [MP4](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.7.3-narrated-workflow-showcase/ASSIGN_v0.7_Showcase_Full_1080p60.mp4) | [M4A](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.7.3-narrated-workflow-showcase/ASSIGN_v0.7_Showcase_Full_48k.m4a) |
+| 概念片头 · 15 秒 | [MP4](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.7.3-narrated-workflow-showcase/ASSIGN_v0.7_Intro_15s_1080p60.mp4) | [M4A](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.7.3-narrated-workflow-showcase/ASSIGN_v0.7_Intro_15s_48k.m4a) |
 
-[GitHub Release](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/tag/v0.7.2-smooth-cinematic-showcase) · [showcase_manifest.json](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.7.2-smooth-cinematic-showcase/showcase_manifest.json)
+75 秒全片默认使用英式英语讲解，前 15 秒只有音乐。可在播放器切换至纯配乐或开启英文、中文字幕。网页剧场还支持中英同显。
+
+[纯享配乐 · 48 kHz](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.7.3-narrated-workflow-showcase/ASSIGN_v0.7_Showcase_BGM_48k.m4a) · [英文字幕](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.7.3-narrated-workflow-showcase/ASSIGN_v0.7_Showcase_Subtitles_EN.vtt) · [中文字幕](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.7.3-narrated-workflow-showcase/ASSIGN_v0.7_Showcase_Subtitles_ZH.vtt)
+
+[GitHub Release](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/tag/v0.7.3-narrated-workflow-showcase) · [showcase_manifest.json](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.7.3-narrated-workflow-showcase/showcase_manifest.json)
 
 Boltz-2 的亲和力指标（Predicted IC50-like）与三维结合构象均为计算预测。提名分子是待实验验证的计算探针。靶点反钓使用 WORKFLOW_FIXTURE 演示数据，只提供待验证线索。
 

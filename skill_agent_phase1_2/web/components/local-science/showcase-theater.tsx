@@ -4,13 +4,14 @@ import {useCallback,useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {get} from './api-client';
 import {autoIntro,duration,Facts,INTRO_SEEN,LOCKED_ASSIGN_TITLE,Mode,plateNames,VIDEO_ROOT} from './showcase-data';
-import {ShowcaseAudio} from './showcase-audio';
+import script from './showcase-narration.json';
+import {ShowcaseAudio,type AudioTrack} from './showcase-audio';
 import {drawShowcase,Plates} from './showcase-scene';
 
 declare global {
   interface Window { __ASSIGN_SHOWCASE_SEEK__?:(ms:number)=>number }
 }
-type Status={audios:Record<'full'|'intro',boolean>;videos:Record<'full'|'intro'|'poster',boolean>;plates:string[];facts?:Facts};
+type Status={audios:Record<'full'|'intro'|'bgm',boolean>;subtitles?:Record<'en'|'zh',boolean>;videos:Record<'full'|'intro'|'poster',boolean>;plates:string[];facts?:Facts};
 const sec=(ms:number)=>Math.floor(ms/60000)+':'+String(Math.floor(ms/1000)%60).padStart(2,'0');
 
 async function loadPlates(status:Status,images:Plates){
@@ -47,6 +48,8 @@ export function AssignShowcaseTheater({renderOnly=false,onClose}:{renderOnly?:bo
   const [mode,setMode]=useState<Mode>('intro15');
   const [muted,setMuted]=useState(true),[playing,setPlaying]=useState(!renderOnly);
   const [ms,setMs]=useState(0),[status,setStatus]=useState<Status>();
+  const [track,setTrack]=useState<AudioTrack>('narrated');
+  const [subtitle,setSubtitle]=useState(0);
   const [audio]=useState(()=>new ShowcaseAudio());
   const canvas=useRef<HTMLCanvasElement>(null),dialog=useRef<HTMLDivElement>(null);
   const images=useRef<Plates>(new Map()),at=useRef(0);
@@ -122,7 +125,7 @@ export function AssignShowcaseTheater({renderOnly=false,onClose}:{renderOnly?:bo
         data.videoMs=String(pos);
       }
       at.current=pos;paint(pos);
-      if(now-last>=80||pos===limit){setMs(Math.round(pos));last=now;}
+      if(now-last>=32||pos===limit){setMs(Math.round(pos));last=now;}
       if(pos===limit){setPlaying(false);if(mode==='intro15')onClose?.();return;}
       raf=requestAnimationFrame(tick);
     }
@@ -134,12 +137,18 @@ export function AssignShowcaseTheater({renderOnly=false,onClose}:{renderOnly?:bo
     audio.seek(pos,limit,playing);paint(pos);
   }
   function choose(clip:Mode){
+    if(clip==='intro15'){
+      audio.setTrack('narrated');
+      setTrack('narrated');setSubtitle(0);
+    }
     if(mode===clip)seek(0);
     else{at.current=0;setMs(0);setMode(clip);}
     setPlaying(true);
   }
+  const showText=mode==='full75'&&track==='narrated'&&subtitle!==0;
+  const cue=showText&&script.cues.find(c=>ms>=c.start*1000&&ms<c.speechEnd*1000);
   const screen=<>
-    <canvas width={1920} height={1080} ref={canvas} data-testid="showcase-canvas" aria-label="ASSIGN 科研工作流概念影片"/>
+    <canvas width={1920} height={1080} ref={canvas} data-audio-track={track} data-testid="showcase-canvas" aria-label="ASSIGN 科研工作流概念影片"/>
     <span className="showcase-title" data-testid="showcase-title">{LOCKED_ASSIGN_TITLE}</span>
   </>;
   if(renderOnly)return <div className="showcase-render">{screen}</div>;
@@ -151,11 +160,27 @@ export function AssignShowcaseTheater({renderOnly=false,onClose}:{renderOnly?:bo
       <button data-testid="showcase-full" aria-pressed={mode==='full75'} onClick={()=>choose('full75')}>75 秒完整介绍大片</button>
       <button data-testid="showcase-skip" onClick={onClose}>跳过进入工作台 · Esc</button>
     </div>
-    <div className="showcase-picture">{screen}</div>
+    <div className="showcase-picture" data-captions={showText}>
+      {screen}
+      {showText&&<div className="showcase-caption-lane">
+        {cue&&<div data-testid="showcase-subtitle-overlay" className="showcase-captions">
+          {subtitle!==3&&<div lang="en-GB">{cue.en}</div>}
+          {subtitle!==2&&<div lang="zh-CN">{cue.zh}</div>}
+        </div>}
+      </div>}
+    </div>
     <div className="showcase-bar">
       <button data-testid="showcase-play" onClick={()=>{if(at.current>=limit)seek(0);setPlaying(!playing);}}>{playing?'Ⅱ 暂停':'▶ 播放'}</button>
       <span>{sec(ms)} / {sec(limit)}</span>
       <input aria-label="影片进度" type="range" data-testid="showcase-time" min={0} max={limit} step={1} value={ms} onChange={e=>seek(Number(e.target.value))}/>
+      {mode==='full75'&&<>
+        <button data-testid="showcase-track" title="切换讲解与配乐" aria-pressed={track==='narrated'} onClick={()=>{
+          const next=track==='narrated'?'bgm':'narrated';
+          audio.setTrack(next);setTrack(next);
+        }}>{track==='narrated'?'英式讲解':'纯享配乐'}</button>
+        <button data-testid="showcase-subtitles" title="讲解字幕" aria-pressed={showText}
+          onClick={()=>setSubtitle(v=>(v+1)%4)}>字幕: {['关','中英','EN','中文'][subtitle]}</button>
+      </>}
       <button data-testid="showcase-sound" onClick={()=>{
         try{audio.setMuted(!muted);audio.seek(at.current,limit,playing);setMuted(!muted);}catch{setMuted(true);}
       }}>{muted?'开启音效':'静音'}</button>

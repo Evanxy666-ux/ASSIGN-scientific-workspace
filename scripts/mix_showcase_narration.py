@@ -1,0 +1,165 @@
+"""Build the 75 s English master from the six approved Ryan takes and the frozen score.
+
+The online synthesis command is separate and opt-in. Production builds only read
+locally approved takes and never contact the speech service.
+"""
+import argparse
+from array import array
+import hashlib
+import json
+import math
+from pathlib import Path
+import subprocess
+import wave
+
+if __package__:
+    from .showcase_integrity import WAV, beat_grid_jumps
+else:
+    from showcase_integrity import WAV, beat_grid_jumps
+
+F = 48000
+ATTACK, RELEASE = 13440, 24960
+DUCK_DB = 9.8
+DOC = Path(__file__).resolve().parents[1] / "skill_agent_phase1_2/web/components/local-science/showcase-narration.json"
+VTT = {lang: f"ASSIGN_v0.7_Showcase_Subtitles_{lang.upper()}.vtt" for lang in ("en", "zh")}
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def script():
+    doc = json.loads(DOC.read_bytes())
+    cues = doc["cues"]
+    require(len(cues) == 6 and doc["voice"] == "en-GB-RyanNeural", "Wrong script")
+    for cue, cut, end in zip(cues, [15, 24, 34, 46, 56, 67], [24, 34, 46, 56, 67, 72]):
+        require(cue["start"] == cut+.35 < cue["speechEnd"] <= cue["end"] == end-.45, "Cue outside act")
+    return doc
+
+
+def pronounce(doc, cue):
+    text = cue["en"]
+    for term, spoken in doc["pronunciations"].items():
+        text = text.replace(term, spoken)
+    return text
+
+
+async def record(folder):
+    import edge_tts
+    doc = script()
+    folder.mkdir(parents=True, exist_ok=False)
+    for cue in doc["cues"]:
+        take = edge_tts.Communicate(pronounce(doc, cue), doc["voice"], rate=f"{cue['rate']:+d}%")
+        await take.save(str(folder/(cue["id"]+".mp3")))
+
+
+def stamp(seconds):
+    minutes, ms = divmod(round(seconds*1000), 60000)
+    return f"00:{minutes:02}:{ms//1000:02}.{ms%1000:03}"
+
+
+def subtitles(cues, lang):
+    return "WEBVTT\n\n" + "\n\n".join(
+        f"{i}\n{stamp(c['start'])} --> {stamp(c['speechEnd'])}\n{c[lang]}"
+        for i, c in enumerate(cues, 1)) + "\n"
+
+
+def ramp(progress):
+    return .5 - .5*math.cos(math.pi*min(1., max(0., progress)))
+
+
+def envelope(index, start, end):
+    """Frame-accurate cosine rise, hold and release. The gap between acts is at least 800 ms."""
+    if index < start:
+        return ramp(1+(index-start)/ATTACK)
+    return ramp(1-(index-end)/RELEASE) if index > end else 1.
+
+
+def rms(x):
+    return 10*math.log10(max(1, sum(n*n for n in x)/len(x))/32768**2)
+
+
+def soft_peak(sample, knee, headroom):
+    if abs(sample) <= knee:
+        return sample
+    return math.copysign(knee+headroom*math.tanh((abs(sample)-knee)/headroom), sample)
+
+
+def wav(path, stereo):
+    with wave.open(str(path), "wb") as out:
+        out.setparams((2, 2, F, 0, "NONE", "NONE"))
+        out.writeframes(stereo.tobytes())
+
+
+def filtered(ff, path, effects, channels):
+    return subprocess.check_output([ff, "-nostdin", "-loglevel", "error", "-xerror", "-i", path,
+                                    "-af", effects, "-ar", str(F), "-ac", str(channels), "-f", "f32le", "-"])
+
+
+def phrase(ff, folder, cue):
+    path = folder/(cue["id"]+".mp3")
+    require(path.resolve() == path and hashlib.sha256(path.read_bytes()).hexdigest() == cue["mp3Sha256"],
+            "Unapproved voice take")
+    # Decoder padding only. Check the discarded region to catch incomplete final consonants.
+    data = array("f", filtered(ff, path, "aresample=48000", 1))
+    start = cue["headMs"]*48
+    n = round((cue["speechEnd"]-cue["start"])*F)
+    require(start+n < len(data) and max(map(abs, data[:start]+data[start+n:])) < .001, "Speech outside trim")
+    clean = array("f", filtered(ff, path, "aresample=48000,highpass=f=80:p=2,"
+                  "equalizer=f=270:t=q:w=1:g=-1.3,equalizer=f=2700:t=q:w=0.85:g=1.1,highshelf=f=6300:g=-3.2,"
+                  "acompressor=threshold=0.11:ratio=2.3:attack=7:release=94:knee=2.8", 1))
+    # Dual mono centre. Soft limiting acts on high peaks only.
+    samples = [clean[start+i]*ramp(min(i,n-1-i)/1200) for i in range(n)]
+    gain = 32768*10**(-15.55/20)/math.sqrt(sum(x*x for x in samples)/n)
+    return array("h", (round(soft_peak(x*gain, 16100, 4850)) for x in samples))
+
+
+def mix(ff, folder, out):
+    doc = script()
+    music = out/"75.wav"
+    require(hashlib.sha256(music.read_bytes()).hexdigest() == WAV[75], "Changed score")
+    with wave.open(str(music), "rb") as file:
+        base = array("h", file.readframes(75*F))
+    band = array("f", filtered(ff, music, "equalizer=f=1897.3666:t=h:w=2600:g=-3", 2))
+    require(len(base) == len(band) == F*150, "Wrong duration")
+    voice = array("h", [0])*len(base)
+    bed = base[:]
+    master = base[:]
+    rows = []
+    depth = 10**(-DUCK_DB/20)
+    for cue in doc["cues"]:
+        speech = phrase(ff, folder, cue)
+        s, e = (round(cue[k]*F) for k in ("start", "speechEnd"))
+        for i in range(s-ATTACK, e+RELEASE):
+            a = envelope(i,s,e)
+            vol = 1-(1-depth)*a
+            v = speech[i-s] if s <= i < e else 0
+            for j in (2*i, 2*i+1):
+                voice[j] = v
+                bed[j] = round((base[j]*(1-a)+band[j]*32768*a)*vol)
+                master[j] = round(soft_peak(bed[j]+v, 21100, 3500))
+        original, ducked, spoken = rms(base[2*s:2*e]), rms(bed[2*s:2*e]), rms(speech)
+        row = dict(id=cue["id"], start=s/F, end=e/F, rate_percent=cue["rate"], voice_rms_dbfs=round(spoken,3),
+                   bed_rms_dbfs=round(ducked,3), duck_db=round(original-ducked,3), snr_db=round(spoken-ducked,3))
+        print(row, flush=True)
+        require(-18.5 <= spoken <= -14.5 and 7.5 <= original-ducked <= 10.5 and spoken-ducked >= 7.5, "Voice balance")
+        rows.append(row)
+    require(not any(voice[:15*F*2]) and not any(voice[72*F*2:]), "Voice leaked")
+    require(master[:148*9600] == base[:148*9600] and master[724*9600:] == base[724*9600:], "Music drift")
+    require(-19 <= rms(master) <= -13 and not beat_grid_jumps(master.tobytes()), "Mixed master level or beat grid")
+    for stem, samples in [("voice",voice), ("ducked",bed), ("mix",master)]:
+        wav(out/f"{stem}_75.wav", samples)
+    for lang, name in VTT.items():
+        (out/name).write_bytes(subtitles(doc["cues"], lang).encode())
+    return dict(voice=doc["voice"], cues=rows, script_sha256=hashlib.sha256(DOC.read_bytes()).hexdigest(),
+                cosine_attack_ms=280, cosine_release_ms=520, gain_reduction_db=DUCK_DB, midrange_db=-3,
+                rms_dbfs=round(rms(master),3), voice_outside_max_abs=0, opening_and_tail_pcm_identical=True,
+                mix_pcm_sha256=hashlib.sha256(master.tobytes()).hexdigest(), beat_grid_jumps=0)
+
+
+if __name__ == "__main__":
+    import asyncio
+    parser = argparse.ArgumentParser(description="Record new takes in a new directory for separate audition.")
+    parser.add_argument("--record-to", type=Path, required=True)
+    asyncio.run(record(parser.parse_args().record_to))

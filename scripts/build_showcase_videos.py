@@ -2,25 +2,24 @@
 import argparse
 import hashlib
 import json
-import math
 from pathlib import Path
 import re
 import shutil
 import subprocess
-import sys
-import time
 import wave
 from uuid import uuid4
 
 import imageio_ffmpeg
 from synthesize_showcase_audio import synthesize
+from mix_showcase_narration import mix, VTT
 from showcase_integrity import AUDIO, WAV, SOURCES, verify_sources, beat_grid_jumps
 
 FF = imageio_ffmpeg.get_ffmpeg_exe()
 HERE = Path(__file__).resolve().parent
 HOME = Path("D:/ASSIGN")
-QA = HOME / "qa/v072-smooth-showcase"
-BOX = HOME / "qa/v072-smooth-showcase-handoff"
+QA = HOME / "qa/v073-narrated-showcase"
+BOX = HOME / "qa/v073-narrated-showcase-handoff"
+BGM = "ASSIGN_v0.7_Showcase_BGM_48k.m4a"
 FULL = "ASSIGN_v0.7_Showcase_Full_1080p60.mp4"
 INTRO = "ASSIGN_v0.7_Intro_15s_1080p60.mp4"
 AUDIO_FULL = "ASSIGN_v0.7_Showcase_Full_48k.m4a"
@@ -48,7 +47,7 @@ def fence(a):
     if state["active_lease_id"] != a.lease:
         print("FENCING_TOKEN_EXPIRED", flush=True)
         raise SystemExit(3)
-    check(state["phase"] == "PHASE_SMOOTH_SHOWCASE_RELEASE" and state["active_owner"] == "CODEX", "No active release")
+    check(state["phase"] == "PHASE_NARRATED_SHOWCASE_RELEASE" and state["active_owner"] == "CODEX", "No active release")
     if a.mode == "formal":
         check(state["gate"] == "FORMAL_CUTOVER" and state["status"] == "CANDIDATE_APPROVED"
               and state["approved_artifact_lock"]["commit_sha"] == a.sha, "Formal release is locked")
@@ -69,13 +68,14 @@ def fence(a):
 def capture(a, target):
     """Keep all approved plates and their evidence binding, including on a re-render."""
     fence(a)
-    old = QA / "archive/v071-promo-backup" if a.mode == "formal" else HOME / "qa/v071-astral-score/promo"
-    expected = {"candidate": "b5971467d6c58783aaa61914b01b9d07daa1071214c0dd462cb9e29947f2e9db",
-                "formal": "c7d1ff21659c85f5771b33d4235a47cb9b7d7f90d961e6bf92453eb5eaa94adb"}
+    old = QA / "archive/v072-promo-backup" if a.mode == "formal" else HOME / "qa/v072-smooth-showcase/promo"
+    expected = {"candidate": "83324d2b6700826f6ed270f2b6b12c02be385e952638932248fb925870d2932e",
+                "formal": "a44400bac751fdae6263ea846d9805dc6d48548325ce9eae8500416fca34766c"}
     manifest = old / "showcase_manifest.json"
     check(manifest.resolve() == manifest and digest(manifest) == expected[a.mode], "Unknown plate source")
     previous = read(manifest)
-    doc = previous["capture"]
+    check(digest(old/"capture.json") == previous["capture_sha256"], "Capture mismatch")
+    doc = read(old/"capture.json")
     check(doc["study"] == a.study and doc["structure_study"] == (a.model_study or a.study)
           and doc["mode"] == a.mode and len(doc["plates"]) == 21 and doc["facts"]
           and not doc["denied"], "Unverified capture")
@@ -103,51 +103,104 @@ def video_hash(path):
                                     "sha256", "-"]).decode().strip().split("=")[1]
 
 
-def restore_approved(tmp, old, previous):
-    """Reuse the exact approved containers, including their original AAC edit lists."""
-    source = HOME / "media/promo-smooth"
-    if not source.exists():
-        source = QA / "archive/promo-smooth-approved-source"
-    lock = source / "transition-mix.json"
-    check(lock.resolve() == lock and lock.stat().st_nlink == 1 and
-          digest(lock) == "9d9e5cec7017cae9a49029d1a8732a23ea4cdd72ac57478d19bbb9ddffc6507e",
-          "Unverified transition mix")
-    mix = read(lock)
-    check(mix["original_manifest_sha256"] == digest(old / "showcase_manifest.json"), "Base mismatch")
-    for video, audio in [(INTRO, AUDIO_INTRO), (FULL, AUDIO_FULL)]:
-        track = mix["tracks"][video]
-        check(track["audio"] == audio and digest(old/video) == previous["files"][video]["sha256"],
-              "Unverified original")
-        checked_copy(source/video, tmp/video, track["video_sha256"])
-        checked_copy(source/audio, tmp/audio, track["audio_sha256"])
-        check(video_hash(old/video) == video_hash(tmp/video) == track["copied_video_stream_sha256"],
-              "Picture changed")
-    for name in (POSTER, SHEET):
-        checked_copy(old/name, tmp/name, previous["files"][name]["sha256"])
-    return previous["clock"]
+def atoms(stream, start, stop):
+    while start < stop:
+        stream.seek(start)
+        header = stream.read(8)
+        size = int.from_bytes(header[:4], "big")
+        if size == 1:
+            size = int.from_bytes(stream.read(8), "big")
+        elif size == 0:
+            size = stop-start
+        check(len(header) == 8 and stream.tell() <= start+size <= stop, "Invalid MP4 atom")
+        yield header[4:], (stream.tell(), start+size)
+        start += size
 
 
-def audio_master(tmp, video, name, seconds):
-    """Copy compressed packets, then verify stream identity and measure the delivered AAC."""
+def optional_subtitles(path):
+    """MOV muxers may enable the first subtitle despite disposition=0. Clear only its tkhd enable bit."""
+    count = 0
+    with path.open("r+b") as stream:
+        moov = dict(atoms(stream, 0, path.stat().st_size))[b"moov"]
+        for kind, box in atoms(stream, *moov):
+            if kind != b"trak":
+                continue
+            track = dict(atoms(stream, *box))
+            handler = dict(atoms(stream, *track[b"mdia"]))[b"hdlr"][0]
+            stream.seek(handler+8)
+            if stream.read(4) in (b"sbtl", b"text", b"subt"):
+                flags = track[b"tkhd"][0]+3
+                stream.seek(flags)
+                old = stream.read(1)[0]
+                stream.seek(flags)
+                stream.write(bytes([old & 0xfe]))
+                count += 1
+    check(count == 2, "Expected English and Chinese soft subtitles")
+
+
+def mux(tmp, old, previous):
+    """Copy the accepted encoded picture and score. Encode just the new narrated AAC once."""
+    check(previous["ffmpeg_sha256"] == digest(Path(FF)), "Unapproved FFmpeg")
+    check(digest(old/FULL) == previous["files"][FULL]["sha256"], "Unapproved video")
+    for name in (POSTER, SHEET, INTRO, AUDIO_INTRO, BGM):
+        source = AUDIO_FULL if name == BGM else name
+        checked_copy(old/source, tmp/name, previous["files"][source]["sha256"])
+    narration = mix(FF, QA/"voice", tmp)
+    args = [FF, "-hide_banner", "-nostdin", "-xerror", "-loglevel", "error"]
+    subprocess.run([*args, "-i", tmp/"mix_75.wav", "-c:a", "aac", "-ar", "48000", "-ac", "2",
+                    "-b:a", "192k", "-movflags", "+faststart", tmp/AUDIO_FULL], check=True)
+    tracks = [("a:0", "eng", "English Academic Narration + Smooth Score"),
+              ("a:1", "und", "Instrumental Smooth Score"),
+              ("s:0", "eng", "English Narration"), ("s:1", "zho", "中文同步解说")]
+    options = []
+    for key, lang, title in tracks:
+        for field, value in [("language", lang), ("title", title), ("handler_name", title)]:
+            options.extend(["-metadata:s:"+key, field+"="+value])
+        options.extend(["-disposition:"+key, "default" if key == "a:0" else "0"])
+    subprocess.run([*args, "-i", old/FULL, "-i", tmp/AUDIO_FULL, "-i", tmp/BGM,
+                    "-i", tmp/VTT["en"], "-i", tmp/VTT["zh"], "-map", "0:v:0", "-map", "1:a:0",
+                    "-map", "2:a:0", "-map", "3:s:0", "-map", "4:s:0", "-map_metadata", "-1",
+                    "-c:v", "copy", "-c:a", "copy", "-c:s", "mov_text", *options,
+                    "-movflags", "+faststart", tmp/FULL], check=True)
+    optional_subtitles(tmp/FULL)
+    original = video_hash(old/FULL)
+    check(video_hash(tmp/FULL) == original, "H.264 payload changed")
+    info = subprocess.run([FF, "-hide_banner", "-i", tmp/FULL, "-map", "0", "-c", "copy", "-t", "0",
+                           "-f", "null", "-"], capture_output=True, check=True).stderr.decode("utf8", "replace")
+    streams = info.split("Output #")[0]
+    lines = [s for s in streams.splitlines() if "Stream #" in s and ("Audio:" in s or "Subtitle:" in s)]
+    check(len(lines) == 4 and sum("(default)" in line for line in lines) == 1 and "(default)" in lines[0],
+          "Unexpected track selection")
+    for line, (key, lang, title) in zip(lines, tracks):
+        check(title in streams and (lang == "und" or "("+lang+")" in line)
+              and ("mov_text" if key.startswith("s") else "aac") in line, "Missing track metadata")
+    for index, file in enumerate(VTT.values()):
+        raw = subprocess.check_output([*args, "-i", tmp/FULL, "-map", f"0:s:{index}", "-f", "webvtt", "-"])
+        def content(text):
+            return [line for line in text.splitlines() if line and not line.isdigit() and "-->" not in line]
+        check(content(raw.decode()) == content((tmp/file).read_text(encoding="utf8")), "Subtitle round trip")
+    return original, narration
+
+
+def audio_master(tmp, video, name, seconds, index=0):
     master = tmp/name
     args = [FF, "-nostdin", "-hide_banner", "-xerror", "-loglevel", "error"]
-    if not master.exists():
-        subprocess.run([*args, "-i", tmp/video, "-map", "0:a:0", "-c:a", "copy",
-                        "-movflags", "+faststart", master], check=True)
+
+    def read_audio(path, *output):
+        track = index if path == tmp/video else 0
+        return subprocess.check_output([*args, "-i", path, "-map", f"0:a:{track}", *output, "pipe:1"])
 
     def essence(path):
-        return subprocess.check_output([*args, "-i", path, "-map", "0:a:0", "-c:a", "copy",
-                                        "-f", "hash", "-hash", "sha256", "-"]).decode().strip().split("=")[1]
+        return read_audio(path, "-c:a", "copy", "-f", "hash", "-hash", "sha256").decode().strip().split("=")[1]
 
     packets = essence(master)
     check(packets == essence(tmp/video), "AAC packets changed")
-
-    def decode(path):
-        return subprocess.check_output([*args, "-i", path, "-vn", "-t", str(seconds), "-f", "s16le", "pipe:1"])
-
-    pcm = decode(master)
+    decode = ("-t", str(seconds), "-f", "s16le")
+    pcm = read_audio(master, *decode)
+    check(pcm == read_audio(tmp/video, *decode), "Decoded track mismatch")
     pcm_sha = hashlib.sha256(pcm).hexdigest()
-    check((packets, pcm_sha) == AUDIO[seconds] and pcm == decode(tmp/video), "Soundtrack identity mismatch")
+    if name != AUDIO_FULL:
+        check((packets, pcm_sha) == AUDIO[seconds], "Score changed")
     jumps = beat_grid_jumps(pcm)
     check(jumps == 0, "Beat discontinuity after decoding")
     from showcase_dsp import measure
@@ -156,16 +209,12 @@ def audio_master(tmp, video, name, seconds):
                             "silencedetect=noise=-58dB:d=0.45,ebur128=peak=true", "-f", "null", "-"],
                            check=True, capture_output=True).stderr.decode(errors="replace")
     peak = float(re.findall(r"Peak:\s+([-\d.]+) dBFS", meter)[-1])
-    check(peak <= -1 and -19.5 <= stats["rms_dbfs"] <= -13 and "silence_start:" not in meter, "Level violation")
-    check(.08 <= stats["side_to_mid_energy_ratio"] <= .80 and stats["harmonic_overtone_energy_ratio"] >= .22,
-          "Stereo or harmonic threshold")
-    if seconds == 75:
-        for values in (stats["section_rms_db"], stats["brightness_1500_4000"]):
-            check(min(values[3:5]) > max(values[0], values[-1]), "Climax not prominent")
-        check(stats["section_range_db"] >= 2, "Flat dynamics")
+    check(peak <= -1.5 and stats["peak_dbfs"] <= -1.2 and -19 <= stats["rms_dbfs"] <= -13
+          and "silence_start:" not in meter, "Level violation")
     return dict(sha256=digest(master), bytes=master.stat().st_size, codec="aac", sample_rate=48000,
                 target_kbps=192, channels=2, duration_seconds=seconds, packet_sha256=packets,
-                pcm_sha256=pcm_sha, beat_grid_jumps=jumps, video=video, true_peak_dbtp=peak, silence_over_450ms=False, **stats)
+                pcm_sha256=pcm_sha, beat_grid_jumps=jumps, video=video, stream_index=index,
+                true_peak_dbtp=peak, silence_over_450ms=False, **stats)
 
 
 def verify_score(tmp):
@@ -177,45 +226,6 @@ def verify_score(tmp):
         check(digest(wav) == WAV[seconds], "Synthesis changed")
         with wave.open(str(wav), "rb") as f:
             check(beat_grid_jumps(f.readframes(f.getnframes())) == 0, "Beat discontinuity in synthesis")
-
-
-def encode(a, tmp):
-    args = [FF, "-hide_banner", "-nostdin", "-loglevel", "error",
-            "-f", "image2pipe", "-framerate", "60", "-c:v", "mjpeg", "-i", "pipe:0",
-            "-i", tmp / "75.wav", "-i", tmp / "15.wav"]
-    for idx, seconds, name in [(1, 75, FULL), (2, 15, INTRO)]:
-        args.extend(["-map", "0:v:0", "-map", f"{idx}:a:0", "-t", str(seconds),
-                     "-vf", "scale=in_range=full:out_range=tv:out_color_matrix=bt709,format=yuv420p",
-                     "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "medium", "-crf", "16",
-                     "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
-                     "-r", "60", "-fps_mode", "cfr", "-c:a", "aac", "-ar", "48000",
-                     "-ac", "2", "-b:a", "192k", "-movflags", "+faststart", tmp / name])
-    fence(a)
-    renderer = subprocess.Popen(["node", HERE / "render_showcase_frames.cjs", a.mode, tmp, "4500", str(a.workers)],
-                                stdout=subprocess.PIPE)
-    try:
-        encoder = subprocess.Popen(args, stdin=renderer.stdout)
-        renderer.stdout.close()
-        try:
-            started = time.monotonic()
-            while encoder.poll() is None:
-                try:
-                    encoder.wait(30)
-                except subprocess.TimeoutExpired:
-                    fence(a)
-                    check(time.monotonic()-started < 3600, "Encoding timeout")
-            check(encoder.returncode == 0 and renderer.wait(30) == 0, "Incomplete frame stream")
-        finally:
-            if encoder.poll() is None:
-                encoder.kill()
-                encoder.wait()
-    finally:
-        if renderer.poll() is None:
-            renderer.kill()
-            renderer.wait()
-    result = read(tmp / "clock.json")
-    check(result["frames"] == 4500 and result["last"] == 4499, "Clock did not finish")
-    return result
 
 
 def probe(path, frames):
@@ -275,26 +285,35 @@ def main():
     old, previous = capture(a, target)
     verify_score(tmp)
     fence(a)
-    clock = encode(a, tmp) if a.mode == "candidate" else restore_approved(tmp, old, previous)
+    original, narration = mux(tmp, old, previous)
     fence(a)
     video = {name: probe(tmp / name, n) for name, n in [(FULL,4500),(INTRO,900)]}
-    if a.mode == "candidate":
-        subprocess.run([FF, "-hide_banner", "-loglevel", "error", "-i", tmp / FULL,
-                        "-vf", r"select=not(mod(n\,150)),scale=512:288,tile=5x6:padding=6:margin=6:color=0x06141c",
-                        "-frames:v", "1", tmp / SHEET], check=True)
+    video[FULL].update(video_hash=original, stream_copy=True, audio_tracks=2, subtitles=["eng", "zho"])
     audio = {AUDIO_INTRO: audio_master(tmp, INTRO, AUDIO_INTRO, 15),
+             BGM: audio_master(tmp, FULL, BGM, 75, 1),
              AUDIO_FULL: audio_master(tmp, FULL, AUDIO_FULL, 75)}
-    files = {n: {"sha256":digest(tmp/n), "bytes":(tmp/n).stat().st_size} for n in (FULL, INTRO, POSTER, SHEET, AUDIO_FULL, AUDIO_INTRO)}
+    deliverables = (FULL, INTRO, POSTER, AUDIO_FULL, AUDIO_INTRO, BGM, *VTT.values())
+    files = {n: {"sha256": digest(tmp/n), "bytes": (tmp/n).stat().st_size} for n in (*deliverables, SHEET)}
+    if a.mode == "formal":
+        sealed = read(QA/"candidate-manifest.json")
+        candidate = QA/"promo/showcase_manifest.json"
+        check(digest(candidate) == sealed["media_manifest_sha256"], "Candidate media changed")
+        reviewed = read(candidate)
+        for name in (BGM, AUDIO_FULL, *VTT.values()):
+            check(files[name] == reviewed["files"][name], "Reviewed audio or captions changed")
+    clock = previous["clock"]
+    manifest = "showcase_manifest.json"
+    # The manifest's own file hash is bound by the external acceptance and release receipts.
     doc = dict(status="PASS", schema_version="1.0", commit_sha=a.sha,
                tree_sha=subprocess.check_output(["git","rev-parse","HEAD^{tree}"],cwd=HERE).decode().strip(),
                locked_title="ASSIGN: Agent-aSsisted, Structure-Informed and reference-Guided computational screeNing of small molecules",
                mode=a.mode, files=files, video=video, audio=audio,
                # Raw captures, local URLs and study identifiers are private, even on a public release.
                clock={k: clock[k] for k in ("width", "height", "fps", "frames", "first", "last", "jpeg_stream_sha256")},
+               narration=narration, release_assets=[*deliverables, manifest], beat_grid_jumps=0,
                source_sha256=SOURCES, wav_sha256=WAV,
                ffmpeg_sha256=digest(Path(FF)), capture_sha256=digest(target / "capture.json"))
     fence(a)
-    manifest = "showcase_manifest.json"
     (tmp/manifest).write_text(json.dumps(doc, ensure_ascii=False, indent=2)+"\n", encoding="utf8")
     for n in [*files,manifest]:
         dst = target/n
