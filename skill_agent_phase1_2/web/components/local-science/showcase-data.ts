@@ -1,5 +1,5 @@
 export const LOCKED_ASSIGN_TITLE='ASSIGN: Agent-aSsisted, Structure-Informed and reference-Guided computational screeNing of small molecules';
-export const INTRO_SEEN='assign.showcase.intro.seen.v1';
+export const INTRO_SEEN='assign.showcase.intro.seen.v2';
 export const VIDEO_ROOT='/api/v1/showcase';
 export type Mode='intro15'|'full75';
 export const duration=(m:Mode)=>m==='intro15'?15000:75000;

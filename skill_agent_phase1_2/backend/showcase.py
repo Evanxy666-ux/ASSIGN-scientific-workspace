@@ -22,7 +22,7 @@ PLATES = ("directory", "screening", "literature", "prediction", "fishing", "desi
 def media_directory(settings):
     ports = urlsplit(settings.origin).port, urlsplit("http://" + settings.api_host).port
     if ports == (46770, 46771):
-        return Path("D:/ASSIGN/qa/v071-astral-score/promo")
+        return Path("D:/ASSIGN/qa/v072-smooth-showcase/promo")
     if ports == (20770, 20771):
         return Path("D:/ASSIGN/media/promo")
     return None

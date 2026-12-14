@@ -5,7 +5,7 @@ const [mode,output,study,extra]=process.argv.slice(2);
 assert(['candidate','formal'].includes(mode));
 const official=mode==='formal';
 const origin='http://127.0.0.1:'+(official?20770:46770);
-const locationRoot=path.resolve(official?'D:/ASSIGN/media/promo':'D:/ASSIGN/qa/v071-astral-score/promo');
+const locationRoot=path.resolve(official?'D:/ASSIGN/media/promo':'D:/ASSIGN/qa/v072-smooth-showcase/promo');
 const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
 const launch=()=>chromium.launch({channel:'chrome',headless:true,args:['--no-proxy-server','--no-first-run','--disable-background-networking','--disable-renderer-backgrounding','--disable-background-timer-throttling','--disable-backgrounding-occluded-windows','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
 
@@ -23,7 +23,7 @@ async function run(){
   try{
     const context=await browser.newContext({viewport:{width:1920,height:1080},deviceScaleFactor:2,locale:'zh-CN',serviceWorkers:'block',acceptDownloads:false});
     await context.addInitScript(()=>{
-      localStorage.setItem('assign.showcase.intro.seen.v1','1');
+      localStorage.setItem('assign.showcase.intro.seen.v2','1');
       localStorage.setItem('assign-m1-language','zh');
     });
     const page=await context.newPage();page.setDefaultTimeout(18000);

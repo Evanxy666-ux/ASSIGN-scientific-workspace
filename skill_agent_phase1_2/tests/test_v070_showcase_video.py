@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import wave
 from time import perf_counter
 from scripts.showcase_dsp import measure
+from scripts.showcase_integrity import beat_grid_jumps, verify_sources
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -148,3 +149,42 @@ def test_distinct_cadences(masters):
     for pcm in (intro,full):
         assert max(map(abs,array("h",pcm[-1920:]))) < 300
     assert max(map(abs,array("h",full[14*192000:15*192000]))) > 3000
+
+
+def test_approved_smooth_score():
+    verify_sources()
+
+
+@pytest.mark.parametrize("seconds", [15, 75])
+def test_zero_beat_grid_jumps(masters, seconds):
+    pcm = masters[seconds]
+    assert beat_grid_jumps(pcm) == 0
+    # Inject the same single-sample step in either channel at exactly one beat.
+    # The neighbouring frame, a sub-threshold click and normal high slopes do not count.
+    for channel in (0, 1):
+        signal = bytearray(31000*4)
+        offset = 30000*4+channel*2
+        for amplitude, expected in ((1150, 0), (1151, 1), (-3500, 1)):
+            signal[offset:offset+2] = amplitude.to_bytes(2, "little", signed=True)
+            assert beat_grid_jumps(signal) == expected
+        signal[offset:offset+2] = bytes(2)
+        signal[offset+16:offset+18] = (5000).to_bytes(2, "little", signed=True)
+        assert beat_grid_jumps(signal) == 0
+    assert beat_grid_jumps(b"\x00\x00\x00\x00\x00\x08\x00\x08"*15500) == 0
+
+
+def test_showcase_public_links():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2]
+    release = "https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/"
+    tag = "v0.7.2-smooth-cinematic-showcase"
+    url = release+"download/"+tag+"/"
+    from skill_agent_phase1_2.backend.showcase import AUDIOS
+    for path in ("README.md", "README_CN.md"):
+        text = (root/path).read_text(encoding="utf8")
+        assert "ASSIGN: Agent-aSsisted, Structure-Informed and reference-Guided computational screeNing of small molecules" in text
+        assert "This private development branch" not in text
+        assert f"]({url}{FILES['poster']})]({release}tag/{tag})" in text
+        for name in [*FILES.values(), *AUDIOS.values(), "showcase_manifest.json"]:
+            assert f"]({url}{name})" in text
+        assert "Predicted IC50-like" in text and "WORKFLOW_FIXTURE" in text

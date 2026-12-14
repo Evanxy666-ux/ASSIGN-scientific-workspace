@@ -21,7 +21,7 @@ test('home only, respects reduced motion, no replay after skip',()=>{
   for(const search of ['?study=x','?study=','?research=x','?view=tools','?tools=1','?run=x','?version=x'])assert(!auto(search));
   assert(!data.autoIntro('/reports','',false,null));assert(!data.autoIntro('/','',true,null));
   assert(!data.autoIntro('/','',false,'1'));
-  assert.equal(data.INTRO_SEEN,'assign.showcase.intro.seen.v1');
+  assert.equal(data.INTRO_SEEN,'assign.showcase.intro.seen.v2');
   assert(theater.includes("localStorage.setItem(INTRO_SEEN,'1')"));
   assert(theater.includes("e.key==='Escape'"));
 });
@@ -89,4 +89,22 @@ test('clock follows master, supports seeking and abandons the old stream',async(
     a.setMuted(true);assert(!players[1].running);
     a.close();assert.equal(a.source,'silent');
   }finally{globalThis.Audio=old;}
+});
+
+test('seen.v1 visitors see the new cut once and fallback reads both revised phrases',()=>{
+  const store=new Map([['assign.showcase.intro.seen.v1','1']]);
+  const firstVisit=()=>data.autoIntro('/','',false,store.get(data.INTRO_SEEN)??null);
+  assert(firstVisit());
+  store.set(data.INTRO_SEEN,'1');
+  assert(!firstVisit());
+  const score=JSON.parse(read('score.json'));
+  assert.equal(score.chords.length,29);
+  assert.deepEqual(score.introEnd,[[11,74],[11.625,81],[12.5,76],[13.125,74]]);
+  for(const [end,tail] of [[15,score.introEnd],[75,score.answer]]){
+    let last=-1;
+    for(const [t,key] of [...score.melody,...tail]){
+      assert(t>last&&t<end&&Number.isInteger(key)&&key>=0&&key<=127);
+      last=t;
+    }
+  }
 });
