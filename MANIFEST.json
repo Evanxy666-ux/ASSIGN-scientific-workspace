@@ -335,8 +335,8 @@
     },
     {
       "path": "scripts/build_showcase_videos.py",
-      "bytes": 17325,
-      "sha256": "ffb29e9b66aa2f9e56e503c60e0641f10ffceacd6c401528c789ab8664e512d6"
+      "bytes": 17673,
+      "sha256": "77e635af4a796a5e98207c948d178c1723a5c6c346d65262f5c5c4a70ba89884"
     },
     {
       "path": "scripts/capture_showcase_plates.cjs",
@@ -380,8 +380,8 @@
     },
     {
       "path": "scripts/mix_showcase_narration.py",
-      "bytes": 6870,
-      "sha256": "55ecb16fbf42f96c21fbc693be89b7d040fcbcbd64b844c5ed5926f77d3d67e9"
+      "bytes": 7196,
+      "sha256": "8ff8aa705ea4dac38b8df345b39277aac3893af28b51ac280849e2160844d04f"
     },
     {
       "path": "scripts/pre-push-hygiene-audit.py",
@@ -2835,8 +2835,8 @@
     },
     {
       "path": "skill_agent_phase1_2/tests/test_v070_showcase_video.py",
-      "bytes": 10971,
-      "sha256": "5aca894838c38fd820583f340f9a6213d18e974c919100d6794c1ce46c14f4a5"
+      "bytes": 11587,
+      "sha256": "9561d564a6b69398b63b36d0bfe2ff1b78e87ed3c28778dad7ae3b02153c7389"
     },
     {
       "path": "skill_agent_phase1_2/tests/unified_fixtures.py",
@@ -3325,8 +3325,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/showcase-narration.json",
-      "bytes": 3977,
-      "sha256": "52b461c6b3264594a5032e20efaa76d62e726b57d835d9ec5d818881c564559d"
+      "bytes": 3537,
+      "sha256": "63a81494d06ec9c4993282941afe34724bed00c735eddd70dd241f7df621ebfe"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/showcase-pocket.ts",
@@ -3560,8 +3560,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/tests/showcase-theater.test.mjs",
-      "bytes": 7237,
-      "sha256": "059abb2ea74afb9924e440d3c70c26e52c3d467d51bc4cb6e33d4c8d94789646"
+      "bytes": 7260,
+      "sha256": "3d5f77da0b180cb0bfa4926f88b1fe9b6088ed934a47a5a16a4f5c195a3e5277"
     },
     {
       "path": "skill_agent_phase1_2/web/tests/unified-local-site.test.mjs",

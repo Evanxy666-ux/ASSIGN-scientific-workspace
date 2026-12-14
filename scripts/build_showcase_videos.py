@@ -42,6 +42,13 @@ def read(p):
     return json.loads(p.read_bytes())
 
 
+def signed_manifest(lock):
+    matches = [path for path in QA.glob("candidate-manifest*.json")
+               if path.resolve() == path and digest(path) == lock["release_manifest_sha256"]]
+    check(len(matches) == 1, "Expected one approved candidate manifest")
+    return read(matches[0])
+
+
 def fence(a):
     state = read(BOX / "handoff_state.json")
     if state["active_lease_id"] != a.lease:
@@ -53,8 +60,9 @@ def fence(a):
               and state["approved_artifact_lock"]["commit_sha"] == a.sha, "Formal release is locked")
         lock = state["approved_artifact_lock"]
         tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], cwd=HERE).decode().strip()
-        check(tree == lock["tree_sha"] and digest(QA / "candidate-manifest.json") ==
-              lock["release_manifest_sha256"], "Release manifest or tree mismatch")
+        sealed = signed_manifest(lock)
+        check(tree == lock["tree_sha"] == sealed["tree_sha"] and sealed["commit_sha"] == a.sha,
+              "Release manifest or tree mismatch")
         root = HOME / "releases" / a.sha
     else:
         check(state["gate"] == "CANDIDATE" and state["status"] in ("CODEX_WORKING", "CHANGES_REQUESTED"), "Candidate is locked")
@@ -295,7 +303,7 @@ def main():
     deliverables = (FULL, INTRO, POSTER, AUDIO_FULL, AUDIO_INTRO, BGM, *VTT.values())
     files = {n: {"sha256": digest(tmp/n), "bytes": (tmp/n).stat().st_size} for n in (*deliverables, SHEET)}
     if a.mode == "formal":
-        sealed = read(QA/"candidate-manifest.json")
+        sealed = signed_manifest(read(BOX/"handoff_state.json")["approved_artifact_lock"])
         candidate = QA/"promo/showcase_manifest.json"
         check(digest(candidate) == sealed["media_manifest_sha256"], "Candidate media changed")
         reviewed = read(candidate)

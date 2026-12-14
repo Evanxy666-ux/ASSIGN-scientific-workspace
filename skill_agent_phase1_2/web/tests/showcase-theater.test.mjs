@@ -126,8 +126,8 @@ test('seen.v1 visitors see the new cut once and fallback reads both revised phra
 test('six caption windows follow the approved script and default to off',()=>{
   const {cues,voice}=JSON.parse(read('narration.json'));
   assert.equal(voice,'en-GB-RyanNeural');
-  assert.deepEqual(cues.map(c=>c.start),[15.35,24.35,34.35,46.35,56.35,67.35]);
-  for(const c of cues)assert(c.en&&c.zh&&c.speechEnd<=c.end&&c.speechEnd>c.start);
+  assert.deepEqual(cues.map(c=>c.start),[15.30,24.35,34.35,46.30,56.35,67.30]);
+  for(const c of cues)assert(c.rate>=-4&&c.rate<=6&&c.en&&c.zh&&c.speechEnd<=c.end&&c.speechEnd>c.start);
   assert(theater.includes("import script from './showcase-narration.json'"));
   assert(theater.includes("track==='narrated'&&subtitle!==0"));
   for(const s of ['showcase-subtitles','showcase-track','showcase-subtitle-overlay','data-audio-track'])assert(theater.includes(s));

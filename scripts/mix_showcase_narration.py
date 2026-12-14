@@ -33,8 +33,11 @@ def script():
     doc = json.loads(DOC.read_bytes())
     cues = doc["cues"]
     require(len(cues) == 6 and doc["voice"] == "en-GB-RyanNeural", "Wrong script")
-    for cue, cut, end in zip(cues, [15, 24, 34, 46, 56, 67], [24, 34, 46, 56, 67, 72]):
-        require(cue["start"] == cut+.35 < cue["speechEnd"] <= cue["end"] == end-.45, "Cue outside act")
+    starts = (15.30, 24.35, 34.35, 46.30, 56.35, 67.30)
+    ends = (23.55, 33.55, 45.55, 55.55, 66.55, 72.45)
+    for cue, start, end in zip(cues, starts, ends):
+        require(type(cue["rate"]) is int and -4 <= cue["rate"] <= 6, "Narration rate outside documentary limits")
+        require(cue["start"] == start < cue["speechEnd"] <= cue["end"] == end, "Cue outside act")
     return doc
 
 
@@ -70,7 +73,7 @@ def ramp(progress):
 
 
 def envelope(index, start, end):
-    """Frame-accurate cosine rise, hold and release. The gap between acts is at least 800 ms."""
+    """Frame-accurate cosine rise, hold and release. Non-overlapping phrase envelopes."""
     if index < start:
         return ramp(1+(index-start)/ATTACK)
     return ramp(1-(index-end)/RELEASE) if index > end else 1.
@@ -131,6 +134,8 @@ def mix(ff, folder, out):
     for cue in doc["cues"]:
         speech = phrase(ff, folder, cue)
         s, e = (round(cue[k]*F) for k in ("start", "speechEnd"))
+        if rows:
+            require(round(rows[-1]["end"]*F)+RELEASE <= s-ATTACK, "Ducking envelopes overlap")
         for i in range(s-ATTACK, e+RELEASE):
             a = envelope(i,s,e)
             vol = 1-(1-depth)*a
@@ -145,8 +150,8 @@ def mix(ff, folder, out):
         print(row, flush=True)
         require(-18.5 <= spoken <= -14.5 and 7.5 <= original-ducked <= 10.5 and spoken-ducked >= 7.5, "Voice balance")
         rows.append(row)
-    require(not any(voice[:15*F*2]) and not any(voice[72*F*2:]), "Voice leaked")
-    require(master[:148*9600] == base[:148*9600] and master[724*9600:] == base[724*9600:], "Music drift")
+    require(not any(voice[:15*F*2]) and not any(voice[round(72.6*F)*2:]), "Voice leaked")
+    require(master[:round(14.8*F)*2] == base[:round(14.8*F)*2] and master[round(73.05*F)*2:] == base[round(73.05*F)*2:], "Music drift")
     require(-19 <= rms(master) <= -13 and not beat_grid_jumps(master.tobytes()), "Mixed master level or beat grid")
     for stem, samples in [("voice",voice), ("ducked",bed), ("mix",master)]:
         wav(out/f"{stem}_75.wav", samples)

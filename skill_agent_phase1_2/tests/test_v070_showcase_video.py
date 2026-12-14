@@ -195,8 +195,11 @@ def test_ducking_envelope_and_voice_boundaries():
     doc = script()
     assert (ATTACK, RELEASE) == (13440, 24960)
     spoken = " ".join(pronounce(doc, c) for c in doc["cues"])
-    for word in ("assign", "P two Y fourteen R", "R D Kit", "Boltz two", "Plip", "Syn-Craft", "ad-met", "S H A two fifty six"):
+    for word in ("assign", "P two Y fourteen R", "R D Kit", "Boltz two", "Plip", "Syn-Craft", "ad-met"):
         assert word in spoken
+    assert all(-4 <= c["rate"] <= 6 for c in doc["cues"])
+    for pause in ("discovery, guiding", "parent; step", "end to end, nominating"):
+        assert pause in spoken
     last = 15*48000
     for c in doc["cues"]:
         s, e = round(c["start"]*48000), round(c["speechEnd"]*48000)
@@ -207,7 +210,7 @@ def test_ducking_envelope_and_voice_boundaries():
         assert envelope(e+RELEASE//2,s,e) == pytest.approx(.5)
         assert envelope(s-1,s,e) > .999999 and envelope(e+1,s,e) > .999999
         last = e+RELEASE
-    assert last <= 72.4*48000
+    assert last <= 73.05*48000
     for lang in SUBTITLES:
         vtt = subtitles(doc["cues"],lang)
         assert vtt.startswith("WEBVTT\n\n") and vtt.count(" --> ") == 6
@@ -234,3 +237,16 @@ def test_subtitle_route(tmp_path, lang):
     assert c.get("subtitles/fr").status_code == 404
     (tmp_path/"alias").hardlink_to(file)
     assert c.head(key).status_code == 404
+
+
+@pytest.mark.parametrize("bad_rate", [-5, 7, 52])
+def test_documentary_rate_guard(tmp_path, monkeypatch, bad_rate):
+    import json
+    from scripts import mix_showcase_narration as mixer
+    data = mixer.script()
+    data["cues"][-1]["rate"] = bad_rate
+    doc = tmp_path/"script.json"
+    doc.write_text(json.dumps(data), encoding="utf8")
+    monkeypatch.setattr(mixer, "DOC", doc)
+    with pytest.raises(ValueError, match="documentary"):
+        mixer.script()

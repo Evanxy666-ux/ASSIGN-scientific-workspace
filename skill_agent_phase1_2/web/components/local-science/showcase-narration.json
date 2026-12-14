@@ -8,25 +8,20 @@
     "PLIP": "Plip",
     "SynCraft": "Syn-Craft",
     "ADMET": "ad-met",
-    "SHA-256": "S H A two fifty-six",
-    "discovery—guiding": "discovery guiding",
-    "one auditable, six-step": "one auditable six-step",
-    "scaffold; step": "scaffold, step",
-    "editing, re-evaluating": "editing re-evaluating",
-    "End-to-end S H A two fifty-six": "End to end S H A two fifty six",
-    "auditable—nominating": "auditable, nominating"
+    "discovery—guiding": "discovery, guiding",
+    "end to end—nominating": "end to end, nominating"
   },
   "cues": [
     {
       "id": "act1_overview",
-      "start": 15.35,
+      "start": 15.3,
       "end": 23.55,
-      "en": "Across therapeutic targets, ASSIGN unifies early small-molecule discovery—guiding this P2Y14R study through one auditable, six-step computational workflow.",
-      "zh": "面向跨靶点小分子早期发现，ASSIGN 以 P2Y14R 研究为例，将全流程贯通为六步可审计的计算闭环。",
-      "rate": 17,
-      "headMs": 110,
-      "speechEnd": 23.54,
-      "mp3Sha256": "657ee03880568cffa35fa30b748c3c63803c51e207cbfef1dd3fabdc75bb5305"
+      "en": "Across targets, ASSIGN unifies small-molecule discovery—guiding this P2Y14R study through six auditable steps.",
+      "zh": "面向多靶点小分子发现，ASSIGN 以 P2Y14R 研究为例，贯通六步可审计科研闭环。",
+      "rate": 0,
+      "headMs": 104,
+      "speechEnd": 22.75,
+      "mp3Sha256": "b613452204916340d9099a3a0820c40a98889f47afa0661f4698e8e807a72dcb"
     },
     {
       "id": "act2_identity_anchor",
@@ -52,14 +47,14 @@
     },
     {
       "id": "act4_fishing_syncraft",
-      "start": 46.35,
+      "start": 46.3,
       "end": 55.55,
-      "en": "Step four integrates target-fishing hypotheses to lock a parent scaffold; step five applies SynCraft editing, re-evaluating pocket retention alongside multi-parameter ADMET profiles.",
-      "zh": "第四步整合靶点反钓线索锁定优选母体；第五步通过 SynCraft 定向改构，同步复算口袋接触保留率与多维 ADMET 性质。",
-      "rate": 15,
-      "headMs": 112,
-      "speechEnd": 55.538,
-      "mp3Sha256": "6007aeafbc5f1aa1d48d2123c2641389471564157ee9f4b940d3992fac214538"
+      "en": "Step four weighs target-fishing hypotheses to lock a parent; step five applies SynCraft edits, rechecking pocket contacts and ADMET.",
+      "zh": "第四步权衡靶点反钓假说以锁定母体；第五步通过 SynCraft 改构，复核口袋接触与 ADMET 性质。",
+      "rate": 2,
+      "headMs": 110,
+      "speechEnd": 53.83,
+      "mp3Sha256": "759715fb365e69cf79fd5986e11818cfbbfa4ad56ac4c59e1db90bf0d1c9cfea"
     },
     {
       "id": "act5_report_center",
@@ -74,14 +69,14 @@
     },
     {
       "id": "act6_finale_boundary",
-      "start": 67.35,
-      "end": 71.55,
-      "en": "End-to-end SHA-256 auditable—nominating computational probes ready for experimental validation.",
-      "zh": "全链路 SHA-256 可审计，最终产出待实验验证的计算提名探针。",
-      "rate": 52,
-      "headMs": 80,
-      "speechEnd": 71.54,
-      "mp3Sha256": "1285741e52ef60d958131f84338398ef8047f45f1bddecbf3a22ce5d090bcbbf"
+      "start": 67.3,
+      "end": 72.45,
+      "en": "Auditable end to end—nominating computational probes for experimental validation.",
+      "zh": "全链路逐项可审计，最终提名待实验验证的计算探针。",
+      "rate": 0,
+      "headMs": 104,
+      "speechEnd": 72,
+      "mp3Sha256": "a040d16373a832457b20da9c828e2ce0cc962e0d9ed76e90d70aa6867496c177"
     }
   ]
 }
