@@ -20,7 +20,7 @@ from .research_management import lookup
 from ..scientific import public_structure_discovery as pdb
 from ..scientific.contracts import digest
 from ..scientific.public_evidence_transport import try_lock
-from ..scientific.public_structure_identity import REVIEW
+from ..scientific.public_structure_identity import LEGACY_REVIEW, REVIEW
 
 TASK="CPU_PUBLIC_STRUCTURE_TASK"; EVENT="CPU_PUBLIC_STRUCTURE_EVENT"; ENTRY="CPU_PUBLIC_ENTRY"
 
@@ -58,7 +58,7 @@ def references(c,rid):
 def instance_proof(pose):
     actual = pose.get("instance") or {}
     artifacts = pose.get("artifacts") or {}
-    return digest({"method": REVIEW, "entry": pose.get("pdb_entry"), "receptor_chain": pose.get("receptor_chain"),
+    return digest({"method": pose.get("ligand_review_version",REVIEW), "entry": pose.get("pdb_entry"), "receptor_chain": pose.get("receptor_chain"),
                    "species": pose.get("species"), "accession": pose.get("accession"), "instance": actual,
                    "coordinates": artifacts.get("coordinates"), "ccd": artifacts.get("ccd"),
                    "ccd_descriptor": artifacts.get("ccd_descriptor"), "instance_sdf": artifacts.get("instance_sdf"),
@@ -69,8 +69,8 @@ def verified_instance(pose):
     inst = pose.get("instance") or {}
     art = pose.get("artifacts") or {}
     ident = pose.get("ligand_identity") or {}
-    return (pose.get("ligand_review_version") == REVIEW and pose.get("instance_evidence_hash") == instance_proof(pose)
-            and ident.get("status") == "QUALIFIED" and ident.get("review_version") == REVIEW
+    return (pose.get("ligand_review_version") in (LEGACY_REVIEW, REVIEW) and pose.get("instance_evidence_hash") == instance_proof(pose)
+            and ident.get("status") == "QUALIFIED" and ident.get("review_version") == pose.get("ligand_review_version")
             and inst.get("model") == 1 and inst.get("ccd") and inst.get("auth_chain") and inst.get("label_chain")
             and inst.get("auth_seq_id") is not None and bool(art.get("coordinates") and art.get("ccd")
             and art.get("ccd_descriptor") and (art.get("instance_sdf") or art.get("instance_graph"))))

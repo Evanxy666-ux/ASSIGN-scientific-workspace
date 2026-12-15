@@ -130,7 +130,7 @@ async function startPart(name){
           typeof d==='string'&&/^[A-Z0-9_]{1,80}$/.test(d)?d:'');
     }catch{console.log('HTTP',r.status())}
   });
-  part={n,name,events:[],waits:[],started:new Date().toISOString()};state.parts.push(part);save();
+  part={n,name,commit_sha:lock.commit_sha,events:[],waits:[],started:new Date().toISOString()};state.parts.push(part);save();
   observed.clear();
   page.on('response',async r=>{
     if(r.request().method()!=='GET'||!r.ok()||!state.study_id||!endpoint(r).includes('/'+state.study_id+'/'))return;
@@ -200,6 +200,10 @@ async function setup(){
     await panel.waitFor();
     let listing=await until(()=>observed.get('public-structures'));
     if(!listing.items.length&&!listing.tasks.length)await click(button('Search public structures',panel),'Query public structures');
+    if(listing.items.length&&!listing.items.some(v=>v.entry===pdb)&&
+        listing.tasks.every(t=>['COMPLETED','FAILED','CANCELLED'].includes(t.last_event?.status))){
+      await click(button('Update structure evidence',panel),'Refresh incomplete public structure listing');
+    }
     listing=await until(()=>observed.get('public-structures')?.items.some(r=>r.entry===pdb)&&observed.get('public-structures'));
     const entry=listing.items.find(r=>r.entry===pdb);
     await choose(panel.getByLabel('Public entry'),entry.id);
@@ -207,7 +211,8 @@ async function setup(){
     const chain=panel.getByLabel('Receptor chain');
     requireThat(await chain.locator('option').count()===1,'RECEPTOR_CHAIN_REVIEW');
     await choose(chain,await chain.locator('option').first().evaluate(o=>o.value));
-    const poseOf=()=>observed.get('public-structures')?.poses.find(p=>p.pdb_entry===pdb&&p.instance.ccd===ccd);
+    const poseOf=()=>observed.get('public-structures')?.poses.find(p=>p.pdb_entry===pdb&&
+      p.source_metadata_id===entry.id&&p.instance.ccd===ccd&&p.ligand_review_version==='ASSIGN_PUBLIC_CCD_INSTANCE_V4');
     if(!poseOf())await click(button('Import selected complex',panel),'Import '+pdb+' · '+ccd);
     const pose=await until(poseOf);
     requireThat(pose.ligand_identity?.status==='QUALIFIED'&&pose.source_type==='EXPERIMENTAL_COMPLEX','CCD_REVIEW');
@@ -468,6 +473,7 @@ async function reports(){
 }
 async function main(){
   requireThat(!state.pending,'RECONCILE_PENDING_INTENT');
+  requireThat(['tree_sha','release_manifest_sha256'].every(k=>state.lock[k]===lock[k]),'DIFFERENT_LOCK');
   fs.mkdirSync(file('raw_segments'),{recursive:true});
   browser=await chromium.launch({channel:'chrome',headless:true,args:['--disable-background-networking',
     '--no-proxy-server','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1','--enable-webgl','--enable-unsafe-swiftshader']});

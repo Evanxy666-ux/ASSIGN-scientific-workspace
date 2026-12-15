@@ -360,8 +360,8 @@
     },
     {
       "path": "scripts/full_loop_journey.cjs",
-      "bytes": 30574,
-      "sha256": "2b54b1fb48ff91bede645e67ac7bb93187b0be2057b9dcb9bedc2a99f1d38294"
+      "bytes": 31089,
+      "sha256": "d71a48a9cbd60ea27c9d628d2fdbbf2a9ad0037afb008d445be0b0b570615537"
     },
     {
       "path": "scripts/import-reviewed-contact-method.py",
@@ -875,8 +875,8 @@
     },
     {
       "path": "skill_agent_phase1_2/backend/cpu_public_structures.py",
-      "bytes": 25118,
-      "sha256": "3ddf3d75e66d39abdcd127f6b41f078cb64538eee8a8b88257f0f296c1627c9d"
+      "bytes": 25211,
+      "sha256": "a0b64165e717b3b9cccffcb68425e41ba924d11986e22f8b42a6878cd70d7bf4"
     },
     {
       "path": "skill_agent_phase1_2/backend/cpu_reference_library.py",
@@ -2315,8 +2315,8 @@
     },
     {
       "path": "skill_agent_phase1_2/scientific/public_structure_identity.py",
-      "bytes": 8215,
-      "sha256": "bc1b007b5db860ece3b53dfc0002256f408c17ff83a02ef756be8fd60283f795"
+      "bytes": 9597,
+      "sha256": "545a24e5701c98a4bff3673b64cb6ba87f1e5249ff3c0f9f9975a865f8e4a07f"
     },
     {
       "path": "skill_agent_phase1_2/scientific/public_structure_pdbe.py",
@@ -2945,8 +2945,8 @@
     },
     {
       "path": "skill_agent_phase1_2/tests/test_v080_full_loop.py",
-      "bytes": 9146,
-      "sha256": "10797ab0f9d4b079c812b38fb34d25a5332135c0181804511fb0be8bad657d6e"
+      "bytes": 11242,
+      "sha256": "a8dc5e95558cdb8dbbb96de20519bf3aa5f2e2dcd2cb25dbf8c6f26160ce9c33"
     },
     {
       "path": "skill_agent_phase1_2/tests/unified_fixtures.py",

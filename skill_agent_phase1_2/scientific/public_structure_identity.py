@@ -4,7 +4,42 @@ import json
 from math import dist, isfinite
 import sys
 
-REVIEW = "ASSIGN_PUBLIC_CCD_INSTANCE_V3"
+LEGACY_REVIEW = "ASSIGN_PUBLIC_CCD_INSTANCE_V3"
+REVIEW = "ASSIGN_PUBLIC_CCD_INSTANCE_V4"
+
+
+def phosphate_sites(mol):
+    """Only non-isotopic oxygen phosphates with interchangeable terminal oxygens."""
+    sites = set()
+    for atom in mol.GetAtoms():
+        if atom.GetSymbol()!="P" or atom.GetIsotope() or atom.GetFormalCharge() or atom.GetDegree()!=4:
+            continue
+        oxygens = list(atom.GetNeighbors())
+        if any(a.GetSymbol()!="O" or a.GetIsotope() for a in oxygens):
+            continue
+        terminal = [a for a in oxygens if a.GetDegree()==1]
+        oxo = [a for a in terminal if mol.GetBondBetweenAtoms(atom.GetIdx(),a.GetIdx()).GetBondTypeAsDouble()==2]
+        if len(oxo)==1 and any(a not in oxo and (a.GetTotalNumHs()==1 or a.GetFormalCharge()==-1) for a in terminal):
+            sites.add(atom.GetIdx())
+    return sites
+
+
+def normalized_identity(mol, error):
+    from rdkit import Chem
+    permitted = phosphate_sites(mol)
+    for stereo in Chem.FindPotentialStereo(mol):
+        if str(stereo.specified)=="Specified":
+            continue
+        if str(stereo.type)!="Atom_Tetrahedral" or stereo.centeredOn not in permitted:
+            raise ValueError(error)
+    normalized=Chem.Mol(mol)
+    for idx in permitted:
+        normalized.GetAtomWithIdx(idx).SetChiralTag(Chem.ChiralType.CHI_UNSPECIFIED)
+    Chem.AssignStereochemistry(normalized,cleanIt=True,force=True)
+    smiles,key=identity(normalized)
+    if not key or key!=Chem.MolToInchiKey(mol):
+        raise ValueError("PHOSPHATE_NORMALIZATION_CHANGED_IDENTITY")
+    return smiles,key
 
 
 def identity(mol):
@@ -19,9 +54,7 @@ def authority_identity(descriptor):
         mol = Chem.MolFromSmiles(text)
         if mol is None:
             raise ValueError("CCD_DESCRIPTOR_UNREADABLE")
-        if any(str(s.specified) != "Specified" for s in Chem.FindPotentialStereo(mol)):
-            raise ValueError("CCD_STEREO_UNRESOLVED")
-        results.add(identity(mol))
+        results.add(normalized_identity(mol, "CCD_STEREO_UNRESOLVED"))
     if len(results) != 1:
         raise ValueError("CCD_DESCRIPTOR_DISAGREEMENT")
     smiles, key = results.pop()
@@ -45,10 +78,8 @@ def qualified(mol, descriptor, source):
     from rdkit import Chem, rdBase
     observed = Chem.Mol(mol)
     Chem.AssignStereochemistryFrom3D(observed, replaceExistingTags=True)
-    stereo, key = identity(observed)
+    stereo, key = normalized_identity(observed, "UNRESOLVED_LIGAND_STEREOCHEMISTRY")
     authority = authority_identity(descriptor)
-    if any(str(s.specified) != "Specified" for s in Chem.FindPotentialStereo(observed)):
-        raise ValueError("UNRESOLVED_LIGAND_STEREOCHEMISTRY")
     if (stereo, key) != (authority["canonical_isomeric_smiles"], authority["full_inchikey"]):
         raise ValueError("INSTANCE_CCD_IDENTITY_OR_STEREO_CONFLICT")
     return {"canonical_isomeric_smiles": stereo, "full_inchikey": key, "heavy_atoms": mol.GetNumHeavyAtoms(),
@@ -77,7 +108,7 @@ def verify(sdf, descriptor, atoms):
             raise ValueError("INSTANCE_COORDINATES_MISMATCH")
         used.add(hits[0])
     result = qualified(mol, descriptor, "DEPOSITED_INSTANCE_SDF")
-    if identity(mol) != (result["canonical_isomeric_smiles"], result["full_inchikey"]):
+    if normalized_identity(mol, "UNRESOLVED_LIGAND_STEREOCHEMISTRY") != (result["canonical_isomeric_smiles"], result["full_inchikey"]):
         raise ValueError("INSTANCE_STEREO_COORDINATE_CONFLICT")
     return {**result, "coordinate_tolerance_angstrom": 0.015}
 

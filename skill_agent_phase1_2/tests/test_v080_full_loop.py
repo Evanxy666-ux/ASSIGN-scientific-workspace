@@ -181,3 +181,43 @@ def test_unsettled_campaign_fees_are_not_counted_as_spend():
              for name,state,value in [("a","UNKNOWN",300), ("b","USAGE_UNKNOWN",200),
                                       ("c","ACCOUNTED",30), ("d","CANCELLED_BEFORE_SEND",200)]]
     assert campaign_costs(slots,costs)==(30,500,2)
+
+
+def test_public_ccd_replays_version_bound_instance_proof():
+    from skill_agent_phase1_2.backend.cpu_public_structures import instance_proof, verified_instance
+    from skill_agent_phase1_2.scientific.public_structure_identity import LEGACY_REVIEW, REVIEW
+    for version in [LEGACY_REVIEW, REVIEW]:
+        pose = {"ligand_review_version":version,"ligand_identity":{"status":"QUALIFIED","review_version":version},
+                "instance":{"model":1,"auth_chain":"B","label_chain":"X","ccd":"LIG","auth_seq_id":1},
+                "artifacts":dict(coordinates="a",ccd="b",ccd_descriptor="c",instance_graph="d")}
+        pose["instance_evidence_hash"]=instance_proof(pose)
+        assert verified_instance(pose)
+        pose["ligand_review_version"]="invalid"
+        assert not verified_instance(pose)
+
+
+def test_ccd_phosphate_and_carbon_stereo_in_chemistry_worker():
+    import os, subprocess, sys
+    from pathlib import Path
+    worker=os.environ.get("ASSIGN_RDKIT_PYTHON",sys.executable)
+    checks = r"""
+from rdkit import Chem
+from skill_agent_phase1_2.scientific.public_structure_identity import authority_identity
+def descriptor(s,*other):
+    return dict(full_inchikey=Chem.MolToInchiKey(Chem.MolFromSmiles(s)),smiles=[s,*other])
+def reject(d,reason):
+    try:authority_identity(d)
+    except ValueError as exc:
+        assert str(exc)==reason,exc
+    else:raise AssertionError("Unqualified descriptor accepted")
+s="CCOP(=O)(O)OC[C@H](F)C"
+d=descriptor(s,s.replace("P","[P@]"),s.replace("P","[P@@]"))
+assert authority_identity(d)["full_inchikey"]==d["full_inchikey"]
+reject(descriptor(s.replace("[C@H]","C")),"CCD_STEREO_UNRESOLVED")
+reject(descriptor(s,s.replace("[C@H]","[C@@H]")),"CCD_DESCRIPTOR_DISAGREEMENT")
+reject(descriptor("CCOP(=O)(OC)OCCC"),"CCD_STEREO_UNRESOLVED")
+reject(descriptor("CCOP(=O)([18OH])OC"),"CCD_STEREO_UNRESOLVED")
+reject(descriptor("CCOP(=S)(O)OCCC"),"CCD_STEREO_UNRESOLVED")
+reject(dict(d,full_inchikey="bad"),"CCD_AUTHORITY_KEY_CONFLICT")
+"""
+    subprocess.run([worker,"-B","-c",checks],cwd=Path(__file__).resolve().parents[2],check=True,timeout=30)
