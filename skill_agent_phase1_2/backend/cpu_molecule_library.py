@@ -172,6 +172,12 @@ def catalog(c,rid):
     def add(id_,name,role,grade,smiles,ident,source,**extra):
         result[id_]={"id":id_,"name":name,"role":role,"grade":grade,"smiles":smiles,"full_inchikey":ident.get("full_inchikey"),
                      "identity_hash":ident.get("identity_hash"),"source":source,**extra}
+    curated = set()
+    for row in records(c,rid,"CPU_PUBLIC_REFERENCE"):
+        ident = row["identity"]
+        curated.add(row["id"])
+        add(row["id"],row["name"],"REFERENCE","A",ident["canonical_isomeric_smiles"],ident,
+            row["source_sha256"],reference_id=row["public_id"],source_url=row["source_url"])
     for row in records(c,rid,LIBRARY):
         item=unpack(row)
         add(row["id"],item["original_name"],item["source_role"],item["grade"],item["identity"]["canonical_isomeric_smiles"],
@@ -239,8 +245,8 @@ def catalog(c,rid):
             add(id_,item.get("name") or item["id"],"REFERENCE","A",ident["canonical_isomeric_smiles"],ident,
                 source,reference_id=item["id"],reference_identity=cpu_reference_library.identity_key(item))
     active=cpu_reference_library.project(docs,None,"all")["references"]
-    active_ids={r["catalog_id"] for r in active}
-    admitted_ids={a["catalog_id"] for r in active for a in r["assertions"]}
+    active_ids=curated | {r["catalog_id"] for r in active}
+    admitted_ids=curated | {a["catalog_id"] for r in active for a in r["assertions"]}
     for item in result.values():
         item["historical_alias"]=item["role"]=="REFERENCE" and item["id"] not in active_ids
         eligible=item["grade"] in {"A","B","C"} and (item["role"]!="REFERENCE" or item["id"] in admitted_ids)
@@ -496,6 +502,33 @@ def router(db,mutate):
     def one_import(rid:UUID,iid:UUID):
         with db.transaction() as c:
             return unpack(owned(c,rid,iid,IMPORT))
+
+    @api.get("/public-reference")
+    def reference(rid:UUID):
+        with db.transaction() as c:
+            study=research_management.lookup(c,rid)
+            if study["target_accession"] != "Q15391":
+                return None
+            rows=records(c,rid,"CPU_PUBLIC_REFERENCE")
+            return {"name":"PPTN","public_id":"PubChem:42611190","registered":bool(rows)}
+
+    @api.post("/public-reference")
+    def register_reference(rid:UUID):
+        # Source: IUPHAR/BPS Guide to Pharmacology, ligand 5802. Identity only.
+        with db.transaction() as c:
+            study=research_management.lookup(c,rid)
+            if study["target_accession"] != "Q15391" or (study.get("species") or "").casefold()!="homo sapiens":
+                raise HTTPException(409,"REFERENCE_TARGET_MISMATCH")
+            smiles="OC(=O)c1cc2cc(ccc2c(c1)c1ccc(cc1)C1CCNCC1)c1ccc(cc1)C(F)(F)F"
+            profile=worker({"op":"inspect","smiles":[smiles]},30)["profiles"][smiles]
+            if profile.get("grade")!="A" or profile["identity"]["full_inchikey"]!="FOECKIWHCOYYFL-UHFFFAOYSA-N":
+                raise HTTPException(409,"REFERENCE_IDENTITY_MISMATCH")
+            evidence=dict(name="PPTN",public_id="PubChem:42611190",original_smiles=smiles,
+                source_url="https://www.guidetopharmacology.org/GRAC/LigandDisplayForward?ligandId=5802",
+                scope="LITERATURE_COMPARATOR_ONLY",identity=profile["identity"])
+            source=put_blob(json.dumps(evidence,ensure_ascii=False,sort_keys=True).encode())
+            row,_=ticket(c,rid,"CPU_PUBLIC_REFERENCE",source,dict(**evidence,source_sha256=source))
+            return {"id":row["id"],"name":row["name"],"full_inchikey":row["identity"]["full_inchikey"]}
 
     @api.post("/molecule-imports")
     async def upload(rid:UUID,body:ImportFile,request:Request):

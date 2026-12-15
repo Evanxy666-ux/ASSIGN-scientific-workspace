@@ -28,6 +28,8 @@ export function reasonText(reason:string|undefined,t:Translate){
   return t('所选范围未通过验证。可在技术详情查看记录。','Validation failed for this scope. See the technical details.');
 }
 
+export {CampaignPanel} from './full-loop';
+
 export function AiEditing({base,version,candidate,t,onSaved}:{onSaved:()=>void;base:string;version:string;candidate:Candidate;t:Translate}){
   const path=base+'/syncraft/generations';
   const keyInput=useRef<HTMLInputElement>(null), locked=useRef(false), pending=useRef<{fingerprint:string;id:string}|null>(null);

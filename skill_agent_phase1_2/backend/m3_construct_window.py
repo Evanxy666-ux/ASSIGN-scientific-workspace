@@ -35,9 +35,12 @@ def construct_window(accession, canonical, start, end):
 
 
 def register_window(conn, study, canonical, start, end):
-    if canonical["accession"] != study["target_accession"]:
+    if (canonical["accession"] != study["target_accession"]) != (canonical.get("construct_role") == "OFF_TARGET"):
         raise ValueError("M3_CANONICAL_TARGET_MISMATCH")
-    custom, doc = construct_window(study["target_accession"], canonical["sequence"], start, end)
+    if canonical.get("construct_role") == "OFF_TARGET" and not 200 <= end-start+1 <= 750:
+        raise ValueError("M3_CONTIGUOUS_DOMAIN_REQUIRED")
+    custom, doc = construct_window(canonical["accession"], canonical["sequence"], start, end)
+    doc.update(construct_role=canonical.get("construct_role","PRIMARY_TARGET"),gene_symbol=canonical.get("gene_symbol"))
     doc["species"] = study["species"]
     return custom, ticket(conn, study["id"], CONSTRUCT, digest(doc), doc)[0]
 

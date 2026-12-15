@@ -1,7 +1,7 @@
 export type CloudJob = {
   id: string; status: string; seed: number; job_kind: string; molecule_id?: string;
   imported_prediction_run_id?: string; error_code?: string; analysis_job_id?: string;
-  analysis_status?: string; package_sha256?: string; remote_pid?: number;
+  analysis_status?: string; package_sha256?: string; remote_pid?: number; gpu_index?: number; retry_from_gpu?: number;
 };
 
 type ProgressPlan = {

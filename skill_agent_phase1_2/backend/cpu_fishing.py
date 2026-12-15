@@ -10,7 +10,7 @@ import subprocess
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import BackgroundTasks, APIRouter, HTTPException, Request, Response
 from pydantic import Field
 from . import research_management
 from .config import PROJECT, rdkit_command
@@ -35,6 +35,7 @@ class ReturnFile(StrictModel):
     filename: str = Field(min_length=1, max_length=180, pattern=r'^[^\\/:*?"<>|\x00-\x1f]+$')
     content_base64: str = Field(min_length=4, max_length=1_333_336)
     source_kind: Literal["USER_SUPPLIED", "WORKFLOW_FIXTURE", "SIMULATED"]
+    declared_query: bool = Field(default=False,strict=True)
     receipt_base64: str | None = Field(default=None, min_length=4, max_length=21_848)
 
 
@@ -215,6 +216,8 @@ def import_return(conn, rid, hid, body):
     raw_sha = put_blob(raw)
     receipt_sha = put_blob(receipt) if receipt is not None else None
     key = digest([str(hid),raw_sha,receipt_sha,body.source_kind])
+    if body.declared_query:
+        key=digest([key,"USER_DECLARED_QUERY"])
     previous = conn.execute("""SELECT metadata FROM input_batches WHERE research_id=%s
         AND kind='CPU_FISHING_RETURN' AND content_sha256=%s""",(rid,key)).fetchone()
     if previous:
@@ -228,6 +231,10 @@ def import_return(conn, rid, hid, body):
     else:
         rows = parsed["records"]
         status,issues = binding(rows,receipt,handoff["manifest"],raw_sha)
+        if (body.source_kind=="USER_SUPPLIED" and body.declared_query and not receipt and rows
+                and status=="UNKNOWN" and issues==["QUERY_EVIDENCE_MISSING_OR_INCOMPLETE"]
+                and not any(r["raw_record"].get(k) for r in rows for k in ("query_sdf_sha256","query_inchikey"))):
+            status,issues="USER_DECLARED_QUERY",["NO_PROVIDER_QUERY_ATTESTATION"]
         if body.source_kind == "WORKFLOW_FIXTURE" and status != "CONFLICT":
             status,issues = "WORKFLOW_FIXTURE_BOUND", []
     canonical = conn.execute("SELECT payload FROM external_handoff_results WHERE handoff_id=%s",(hid,)).fetchone()
@@ -272,6 +279,62 @@ def download(raw, filename, mime):
                     "Cache-Control":"no-store","X-Content-Type-Options":"nosniff","X-Content-SHA256":sha(raw)})
 
 
+def protein_ranking(rows):
+    hits = {}
+    for n,item in enumerate(rows,1):
+        token = re.match(r"^AF-([A-Z0-9]{6,10})-F\d+-",item.get("model_pocket_identifier",""))
+        if not token:
+            continue
+        acc = token[1]
+        group = hits.setdefault(acc,dict(accession=acc,rank=n,count=0,score=item["score"]))
+        group["count"] += 1
+    return list(hits.values())
+
+
+def fishing_panel(conn,rid):
+    from .cpu_references import records
+    from .seed_consensus import load_groups
+    from .m2_packages import available
+    entries = [r for r in records(conn,rid,"CPU_FISHING_RETURN") if r["source_kind"]=="USER_SUPPLIED"
+               and r["binding_status"] in ("MATCHED_USER_SUPPLIED","USER_DECLARED_QUERY")]
+    if not entries:
+        return None
+    entry=entries[0]
+    proteins=protein_ranking(entry["records"])
+    annotations = {r["accession"]:r for r in records(conn,rid,"CPU_PROTEIN_ANNOTATION")}
+    for item in proteins:
+        item.update(annotations.get(item["accession"],{}))
+    study,_,constructs=available(conn,rid)
+    groups=load_groups(conn,rid)
+    windows = []
+    for c in constructs:
+        if c.get("construct_role")=="OFF_TARGET" and c["type"]=="continuous region":
+            windows.append(dict(accession=c["accession"],gene_symbol=c.get("gene_symbol"),
+                 start=c["canonical_positions"][0],end=c["canonical_positions"][-1],construct_id=c["id"],
+                 groups=[g for g in groups if g["construct_id"]==c["id"] and g["role"]=="OFF_TARGET"]))
+    return dict(proteins=proteins,count=len(proteins),pockets=entry["row_count"],windows=windows,
+                binding=entry["binding_status"],source_sha256=entry["source_sha256"],accession=study["target_accession"],
+                in_top100=any(p["accession"]==study["target_accession"] and p["rank"]<=100 for p in proteins))
+
+
+def annotate_proteins(db,rid,proteins):
+    from .scientific_playbook import protein, feature_summary, advise_construct_window
+    from concurrent.futures import ThreadPoolExecutor
+    def lookup(item):
+        try:
+            info = feature_summary(protein(item["accession"]))
+            try:
+                info["advice"]=advise_construct_window(info)
+            except HTTPException:
+                info["advice"]=None
+            with db.transaction() as c:
+                ticket(c,rid,"CPU_PROTEIN_ANNOTATION",digest(info),info)
+        except (HTTPException,KeyError,ValueError,TypeError):
+            return
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(lookup,proteins))
+
+
 def router(db, mutate):
     api = APIRouter(prefix="/api/v1/researches/{rid}/cpu/fishing/handoffs")
 
@@ -285,6 +348,21 @@ def router(db, mutate):
     @api.post("")
     async def create(rid:UUID, body:Parent, request:Request):
         return await mutate(request,lambda c:prepare(c,rid,body))
+
+    @api.get("/proteins")
+    def proteins(rid:UUID):
+        with db.transaction() as conn:
+            return {"panel":fishing_panel(conn,rid)}
+
+    @api.post("/proteins/annotate")
+    def annotate(rid:UUID,tasks:BackgroundTasks):
+        with db.transaction() as conn:
+            panel=fishing_panel(conn,rid)
+            if not panel:
+                raise HTTPException(404,"USER_SUPPLIED_FISHING_REQUIRED")
+        targets=[r for r in panel["proteins"][:100] if not r.get("length")]
+        tasks.add_task(annotate_proteins,db,rid,targets)
+        return {"requested":len(targets)}
 
     @api.get("/subjects")
     def subjects(rid:UUID):

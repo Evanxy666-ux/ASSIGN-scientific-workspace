@@ -118,6 +118,7 @@ SYSTEM=("You are the scientific assistant for the current ASSIGN study. Call cho
         "Give a short public reason. For finish, actively select the IDs of the observed statements that answer the question "
         "and those that limit it. Select only short code strings from the enums; never send text or objects in either array. The server displays exactly "
         "the statements you select. Write your own short next step in Chinese. Preload and past runs are not evidence.")
+SYSTEM += " " + data.playbook.PLAYBOOK
 STR={"type":"string"}
 REASONS={"reason":STR}
 WRITES={"recover_interrupted_registration","ensure_heavy_atom_distance_comparison"}
@@ -209,7 +210,7 @@ def request_body(state):
     options=[name for name in data.READ_TOOLS if name not in already_read]
     action=state.get("action_audit") or {}
     offers=targets(state)
-    if state.get("platform_preload", {}).get("m3_cloud") and re.search(r"云|boltz|预测|构建体|cloud", state["objective"], re.I):
+    if state.get("platform_preload", {}).get("m3_cloud") and re.search(r"云|boltz|预测|构建体|cloud|切窗|优选|syncraft|D2", state["objective"], re.I):
         for name in data.M3_TOOLS:
             if name not in already_read and (name != "create_cloud_boltz_plan_card" or any("cloud_profile" in target for target in offers.values())):
                 options.append(name)

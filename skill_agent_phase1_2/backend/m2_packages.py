@@ -163,6 +163,8 @@ def compile_registered(c,rid,body,*,msa_bytes: bytes | None = None):
         construct=next((x for x in constructs if x["id"]==str(body.construct_id)),None)
         if construct is None:
             raise HTTPException(404,"CONSTRUCT_NOT_IN_STUDY")
+    if construct.get("construct_role") == "OFF_TARGET":
+        s = {**s, "target_accession":construct["accession"]}
     msa = builder.unzip_text(msa_bytes) if msa_bytes is not None else decode_file(body.msa_data)
     grant = fresh.input_package(c, rid, m, construct, body, msa)
     if not s.get("species"):

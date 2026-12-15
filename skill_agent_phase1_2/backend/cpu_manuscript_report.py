@@ -145,7 +145,7 @@ def snapshot(c,rid,nomination_id):
         plip_pairs.append({"left":left,"right":right,"jaccard":pair["jaccard"],"json_sha256":h})
     captures=records(c,rid,"M2_ALIGNMENT_FIGURE")
     parent_keys={m["full_inchikey"] for m in molecules if m["role"]=="PARENT"}
-    parent_poses={p["id"] for p in poses if p.get("ligand_inchikey") in parent_keys and p.get("source_type")=="M2_STANDARD_BOLTZ"}
+    parent_poses={p["id"] for p in poses if p.get("ligand_inchikey") in parent_keys and p.get("source_type")=="M2_STANDARD_BOLTZ" and p.get("construct_role")!="OFF_TARGET"}
     ref_poses={p["id"] for p in poses if p.get("source_type")=="EXPERIMENTAL_COMPLEX"}
     related=[c for c in captures if set(c.get("pose_ids",[]))&parent_poses and set(c.get("pose_ids",[]))<=parent_poses|ref_poses]
     capture=related[0]["png_sha256"] if related else None
@@ -182,7 +182,7 @@ def snapshot(c,rid,nomination_id):
                 projection={"label":p["label"],"source_sha256":source,"ligand":ligand,"receptor_ca":nearby}
                 break
     focus=parent_poses|ref_poses
-    qualified=[r for r in returns if r.get("binding_status") in {"MATCHED_USER_SUPPLIED","WORKFLOW_FIXTURE_BOUND"}]
+    qualified=[r for r in returns if r.get("binding_status") in {"MATCHED_USER_SUPPLIED","USER_DECLARED_QUERY","WORKFLOW_FIXTURE_BOUND"}]
     first_handoffs={q["id"] for q in query if q.get("full_inchikey") in parent_keys}
     selected_fishing=next((r for r in qualified if r["handoff_id"] in first_handoffs),None) if parent_keys else next(iter(qualified),None)
     if nomination:originals.add(nomination["nomination_sha256"])
@@ -249,8 +249,24 @@ def snapshot(c,rid,nomination_id):
                 prediction["msa_sha256"]=msa["msa_sha256"]
                 if str(msa.get("format","")).lower().strip(".")=="a3m":
                     prediction["msa_rows"]=sum(line.startswith(b">") for line in blob.splitlines())
+                elif msa.get("format")=="csv":
+                    prediction["msa_rows"]=len(blob.splitlines())-1
                 originals.add(msa["msa_sha256"])
-    return {"schema":SCHEMA,"render_revision":3,"plip":plip,"plip_pairs":plip_pairs,"prediction_packages":run_hashes,"literature":literature,"experimental_references":experimental,"research_id":str(rid),"target":study["target_accession"],"species":study.get("species"),
+    extended={}
+    groups=[g for m in molecules for g in m.get("seed_groups",[])]
+    groups.extend(g for g in matrix.get("seed_groups",[]) if g["role"]=="OFF_TARGET")
+    if any(g["protocol"]=="D2" for g in groups):
+        from .cpu_fishing import fishing_panel
+        from .syncraft_campaign import latest
+        extended=dict(groups=groups,proteins=fishing_panel(c,rid),campaign=latest(c,rid))
+        for group in groups:
+            if group["frozen_msa_sha256"]:
+                originals.add(group["frozen_msa_sha256"])
+            for seed in group["seeds"]:
+                originals.update(seed[k] for k in ("remap","qc","distance_sha256") if seed.get(k))
+        for item in (extended["campaign"] or {}).get("items",[]):
+            originals.update(h for h in [item["qc"].get("sdf_sha256"),item.get("admet_sha256")] if h)
+    return {"schema":SCHEMA,"render_revision":4 if extended else 3,**extended,"plip":plip,"plip_pairs":plip_pairs,"prediction_packages":run_hashes,"literature":literature,"experimental_references":experimental,"research_id":str(rid),"target":study["target_accession"],"species":study.get("species"),
         "title":study.get("name") or study["target_accession"],"molecules":molecules,"screens":screening,"contacts":rows,
         "capture":capture,"capture_kind":capture_kind,"projection":projection,"queries":query,"fishing":returns,"figure_fishing":selected_fishing,
         "first_round_poses":sorted(focus),
@@ -279,6 +295,11 @@ def appendix(s):
         pred=m.get("prediction") or {}
         add(pred.get("msa_sha256"),"MSA",m["name"])
         add(pred.get("sequence_sha256"),"FASTA",m["name"])
+    for g in s.get("groups",[]):
+        for name,h in (g.get("assets") or {}).items():add(h,"D2",name)
+        for seed in g["seeds"]:
+            for kind in ("remap","qc","distance_sha256"):
+                add(seed.get(kind),kind,f"{g['name']} · {g['accession']} / {seed['seed']}")
     for h,role in s.get("prediction_packages",{}).items():add(h,"Prediction",role)
     for j,v in enumerate(s.get("plip",{}).values(),1):
         for kind in ("json","xml"):add(v.get(kind+"_sha256"),"PLIP "+kind.upper(),"Pose "+str(j))
@@ -327,7 +348,7 @@ def narrative(s,locale):
     nom=s["nomination"] or {};chosen=nom.get("nominated_molecule_ids",[]);fixture=any(r["source_kind"]=="WORKFLOW_FIXTURE" for r in s["fishing"])
     target=s["target"]
     title=t(f"{target} 分子筛选、结构预测与实验候选提名",f"Molecular screening, structural prediction and experimental nomination for {target}")
-    abstract=t(f"本研究以 {s['species']} {target} 为靶点。冻结的研究记录包含 {n} 个分子条目、{runs} 份与分子身份匹配的标准结构预测和 {len(chosen)} 个实验候选。",f"This study examines {target} in {s['species']}. The frozen evidence includes {n} molecular entries, {runs} identity-matched standard prediction results and {len(chosen)} experimental nominees.")
+    abstract=t(f"本研究以 {s['species']} {target} 为靶点。冻结的研究记录包含 {n} 个分子条目、{runs} 份与分子身份匹配的结构预测和 {len(chosen)} 个实验候选。",f"This study examines {target} in {s['species']}. The frozen evidence includes {n} molecular entries, {runs} identity-matched prediction results and {len(chosen)} experimental nominees.")
     abstract+=" "+t("模型预测结果未经实验验证。","These predictions have not been experimentally validated.")
     absent=t("本快照尚未登记","not yet recorded in this snapshot")
     def v(x):
@@ -363,7 +384,7 @@ def narrative(s,locale):
     first=[]
     for m in parents:
         p=m.get("prediction") or {}; co=m["contacts"].get("HEAVY_ATOM_DISTANCE") or {}; c=p.get("construct") or {}
-        first.append(f"{m['name']} · Predicted IC50-like {v(p.get('predicted_ic50_like_nm'))} nM, P(binder) {v(p.get('binder_probability'))}, Seed {v(p.get('seed'))}.")
+        first.append(f"{m['name']} · Predicted IC50-like {v(p.get('predicted_ic50_like_nm'))} nM, P(binder) {v(p.get('binder_probability'))}, Seeds {v(p.get('seed_count') or p.get('seed'))}.")
         first.append(t("构建体长度","Construct length")+f" {v(c.get('length'))} aa, "+t("标准序列映射","canonical mapping")+
                      f" {v(c.get('mapped_positions'))} ({v(c.get('first'))}–{v(c.get('last'))}), MSA "+
                      t("比对行数","alignment rows")+f" {v(p.get('msa_rows'))}.")
@@ -394,6 +415,10 @@ def narrative(s,locale):
             name=m["name"]
             edits.append(f"{parent['name']} → {name} ({role_name(m.get('edit_origin'),locale)}). "+t("登记操作","Registered edit")+f" — {v(m.get('edit_summary'))}.")
             pr=parent.get("prediction") or {}; ch=m.get("prediction") or {}; co=m["contacts"].get("HEAVY_ATOM_DISTANCE") or {}
+            if s.get("groups") and (not pr.get("frozen_msa_sha256") or
+                    any(pr.get(k)!=ch.get(k) for k in ("execution_protocol","construct_id","sequence_sha256","frozen_msa_sha256"))):
+                edits.append(t("缺少同一预测条件下的配对数据。","Matched prediction data are unavailable."))
+                continue
             edits.append(f"Predicted IC50-like {v(pr.get('predicted_ic50_like_nm'))} → {v(ch.get('predicted_ic50_like_nm'))} nM. "+
                          f"P(binder) {v(pr.get('binder_probability'))} → {v(ch.get('binder_probability'))}.")
             ref=refs.get(co.get("reference_pose_id"),{}); retention=co.get("parent_retention")
@@ -483,7 +508,10 @@ def narrative(s,locale):
               "The nomination defines a testing priority. Prediction seeds describe computational sampling and cannot serve as biological replicates. Missing values remain unknown."),
             selected,t("后续需用独立实验评估活性、选择性和耐受性。数据来源与校验值见附录表 S1。",
                        "Independent measurements of activity, selectivity and tolerability are needed. Appendix Table S1 documents provenance."))]
-    return {"render_revision":3,"title":clean(title),"abstract":clean(abstract),"highlights":list(map(clean,highlights)),"sections":sections,
+    if s.get("groups"):
+        from .full_loop_report import enhance
+        enhance(s,sections,en)
+    return {"render_revision":s.get("render_revision",3),"title":clean(title),"abstract":clean(abstract),"highlights":list(map(clean,highlights)),"sections":sections,
             "table":table(s,locale),"provenance_appendix":appendix(s),"narrative_mode":"deterministic","polish_metadata":None,
             "boundary":t("结构、IC50-like 与 ADMET 均为预测。靶点线索及提名仍待实验验证。",
                          "Structure, IC50-like and ADMET are predictions. Target hypotheses and nominations require experimental validation.")}
@@ -516,6 +544,7 @@ def verify_polished_narrative(snapshot_doc,polished_article,locale):
         content=prose(polished_article)
         if polished_article["table"]!=ref["table"]:reject()
         for expected,actual in zip(ref["sections"],polished_article["sections"]):
+            if any(expected.get(k)!=actual.get(k) for k in ("tables","additional_figures")):reject()
             if expected["title"]!=actual["title"] or expected["paragraphs"]!=actual["paragraphs"][-len(expected["paragraphs"]):]:reject()
         for key in ("title","boundary"):
             if ref[key]!=polished_article[key]:reject()
@@ -622,12 +651,16 @@ def document_html(article,figures,locale,sid):
     for i,section in enumerate(article["sections"],1):
         out.append(f'<section id="s{i}"><h2>{i}. '+e(section["title"])+'</h2>')
         out.extend('<p>'+e(v)+'</p>' for v in section["paragraphs"])
-        if 2<=i<=5:
-            caption,png=figures[i-2]
+        for num in ([i-1] if 2<=i<=5 else [])+section.get("additional_figures",[]):
+            caption,png=figures[num-1]
             out.append('<figure><img alt="'+e(caption)+'" src="data:image/png;base64,'+base64.b64encode(png).decode()+'"><figcaption>'+e(caption)+'</figcaption></figure>')
         if i==5:
             out.append('<h3>'+('Table 1 · Experimental priorities and controls' if en else '表 1 · 实验提名与对照')+'</h3>')
             grid(article["table"]["columns"],article["table"]["rows"])
+        for extra in section.get("tables",[]):
+            if extra["rows"]:
+                out.append("<h3>"+e(extra["title"])+"</h3>")
+                grid(extra["columns"],extra["rows"])
         out.append('</section>')
     out.extend(['<aside>'+e(article["boundary"])+'</aside>','<h2>'+('Appendix Table S1 · Provenance' if en else '附录表 S1 · 数据溯源清单')+'</h2>'])
     grid(["Name","Type","SHA-256"] if en else ["名称","类型","SHA-256"],
@@ -655,13 +688,15 @@ def generate(c,rid,body,db=None,vault=None,session=None):
     saved=c.execute("SELECT metadata FROM input_batches WHERE research_id=%s AND kind=%s AND content_sha256=%s",(rid,KIND,key)).fetchone()
     if saved:return saved["metadata"]
     article=narrative(doc,body.locale);assets={"snapshot.json":raw};images=[];figure_list=[]
-    for n in range(1,5):
-        caption,svg=figure(doc,n,body.locale,sid);png=render_png(svg,timeout=90)
+    from .full_loop_report import figure as extra_figure
+    for n in range(1,8 if doc.get("groups") else 5):
+        caption,svg=figure(doc,n,body.locale,sid) if n<=4 else extra_figure(doc,n,body.locale)
+        png=render_png(svg,timeout=90)
         assets[f"figures/figure-{n}.svg"]=svg;assets[f"figures/figure-{n}.png"]=png
         images.append((caption,png));figure_list.append({"number":n,"caption":caption,"svg_sha256":put_blob(svg),"png_sha256":put_blob(png)})
     if body.narrative_mode=="ai_polished":
         polish(doc,article,body.locale,db,vault,session,rid,key)
-    article.update(snapshot_sha256=sid,figures=figure_list,render_revision=3)
+    article.update(snapshot_sha256=sid,figures=figure_list,render_revision=doc["render_revision"])
     appendix_rows=article["provenance_appendix"]
     appendix_rows.append({"name":"Snapshot","type":"JSON","sha256":sid})
     for entry in figure_list:
@@ -709,9 +744,9 @@ def router(db,mutate,vault=None):
         return await mutate(request,lambda c:generate(c,rid,body,db,vault,request.cookies.get(COOKIE)))
     @api.get("/{report_id}/figure/{n}.{fmt}")
     def image(rid:UUID,report_id:UUID,n:int,fmt:Literal["svg","png"]):
-        if not 1<=n<=4:raise HTTPException(404,"FIGURE_NOT_FOUND")
         with db.transaction() as c:
             row=owned(c,rid,report_id,KIND)
+            if not 1<=n<=len(row["article"]["figures"]):raise HTTPException(404,"FIGURE_NOT_FOUND")
             h=row["article"]["figures"][n-1][fmt+"_sha256"]
             return artifact(h,f"figure-{n}.{fmt}","image/svg+xml" if fmt=="svg" else "image/png",True)
     @api.get("/{report_id}/{fmt}")

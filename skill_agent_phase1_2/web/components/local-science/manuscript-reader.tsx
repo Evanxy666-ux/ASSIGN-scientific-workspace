@@ -5,7 +5,7 @@ import type {Translate} from './science-types';
 
 type Mode='deterministic'|'ai_polished';
 type Report={id:string;created_at:string;narrative_mode:Mode;nominated_molecules:string[];locale:'zh'|'en';snapshot_sha256:string;exports:Record<string,string>;
-  article:{title:string;abstract:string;sections:{title:string;text:string;paragraphs?:string[]}[];highlights?:string[];
+  article:{title:string;abstract:string;sections:{title:string;text:string;paragraphs?:string[];additional_figures?:number[];tables?:{title:string;columns:string[];rows:string[][]}[]}[];highlights?:string[];
   provenance_appendix?:{name:string;type:string;sha256:string}[];boundary:string;
   table:{columns:string[];rows:string[][]};figures:{number:number;caption:string;svg_sha256:string;png_sha256:string}[]}};
 type Nomination={id:string;nominated_molecule_ids:string[];nomination_sha256:string;created_at:string};
@@ -93,6 +93,9 @@ export function ManuscriptReader({base,study,en,t,children}:{base:string;study:s
       {report.article.sections.map((s,i)=><section key={s.title} id={'section-'+report.id+'-'+i}><h3>{i+1}. {s.title}</h3>
         {(s.paragraphs||[s.text]).map((v,j)=><p key={j}>{v}</p>)}
         {i>=1&&i<=4&&<figure><img data-research-figure="" alt={report.article.figures[i-1].caption} src={'/api/v1'+endpoint+'/'+report.id+'/figure/'+i+'.svg'}/><figcaption>{report.article.figures[i-1].caption}</figcaption></figure>}
+        {s.additional_figures?.map(n=><figure key={n}><img data-research-figure="" alt={report.article.figures[n-1].caption} src={'/api/v1'+endpoint+'/'+report.id+'/figure/'+n+'.svg'}/><figcaption>{report.article.figures[n-1].caption}</figcaption></figure>)}
+        {s.tables?.filter(v=>v.rows.length).map(v=><div key={v.title} className="table-wrap"><table><caption>{v.title}</caption><thead><tr>{v.columns.map(c=><th key={c}>{c}</th>)}</tr></thead>
+          <tbody>{v.rows.map((row,j)=><tr key={j}>{row.map((value,k)=><td key={k}>{value}</td>)}</tr>)}</tbody></table></div>)}
         {i===4&&<div className="table-wrap"><table><caption>{zh?'表 1 · 实验提名与对照':'Table 1 · Experimental priorities and controls'}</caption>
           <thead><tr>{report.article.table.columns.map(v=><th key={v}>{v}</th>)}</tr></thead>
           <tbody>{report.article.table.rows.map((r,j)=><tr key={j}>{r.map((v,k)=><td key={k}>{v}</td>)}</tr>)}</tbody></table></div>}

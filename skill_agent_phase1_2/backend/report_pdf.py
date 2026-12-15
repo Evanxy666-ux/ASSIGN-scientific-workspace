@@ -92,8 +92,8 @@ def manuscript_pdf(article,figures,locale,sid):
     for i,section in enumerate(article['sections'],1):
         story.append(para(f"{i}. {section['title']}",head))
         story.extend(para(v) for v in section.get('paragraphs',[section['text']]))
-        if 2<=i<=5:
-            caption,png=figures[i-2]
+        for num in ([i-1] if 2<=i<=5 else [])+section.get("additional_figures",[]):
+            caption,png=figures[num-1]
             story.append(KeepTogether([Image(io.BytesIO(png),width=505,height=505*960/1400),
                                        Spacer(1,6),para(caption)]))
         if i==5:
@@ -103,6 +103,10 @@ def manuscript_pdf(article,figures,locale,sid):
                 block=[[row[0],*row[start:start+6]] for row in data]
                 count=len(block[0])-1
                 grid(block,[85]+[425/count]*count)
+        for extra in section.get("tables",[]):
+            if extra["rows"]:
+                story.append(para(extra["title"],head))
+                grid([extra["columns"],*extra["rows"]],[510/len(extra["columns"])]*len(extra["columns"]))
     story.extend([para(article['boundary']),para('Appendix Table S1. Provenance' if en else '附录表 S1 · 数据溯源清单',head)])
     grid([['Name','Type','SHA-256'] if en else ['名称','类型','SHA-256'],
           *[[r['name'],r['type'],r['sha256']] for r in article.get('provenance_appendix',[])]],[83,76,351])

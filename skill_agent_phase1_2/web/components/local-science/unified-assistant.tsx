@@ -67,7 +67,8 @@ export default function UnifiedAssistant({study,en}:{study:string;en:boolean}){
    agentKind="assistant" datasetVersion={visible.dataset_version} view={visible.is_archived_m23?'archive':'live'} source={e} en={en}/>;}
  return <div className="research-agent">
   <CloudBoltzPlanCard study={study} en={en} compact/>
-  <section className="panel"><h2>{t('本机 DeepSeek 密钥与预算','Local DeepSeek key and budget')}</h2>
+
+  <section className="panel" data-private="credentials"><h2>{t('本机 DeepSeek 密钥与预算','Local DeepSeek key and budget')}</h2>
     {credential?.configured&&<div className="actions">
       <CredentialLabel status={credential} en={en}/>
       <button disabled={busy} onClick={()=>setReplacing(value=>!value)}>{replacing?t('取消更换','Cancel replacement'):t('更换 Key','Replace key')}</button>

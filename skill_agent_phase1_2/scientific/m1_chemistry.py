@@ -211,6 +211,39 @@ def edit(req):
             "provenance": "REAL_COMPUTED", "new_affinity_prediction": False, "experimental_activity": "NOT_AVAILABLE"}
 
 
+def campaign_quality(req):
+    """Independent ETKDG geometry triage, not a source of assigned stereochemistry."""
+    from rdkit.Chem import AllChem, QED, FilterCatalog
+    from rdkit.Contrib.SA_Score import sascorer
+    params = FilterCatalog.FilterCatalogParams()
+    params.AddCatalog(FilterCatalog.FilterCatalogParams.FilterCatalogs.PAINS)
+    alerts = FilterCatalog.FilterCatalog(params)
+    out = {}
+    for key, smiles in req["items"].items():
+        try:
+            mol = Chem.MolFromSmiles(smiles)
+            if (not mol or Chem.MolToInchiKey(mol) != key or len(Chem.GetMolFrags(mol)) != 1
+                    or any(str(i.specified) == "Unspecified" for i in Chem.FindPotentialStereo(mol))):
+                out[key] = {"status":"IDENTITY_OR_UNASSIGNED_STEREO"}
+                continue
+            settings = AllChem.ETKDGv3()
+            settings.randomSeed = 17
+            settings.numThreads = 1
+            probe = Chem.AddHs(mol)
+            if AllChem.EmbedMolecule(probe,settings) < 0:
+                out[key] = {"status":"EMBEDDING_FAILED"}
+                continue
+            Chem.AssignStereochemistryFrom3D(probe)
+            if Chem.MolToInchiKey(Chem.RemoveHs(probe)) != key:
+                out[key] = {"status":"STEREO_DRIFT"}
+                continue
+            out[key] = dict(status="PASS", qed=QED.qed(mol), sa=sascorer.calculateScore(mol),
+                            pains=alerts.HasMatch(mol), sdf=Chem.MolToMolBlock(probe)+"$$$$\n")
+        except (RuntimeError, ValueError):
+            out[key] = {"status":"QC_FAILED"}
+    return {"results":out}
+
+
 def dispatch(req):
     installed = version("rdkit")
     if installed not in {"2026.3.4", "2026.03.4"}:
@@ -218,7 +251,19 @@ def dispatch(req):
     if not isinstance(req, dict):
         fail("INVALID_CHEMISTRY_REQUEST")
     op = req.get("op")
-    if op == "profiles":
+    if op == "preflight_d2":
+        from .m3_d2_runtime import normalize_stereo
+        from rdkit.Chem.MolStandardize import rdMolStandardize
+        for expected,smiles in req["items"].items():
+            mol = normalize_stereo(parse_smiles(smiles))
+            cleaned = rdMolStandardize.Cleanup(mol)
+            if (Chem.MolToInchiKey(mol) != expected or Chem.MolToSmiles(cleaned) !=
+                    Chem.MolToSmiles(rdMolStandardize.Cleanup(cleaned))):
+                fail("D2_NORMALIZATION_UNSTABLE")
+        out = {"status":"PASS","checked":len(req["items"])}
+    elif op == "campaign_quality":
+        out = campaign_quality(req)
+    elif op == "profiles":
         out = {"profiles": profiles(req.get("smiles"))}
     elif op == "sdf":
         out = sdf(req.get("content_base64"))

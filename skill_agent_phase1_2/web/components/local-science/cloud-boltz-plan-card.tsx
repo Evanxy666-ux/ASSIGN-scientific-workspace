@@ -8,7 +8,7 @@ import {profileEndpoint, type CloudProfile} from './cloud-server-panel';
 import styles from './m3-cloud.module.css';
 
 type Options = {target_accession:string;molecules:{id:string;name:string;role?:string;edit_origin?:string}[];
-  constructs:{id:string;type:string;positions:(number|null)[]}[]};
+  constructs:{id:string;type:string;accession:string;construct_role:string;gene_symbol?:string;positions:(number|null)[]}[]};
 type Plan = {id:string;status:string;plan_sha256:string;seeds_json:number[];molecule_ids_json:string[];
   max_job_runtime_sec:number;max_plan_runtime_sec:number;protocol:string;msa_mode:string;external_msa_disclosed:boolean;
   cancel_requested_at:string|null;frozen_msa_sha256:string|null;construct_window_json:{target_accession:string;canonical_start:number;canonical_end:number};
@@ -32,7 +32,35 @@ export function CloudBoltzPlanCard({study,en,compact=false}:{study:string;en:boo
   const requiresConsent=active?.msa_mode==='STAGE0_FREEZE_EXTERNAL'&&!active.frozen_msa_sha256;
   const mayStop=active&&!active.cancel_requested_at&&['PROPOSED','APPROVED','MSA_FREEZING','RUNNING'].includes(active.status);
   const base = '/researches/'+encodeURIComponent(study)+'/cpu/m3';
+  const [accession,setAccession]=useState(''),[allow,setAllow]=useState(false),[advice,setAdvice]=useState('');
+  const [protocol,setProtocol]=useState('STANDARD'),[server,setServer]=useState(''),[construct,setConstruct]=useState('');
+  const [selected,select]=useState<string[]>([]),[seedText,setSeeds]=useState('17');
   const generation = useRef(0);
+  const off=options?.constructs.find(c=>c.id===construct)?.construct_role==='OFF_TARGET';
+  const ready=profiles.find(p=>p.id===server)?.last_probe_json?.d2?.status==='D2_READY';
+  function chooseServer(list:CloudProfile[],id:string){
+    setServer(id);
+    const d2=list.find(p=>p.id===id)?.last_probe_json?.d2?.status==='D2_READY';
+    setProtocol(d2?'D2':'STANDARD');
+    setSeeds(d2?(off?'17,29,43':'17,29,43,53,71'):'17');
+    if(d2)setMode('STAGE0_FREEZE_EXTERNAL');
+  }
+  async function advise(){
+    setBusy(true);setError('');
+    try{
+      const a=await post<{accession:string;length:number;start:number;end:number;basis:string;construct_id?:string;construct_role:string}>(base+'/tools/advise_construct_window',{target_accession:accession||options?.target_accession,allow_local_action:allow},crypto.randomUUID());
+      setAdvice(a.accession+' · '+a.length+' aa → '+a.start+'–'+a.end+' · '+a.basis+(a.construct_id?t(' · 已登记',' · registered'):''));
+      if(a.construct_id){setOptions(await get<Options>(base+'/options'));setConstruct(a.construct_id);setSeeds(a.construct_role==='OFF_TARGET'?'17,29,43':'17,29,43,53,71');setShow(true)}
+    }catch(e){setError(explain(e,en))}finally{setBusy(false)}
+  }
+  async function shortlist(){
+    setBusy(true);setError('');
+    try{
+      const a=await post<{top8:string[];recommendations:{name:string;basis:string}[];probes:string[];construct_id:string}>(base+'/tools/recommend_syncraft_cloud_shortlist',{},crypto.randomUUID());
+      setOptions(await get<Options>(base+'/options'));setConstruct(a.construct_id);select(a.top8);setShow(true);setSeeds('17,29,43,53,71');
+      setAdvice(a.recommendations.map(r=>r.name).join(' · ')+' / '+(a.recommendations[0]?.basis||'—')+(a.probes.length?t(' · 待实验验证探针 ',' · Probes pending validation ')+a.probes.join(', '):''));
+    }catch(e){setError(explain(e,en))}finally{setBusy(false)}
+  }
   const [now,setNow] = useState(Date.now);
   const refresh = useCallback(async () => {
     const version = generation.current;
@@ -51,9 +79,10 @@ export function CloudBoltzPlanCard({study,en,compact=false}:{study:string;en:boo
     return ()=>{alive=false;generation.current++;};
   }, [base,refresh,en]);
   useEffect(() => {
-    if(!show || compact) return;
+    if(!show) return;
     void get<CloudProfile[]>(profileEndpoint)
-      .then(servers=>setProfiles(servers.filter(p=>p.last_probe_json?.status==='READY')))
+      .then(servers=>{const list=servers.filter(p=>p.last_probe_json?.status==='READY');setProfiles(list);
+        const preferred=list.find(p=>p.last_probe_json?.d2?.status==='D2_READY')||list[0];if(preferred)chooseServer(list,preferred.id)})
       .catch(err=>setError(explain(err,en)));
   }, [show,compact,base,en]);
 
@@ -93,11 +122,13 @@ export function CloudBoltzPlanCard({study,en,compact=false}:{study:string;en:boo
     event.preventDefault();setBusy(true);setError('');setReused(false);
     const form = new FormData(event.currentTarget);
     const int = (key:string) => Number(form.get(key));
-    const seeds = String(form.get('seeds')).split(',').map(seed=>Number(seed.trim()));
+    const seeds = seedText.split(',').map(seed=>Number(seed.trim()));
     try {
-      const plan=await post<Plan>(base+'/plans',{
+      const plan=compact?await post<Plan>(base+'/tools/preflight_and_draft_d2_cloud_plan',{
+        profile_id:server,construct_id:construct,molecule_ids:selected,allow_local_action:allow
+      },crypto.randomUUID()):await post<Plan>(base+'/plans',{
         profile_id:form.get('profile'),construct_id:form.get('construct'),molecule_ids:form.getAll('molecules'),
-        seeds,protocol:'STANDARD',msa_mode:mode,
+        seeds,protocol,msa_mode:mode,
         max_job_runtime_sec:int('job_sec'),max_plan_runtime_sec:int('plan_sec')
       },crypto.randomUUID());
       if(plan.status==='REUSED') setReused(true);
@@ -169,6 +200,17 @@ export function CloudBoltzPlanCard({study,en,compact=false}:{study:string;en:boo
 
   return <section className={`panel ${styles.panel}`}>
     <h2>{t('云端 Boltz-2 方案与任务','Cloud Boltz-2 plans and jobs')}</h2>
+    {compact&&options&&<div className="cloud-wizard" data-testid="d2-assistant">
+      <h3>{t('研究助手 · 构建体与 Full D2','Assistant · constructs and Full D2')}</h3>
+      <div className="actions">
+        <label>UniProt<input aria-label="UniProt accession" placeholder={options.target_accession} value={accession} onChange={e=>setAccession(e.target.value.toUpperCase())}/></label>
+        <label><input type="checkbox" checked={allow} onChange={e=>setAllow(e.target.checked)}/>{t('允许本次本地登记或保存草案','Allow local registration or draft')}</label>
+        <button type="button" disabled={busy} onClick={()=>void advise()}>{t('评估并登记靶点/脱靶切窗','Review and register target window')}</button>
+        <button type="button" disabled={busy} onClick={()=>setShow(true)}>{t('预检并草拟 5-Seed Full D2 方案','Preflight and draft five-seed Full D2')}</button>
+        <button type="button" disabled={busy} onClick={()=>void shortlist()}>{t('从批量改构漏斗优选 Top 8 上云','Shortlist eight designs')}</button>
+      </div>
+      {advice&&<p role="status">{advice}</p>}
+    </div>}
     {compact&&plans.length===0&&<p>{t('当前没有已保存的云端方案。请在','No cloud plan is saved. Open ')}
       <Link href={'/binding-predictions?study='+encodeURIComponent(study)+'&bpTab=tasks'}>{t('结合预测与构建体','Binding predictions and constructs')}</Link>
       {t('查看登记结果或创建草案。',' to review results or draft a plan.')}</p>}
@@ -206,21 +248,37 @@ export function CloudBoltzPlanCard({study,en,compact=false}:{study:string;en:boo
       {!show&&<button onClick={()=>setShow(true)}>{t('选择分子与服务器','Select molecules and server')}</button>}
     </div>}
     {show && options && <form onSubmit={event=>void submit(event)}>
-      <label>{t('已探测云服务器','Verified server')}<select name="profile" required>
+      <label>{t('已探测云服务器','Verified server')}<select name="profile" required value={server} onChange={e=>chooseServer(profiles,e.target.value)}>
         <option value="">{t('请选择','Choose')}</option>{profiles.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}
       </select></label>
       {profiles.length===0&&<p>{t('请先到系统页设置并探测云服务器。','Configure and probe a cloud server in System.')}</p>}
-      <label>{t('登记构建体','Registered construct')}<select name="construct" required>
-        {options.constructs.map(row=><option key={row.id} value={row.id}>{options.target_accession} · {row.type} · {row.positions[0]}–{row.positions.at(-1)}</option>)}
+      <label>{t('登记构建体','Registered construct')}<select name="construct" required value={construct} onChange={e=>{setConstruct(e.target.value);if(protocol==='D2')setSeeds(options.constructs.find(r=>r.id===e.target.value)?.construct_role==='OFF_TARGET'?'17,29,43':'17,29,43,53,71')}}>
+        <option value="">{t('请选择','Choose')}</option>
+        {['PRIMARY_TARGET','OFF_TARGET'].map(role=><optgroup key={role} label={role==='PRIMARY_TARGET'?t('主靶点构建体','Primary constructs'):t('脱靶窗口构建体','Off-target windows')}>
+          {options.constructs.filter(r=>r.construct_role===role&&(role==='PRIMARY_TARGET'||r.type!=='full length')).map(row=><option key={row.id} value={row.id}>{row.accession} · {row.gene_symbol} {row.positions[0]}–{row.positions.at(-1)} ({row.positions.length} aa)</option>)}
+        </optgroup>)}
       </select></label>
-      <label>{t('已登记分子','Registered molecules')}<select name="molecules" multiple required>
-        {options.molecules.map(row=><option key={row.id} value={row.id}>{row.name} · {row.role==='DERIVATIVE'?(row.edit_origin==='LOCAL_RULE'?t('规则衍生物','Rule derivative'):t('AI 衍生物','AI derivative')):row.role==='PARENT'?t('母体','Parent'):t('候选','Candidate')}</option>)}
+      <label>{t('预测协议','Protocol')}<select name="protocol" disabled={compact} value={compact?'D2':protocol} onChange={e=>setProtocol(e.target.value)}>
+        <option value="D2" disabled={!ready}>{t('Full D2 立体化学保护（推荐）','Full D2 stereo safeguards')}</option><option value="STANDARD">Standard Boltz-2</option></select></label>
+      {(compact||protocol==='D2')&&!ready&&<p>{t('请先在系统页部署并验签 9 份 D2 原件。','Verify all nine D2 files in System first.')}</p>}
+      <div className="actions">
+        <button type="button" onClick={()=>select(options.molecules.filter(m=>m.role==='PARENT'||m.role==='REFERENCE').map(m=>m.id))}>{t('勾选主母体与参照','Parents and references')}</button>
+        <button type="button" disabled={busy} onClick={()=>void shortlist()}>{t('勾选 SynCraft 智能体推荐 Top 8','Select SynCraft top eight')}</button>
+        <button type="button" onClick={()=>select(options.molecules.map(m=>m.id))}>{t('全选','All')}</button>
+        <button type="button" onClick={()=>select([])}>{t('清空','Clear')}</button>
+      </div>
+      <label>{t('已登记分子','Registered molecules')} · {selected.length}<select name="molecules" multiple required size={6} value={selected} onChange={e=>select(Array.from(e.target.selectedOptions,o=>o.value))}>
+        {options.molecules.map(row=><option key={row.id} value={row.id}>{row.name} · {row.role==='DERIVATIVE'?(row.edit_origin==='LOCAL_RULE'?t('规则衍生物','Rule derivative'):t('AI 衍生物','AI derivative')):row.role==='PARENT'?t('母体','Parent'):row.role==='REFERENCE'?t('参照','Reference'):t('候选','Candidate')}</option>)}
       </select></label>
-      <label>Seed<input name="seeds" defaultValue="17" pattern="[0-9]+(,\\s*[0-9]+)*" required/></label>
+      {!compact&&<div className="actions">
+        <button type="button" onClick={()=>setSeeds('17,29,43,53,71')}>{t('5 Seeds · 论文标准','5 Seeds · primary')}</button>
+        <button type="button" onClick={()=>setSeeds('17,29,43')}>{t('3 Seeds · 脱靶/快速共识','3 Seeds · off-target')}</button>
+        <button type="button" onClick={()=>setSeeds('17')}>{t('单 Seed 烟测','Single seed')}</button></div>}
+      <label>Seed<input name="seeds" readOnly={compact} value={compact?(off?'17,29,43':'17,29,43,53,71'):seedText} onChange={e=>setSeeds(e.target.value)} pattern="[0-9]+(,\\s*[0-9]+)*" required/></label>
       {mode==='STAGE0_FREEZE_EXTERNAL'&&<p>{disclosure}</p>}
-      <label>{t('单任务秒数上限','Per-job seconds limit')}<input name="job_sec" type="number" defaultValue={2700} min={60} max={14400} required/></label>
-      <label>{t('整卡秒数上限','Plan seconds limit')}<input name="plan_sec" type="number" defaultValue={10800} min={60} max={43200} required/></label>
-      <button disabled={busy||profiles.length===0||mode==='UPLOAD'}>{t('生成待审批方案','Create draft')}</button>
+      <label>{t('单任务秒数上限','Per-job seconds limit')}<input name="job_sec" type="number" readOnly={compact} defaultValue={2700} min={60} max={14400} required/></label>
+      <label>{t('整卡秒数上限','Plan seconds limit')}<input name="plan_sec" type="number" readOnly={compact} defaultValue={compact?86400:10800} min={60} max={86400} required/></label>
+      <button disabled={busy||profiles.length===0||mode==='UPLOAD'||(compact&&(!ready||!allow))}>{t('生成待审批方案','Create draft')}</button>
     </form>}
     {reused&&<p role="status">{t('已找到符合条件的登记结果。请在预测总览查看。','Matching registered results are available in prediction overview.')}</p>}
     {plans.length>0&&<label>{t('已登记方案','Saved plans')}<select value={active?.id||''} onChange={event=>{
@@ -229,7 +287,9 @@ export function CloudBoltzPlanCard({study,en,compact=false}:{study:string;en:boo
       <option value="">{t('选择方案','Select plan')}</option>{plans.map(plan=><option key={plan.id} value={plan.id}>{plan.status} · {plan.id.slice(0,8)}</option>)}
     </select></label>}
     {active&&<article className="panel">
-      <h3>{active.protocol} · {active.status}</h3>
+      <h3 data-plan={active.id} data-status={active.status}>{active.protocol} · {active.status}</h3>
+      <p>{active.molecule_ids_json.map(id=>options?.molecules.find(m=>m.id===id)?.name||'—').join(' · ')}</p>
+      {active.jobs?.filter(j=>j.status==='RUNNING'&&j.gpu_index!=null).map(j=><strong key={j.id}>GPU {j.gpu_index} · {options?.molecules.find(m=>m.id===j.molecule_id)?.name} · Seed {j.seed} {j.retry_from_gpu!=null?t('已换卡重试','Retried on alternate card'):''} </strong>)}
       <p>{active.construct_window_json.target_accession} {active.construct_window_json.canonical_start}–{active.construct_window_json.canonical_end} · Seed {active.seeds_json.join(', ')}</p>
       {progress&&<>
         <div className={styles.track} role="progressbar" aria-label={t('云端方案进度','Cloud plan progress')}

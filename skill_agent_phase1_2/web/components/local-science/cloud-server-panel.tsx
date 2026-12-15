@@ -67,7 +67,7 @@ export function CloudServerPanel({en,onChange}: {en:boolean;onChange?:()=>void})
       <button disabled={busy}>{t('加密保存连接','Save encrypted connection')}</button>
     </form>
     {profiles.map(profile => <article key={profile.id} className="row"><div>
-      <strong>{profile.name}</strong><small>{profile.host}:{profile.port}</small>
+      <strong>{profile.name}</strong><small>{t('地址已隐藏','Address hidden')}</small>
       <small>{profile.last_probe_json?.status || t('待验签或探测','Awaiting fingerprint or probe')}</small>
       {profile.last_probe_json?.gpu_name && <small>{profile.last_probe_json.gpu_name} · {profile.last_probe_json.vram_mib} MiB · CUDA {profile.last_probe_json.torch_cuda} · Boltz {profile.last_probe_json.boltz}</small>}
       {profile.last_probe_json?.unverified_reasons?.map(code=><p key={code}>{guidance[code]?.[en?1:0] ?? code}</p>)}
@@ -90,6 +90,7 @@ export function CloudServerPanel({en,onChange}: {en:boolean;onChange?:()=>void})
         });
       }}>{t('确认指纹并立即探测环境','Confirm fingerprint and probe environment')}</button>}
       {profile.host_key_fingerprint && <>
+        <button disabled={busy} onClick={()=>void action(()=>post(profileEndpoint+'/'+profile.id+'/sync-d2-overlay',{},crypto.randomUUID()))}>{t('部署并验签 Full D2 原件 (9/9)','Install and verify Full D2 (9/9)')}</button>
         <button disabled={busy} onClick={() => void action(() => post(profileEndpoint+'/'+profile.id+'/probe',{},crypto.randomUUID()))}>{t('探测计算环境','Probe compute environment')}</button>
         <button disabled={busy} onClick={() => {
           if(window.confirm(t('清除已固定的主机指纹？','Clear the pinned host fingerprint?')))

@@ -1,6 +1,6 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
-import {explain,post} from './api-client';
+import {explain,post,get} from './api-client';
 import {useRecord} from './syncraft-data';
 import type {Translate} from './science-types';
 import {PublicStructures} from './public-structures';
@@ -49,6 +49,14 @@ export function DiscoveryWorkspace({base,study,t,initialSubject,initialRef,initi
     try{const resp=await post<{id:string}>(base+path,body,crypto.randomUUID());if(path.includes('discoveries')&&!path.endsWith('cancel'))wait(resp.id);refresh(x=>x+1);}
     catch(e){setError(explain(e,t('中','en')==='en'));}finally{locked.current=false;send(false);}
   }
+  const [reference,setReference]=useState<{registered:boolean}|null>(null);
+  useEffect(()=>{
+    const c = new AbortController();
+    setReference(null);
+    void get<{registered:boolean}|null>(base+'/public-reference',c.signal)
+      .then(r=>{if(!c.signal.aborted)setReference(r)}).catch(()=>{});
+    return ()=>c.abort();
+  },[base,revision]);
   const all=view?.references||[];
   const outside=all.filter(r=>r.coverage_status==='OUTSIDE_LATEST_COVERAGE');
   const groups:Record<string,Reference[]>={
@@ -64,6 +72,11 @@ export function DiscoveryWorkspace({base,study,t,initialSubject,initialRef,initi
   const qualified=!!ref?.identity_key&&!ref.evidence_row_id;
   const current=!archived&&qualified&&view?.objective_version===view?.default_objective_version&&ref?.objective_relevance==='CURRENT_OBJECTIVE';
   return <section className="panel"><h2>{t('研究级公开证据','Public evidence discovery')}</h2>
+    {reference&&<div className="actions" data-testid="public-reference">
+      <a href="https://www.guidetopharmacology.org/GRAC/LigandDisplayForward?ligandId=5802" rel="noreferrer" target="_blank">PPTN · PubChem 42611190</a>
+      {reference.registered?<strong>{t('已登记文献参照','Literature comparator registered')}</strong>:
+      <button disabled={sending} onClick={()=>void act('/public-reference',{})}>{t('核验并登记 PPTN 参照','Verify and register PPTN')}</button>}
+    </div>}
     <div className="fields"><label>{t('研究目标','Research objective')}<select value={objective} onChange={e=>{choose(e.target.value);chooseSnapshot('');setRange('current');pick('');}}><option value="" disabled>{t('选择研究目标','Choose research objective')}</option>{intents.map(([v,z,en])=><option key={v} value={v}>{t(z,en)}</option>)}</select></label>
     <button className="primary" disabled={active||sending||!data||!objective} onClick={()=>void act('/evidence/discoveries',{objective,stages:['literature','references']})}>{t('检索文献与参考物','Discover literature and references')}</button>
     {job&&['CANCELLED','FAILED','INTERRUPTED'].includes(job.execution.status)&&<button disabled={sending} onClick={()=>void act('/evidence/discoveries/'+job.id+'/resume',{})}>{t('继续已有任务','Resume task')}</button>}

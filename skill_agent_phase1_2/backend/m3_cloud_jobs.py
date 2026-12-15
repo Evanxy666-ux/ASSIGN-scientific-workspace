@@ -25,6 +25,7 @@ from .db import json_value, serializable
 from .m3_cloud_profiles import CloudRoute, lock_profile, profile_by_id, secret_for
 from .m3_ssh_client import RunnerTransport, connect
 from .models import StrictModel
+from .scientific_playbook import Action
 
 
 ACTIVE_PLANS = ("APPROVED", "MSA_FREEZING", "RUNNING")
@@ -36,17 +37,20 @@ MAX_BUNDLE = 128 * 1024**2
 class PlanInput(StrictModel):
     profile_id: UUID
     construct_id: UUID
-    molecule_ids: list[str] = Field(min_length=1, max_length=12)
+    molecule_ids: list[str] = Field(min_length=1, max_length=64)
     seeds: list[StrictInt] = Field(min_length=1, max_length=12)
     protocol: Literal["STANDARD", "D2"] = "STANDARD"
     msa_mode: Literal["FROZEN_REUSE", "STAGE0_FREEZE_EXTERNAL", "SINGLE_SEQUENCE"]
     external_msa_disclosed: bool = False
     max_job_runtime_sec: int = Field(default=2700, ge=60, le=14400)
-    max_plan_runtime_sec: int = Field(default=10800, ge=60, le=43200)
+    max_plan_runtime_sec: int = Field(default=10800, ge=60, le=86400)
 
 
 class FullLengthRequest(StrictModel):
     source: Literal["FASTA", "UNIPROT"]
+    target_accession: str | None = Field(default=None, pattern=r"^[A-Z0-9]{6,10}$")
+    construct_role: Literal["PRIMARY_TARGET", "OFF_TARGET"] = "PRIMARY_TARGET"
+    gene_symbol: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,32}$")
     fasta: str | None = Field(default=None, max_length=45000)
 
 
@@ -99,7 +103,9 @@ def evidence_targets(conn, rid):
                        "edit_origin": row.get("edit_origin"), "identity_hash": row.get("identity_hash")}
                       for key, row in molecules.items()],
         "constructs": [{"id": row["id"], "type": row["type"], "sequence_sha256": row["sequence_sha256"],
-                        "positions": row["canonical_positions"]} for row in constructs],
+                        "positions": row["canonical_positions"], "accession": row["accession"],
+                        "construct_role": row.get("construct_role","PRIMARY_TARGET"),
+                        "gene_symbol": row.get("gene_symbol")} for row in constructs],
     }
 
 
@@ -111,7 +117,7 @@ def existing_run(conn, rid, molecule_ids, construct_id, seeds, protocol):
         if str(row.get("construct_id")) == str(construct_id)
         and str(row.get("molecule_id")) in molecule_ids and row.get("requested_seed") in seeds
         and row.get("pose_id") and row.get("result_binding") in {"VERIFIED_EXECUTION", "M3_CLOUD_TRANSPORT_BOUND_OUTPUT"}
-        and (protocol == "STANDARD" and row.get("adapter") == "BOLTZ_NATIVE_V1")
+        and row.get("adapter") == "BOLTZ_NATIVE_V1" and protocol == row.get("execution_protocol", "STANDARD")
     ]
 
 
@@ -120,13 +126,68 @@ def plan_by_id(conn, rid, plan_id, *, lock=False):
     row = conn.execute(query + (" FOR UPDATE" if lock else ""), (plan_id, rid)).fetchone()
     if row is None:
         reject("M3_PLAN_NOT_FOUND", 404)
+    return deadline_view(row)
+
+
+def d2_pins():
+    return json.loads((Path(__file__).parents[1] / "scientific/d2_pins.json").read_bytes())
+
+
+def ready_overlay(profile):
+    info = (profile.get("last_probe_json") or {}).get("d2_overlay") or {}
+    pins = d2_pins()
+    if (info.get("status") != "D2_READY" or info.get("verified_files") != 9
+            or info.get("source_sha256") != pins["sources"]
+            or info.get("asset_sha256") != {k:v[1] for k,v in pins["files"].items()}):
+        reject("M3_D2_SYNC_AND_VERIFY_9_ORIGINALS_FIRST", 409)
+    return info
+
+
+def deadline_view(row):
+    # ext_0002 has a legacy 12 h column constraint. Only the signed scope may
+    # authorize an extension, including after a restart. Older workers fail early.
+    scope = row["approved_scope_json"]
+    if digest(scope) == row["plan_sha256"]:
+        row["max_plan_runtime_sec"] = scope["max_plan_runtime_sec"]
     return row
+
+
+def verify_d2_receipt(files, job, plan):
+    try:
+        qc = json.loads(files["evidence/stereo_qc.json"])
+        remap = json.loads(files["evidence/D2_REMAP_PROVENANCE.json"])
+        binding = json.loads(files["evidence/D2_JOB_EVIDENCE_MANIFEST.json"])
+        proof = remap["binding"]
+        with ZipFile(BytesIO(get_blob(job["package_sha256"]))) as z:
+            manifest = json.loads(z.read("manifest.json"))
+        valid = (qc["status"] in ("PASS", "FAIL")
+                 and qc["job_id"] == remap["job_id"] == proof["job_id"] == remote_job_id(job)
+                 and qc["seed"] == job["seed"] and str(job["seed"]) == remap["seed"] == proof["seed"]
+                 and qc["msa_sha256"] == proof["input_hashes"]["raw_msa_sha256"] == plan["frozen_msa_sha256"]
+                 and qc["asset_sha256"] == plan["approved_scope_json"]["d2_overlay"]["asset_sha256"]
+                 and qc["identity"] == manifest["molecule"]["full_inchikey"]
+                 and qc["input_sha256"] == manifest["member_hashes"]["input.yaml"]
+                 and proof["input_hashes"]["protein_sequence_sha256"] == manifest["construct"]["sequence_sha256"]
+                 and remap["status"] == "PASS" and binding["binding"] == proof
+                 and remap["ONE_TO_ONE"] == remap["affinity_real_atom_count"] > 0
+                 and not (remap["UNRESOLVED"] or remap["AMBIGUOUS"])
+                 and binding["remap_provenance_sha256"] == hashlib.sha256(files["evidence/D2_REMAP_PROVENANCE.json"]).hexdigest()
+                 and binding["affinity_trace_manifest_sha256"] == hashlib.sha256(files["evidence/affinity_trace_manifest.json"]).hexdigest()
+                 and [hashlib.sha256(v).hexdigest() for k,v in files.items() if k.endswith("_model_0.cif")] == [qc["pose_sha256"]]
+                 and [hashlib.sha256(v).hexdigest() for k,v in files.items() if k.endswith("/affinity_input.json")] == [binding["output_affinity_json_sha256"]])
+    except (ValueError, KeyError, TypeError):
+        valid = False
+    if not valid:
+        raise ValueError("M3_D2_RESULT_BINDING_INVALID")
+    return {"stereo": qc["status"], "remap_sha256": binding["remap_provenance_sha256"],
+            "qc_sha256": put_blob(files["evidence/stereo_qc.json"]),
+            "assets": qc["asset_sha256"], "remap_blob": put_blob(files["evidence/D2_REMAP_PROVENANCE.json"])}
 
 
 def create_plan(conn, rid, body, assistant_run_id=None):
     if (len(set(body.molecule_ids)) != len(body.molecule_ids)
             or len(set(body.seeds)) != len(body.seeds)
-            or len(body.molecule_ids) * len(body.seeds) > 12
+            or len(body.molecule_ids) * len(body.seeds) > 200
             or any(type(seed) is not int or not 0 <= seed < 2**31 for seed in body.seeds)
             or body.max_job_runtime_sec > body.max_plan_runtime_sec):
         reject("M3_PLAN_SCOPE_INVALID")
@@ -138,13 +199,30 @@ def create_plan(conn, rid, body, assistant_run_id=None):
     if {(item["molecule_id"], item["requested_seed"]) for item in found} == {
             (molecule, seed) for molecule in body.molecule_ids for seed in body.seeds}:
         return {"status": "REUSED", "results": found}
+    if found and body.protocol == "D2":
+        reject("M3_PARTIAL_OVERLAP_SELECT_UNRUN_SEEDS", 409)
     lock_profile(conn, body.profile_id)
     profile = profile_by_id(conn, body.profile_id)
     if not profile["host_key_fingerprint"] or (profile["last_probe_json"] or {}).get("status") != "READY":
         reject("M3_CONFIRMED_CLOUD_HOST_REQUIRED", 409)
+    role = construct.get("construct_role", "PRIMARY_TARGET")
+    if (construct["accession"] != study["target_accession"]) != (role == "OFF_TARGET"):
+        reject("M3_CONSTRUCT_ROLE_CONFLICT")
+    if role == "OFF_TARGET" and (body.protocol != "D2" or not 120 <= len(construct["sequence"]) <= 750):
+        reject("M3_OFF_TARGET_D2_WINDOW_REQUIRED")
     if body.protocol == "D2":
-        reject("M3_D2_ORIGINALS_AND_LIVE_ATTESTATION_REQUIRED", 409)
-    locked = m3_msa_vault.frozen_record(conn, rid, study["target_accession"], construct["sequence"])
+        ready_overlay(profile)
+        from .cpu_research import chemistry
+        pairs = {registered[m]["full_inchikey"]:registered[m]["smiles"] for m in body.molecule_ids}
+        if len(pairs) != len(body.molecule_ids):
+            reject("DUPLICATE_D2_LIGAND", 409)
+        chemistry({"op":"preflight_d2","items":pairs})
+        if body.msa_mode == "SINGLE_SEQUENCE":
+            reject("M3_D2_FROZEN_MSA_REQUIRED")
+    locked = m3_msa_vault.frozen_record(conn, rid, construct["accession"], construct["sequence"])
+    if locked and body.protocol == "D2" and (locked[0]["format"] != "csv" or b"\r" in locked[1]
+            or len(locked[1].splitlines()) > 8193):
+        reject("M3_D2_CSV_8192_REQUIRED")
     if body.msa_mode == "FROZEN_REUSE" and locked is None:
         reject("M3_FROZEN_MSA_REQUIRED", 409)
     msa_hash = locked[0]["msa_sha256"] if locked and body.msa_mode != "SINGLE_SEQUENCE" else None
@@ -156,7 +234,10 @@ def create_plan(conn, rid, body, assistant_run_id=None):
         "study_id": str(rid), "profile_id": str(body.profile_id),
         "profile_revision": profile["profile_revision"], "host_key_fingerprint": profile["host_key_fingerprint"],
         "protocol": body.protocol, "construct_id": str(body.construct_id),
-        "target_accession": study["target_accession"], "sequence_sha256": construct["sequence_sha256"],
+        "target_accession": construct["accession"], "sequence_sha256": construct["sequence_sha256"],
+        "construct_role": role, "primary_accession": study["target_accession"],
+        "gpu_count": max(1,min(4,int(profile["last_probe_json"].get("gpu_count") or 1))),
+        "d2_overlay": ready_overlay(profile) if body.protocol == "D2" else None,
         "mapping_sha256": digest(construct["canonical_positions"]),
         "canonical_start": min(positions), "canonical_end": max(positions), "length": len(construct["sequence"]),
         "molecules": {m: registered[m]["identity_hash"] for m in body.molecule_ids},
@@ -175,12 +256,12 @@ def create_plan(conn, rid, body, assistant_run_id=None):
            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'PROPOSED',%s) RETURNING *""",
         (uuid4(), rid, assistant_run_id, body.profile_id, body.protocol, body.construct_id,
          json_value({k: scope[k] for k in ("target_accession", "sequence_sha256", "mapping_sha256",
-                                             "canonical_start", "canonical_end", "length")}),
+                                             "canonical_start", "canonical_end", "length", "construct_role")}),
          json_value(body.molecule_ids), json_value(scope["seeds"]), msa_mode, msa_hash,
-         False, body.max_job_runtime_sec, body.max_plan_runtime_sec,
+         False, body.max_job_runtime_sec, min(body.max_plan_runtime_sec, 43200),
          json_value(scope), digest(scope)),
     ).fetchone()
-    return serializable(row)
+    return serializable(deadline_view(row))
 
 
 def verify_scope(conn, plan):
@@ -189,11 +270,22 @@ def verify_scope(conn, plan):
     study, registered, constructs = m2_packages.available(conn, plan["study_id"])
     construct = next((row for row in constructs if str(row["id"]) == str(plan["construct_id"])), None)
     if (
-        digest(scope) != plan["plan_sha256"] or scope["profile_revision"] != profile["profile_revision"]
+        digest(scope) != plan["plan_sha256"]
+        or str(plan["study_id"]) != scope["study_id"] or str(plan["server_profile_id"]) != scope["profile_id"]
+        or plan["max_job_runtime_sec"] != scope["max_job_runtime_sec"] or plan["msa_mode"] != scope["msa_mode"]
+        or plan["max_plan_runtime_sec"] != scope["max_plan_runtime_sec"]
+        or len(plan["molecule_ids_json"]) != len(scope["molecules"])
+        or scope["profile_revision"] != profile["profile_revision"]
         or scope["host_key_fingerprint"] != profile["host_key_fingerprint"]
         or not construct or construct["sequence_sha256"] != scope["sequence_sha256"]
         or digest(construct["canonical_positions"]) != scope["mapping_sha256"]
-        or study["target_accession"] != scope["target_accession"]
+        or construct["accession"] != scope["target_accession"]
+        or study["target_accession"] != scope.get("primary_accession", scope["target_accession"])
+        or construct.get("construct_role","PRIMARY_TARGET") != scope.get("construct_role","PRIMARY_TARGET")
+        or plan["protocol"] != scope["protocol"] or str(plan["construct_id"]) != scope["construct_id"]
+        or plan["seeds_json"] != scope["seeds"] or set(plan["molecule_ids_json"]) != set(scope["molecules"])
+        or (scope.get("initial_msa_sha256") and scope["initial_msa_sha256"] != plan["frozen_msa_sha256"])
+        or (plan["protocol"] == "D2" and ready_overlay(profile) != scope["d2_overlay"])
         or any(registered.get(key, {}).get("identity_hash") != value for key, value in scope["molecules"].items())
     ):
         reject("M3_APPROVED_SCOPE_CHANGED", 409)
@@ -231,6 +323,13 @@ def approve_plan(conn, rid, plan_id, sha, *, confirm_external_msa=False):
     profile, _ = verify_scope(conn, plan)
     if (profile.get("last_probe_json") or {}).get("status") != "READY":
         reject("M3_CONFIRMED_CLOUD_HOST_REQUIRED", 409)
+    if plan.get("protocol") == "D2":
+        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("d2/"+str(rid),))
+        if existing_run(conn,rid,plan["molecule_ids_json"],plan["construct_id"],plan["seeds_json"],"D2"):
+            reject("M3_EXISTING_RESULT_REVIEW_REQUIRED",409)
+        if conn.execute("""SELECT 1 FROM m3_cloud_boltz_plan WHERE study_id=%s
+                           AND protocol='D2' AND status=ANY(%s)""",(rid,list(ACTIVE_PLANS))).fetchone():
+            reject("M3_D2_PLAN_ALREADY_RUNNING",409)
     external = plan["msa_mode"] == "STAGE0_FREEZE_EXTERNAL" and not plan["frozen_msa_sha256"]
     if external and (not confirm_external_msa
                      or plan["approved_scope_json"].get("external_msa_recipient") != "https://api.colabfold.com"):
@@ -264,12 +363,17 @@ def retry_plan(conn, rid, plan_id):
                        AND id<>%s AND status=ANY(%s)""",
                     (profile["id"], plan_id, list(ACTIVE_PLANS))).fetchone():
         reject("M3_CLOUD_SERVER_BUSY", 409)
-    failed = conn.execute("""SELECT id,job_kind FROM m3_cloud_boltz_job WHERE plan_id=%s
+    failed = conn.execute("""SELECT id,job_kind,status FROM m3_cloud_boltz_job WHERE plan_id=%s
                              AND status IN ('FAILED','RECONCILE') ORDER BY id FOR UPDATE""",
                           (plan_id,)).fetchall()
     if not failed:
         reject("M3_NO_RETRYABLE_TASKS", 409)
     for job in failed:
+        if job["status"] == "RECONCILE":
+            # A lost response may belong to an already paid, completed remote run.
+            conn.execute("""UPDATE m3_cloud_boltz_job SET status='COLLECTING',
+                            error_code=NULL,updated_at=now() WHERE id=%s""", (job["id"],))
+            continue
         attempt = uuid4()
         remote_dir = profile["remote_work_dir"].rstrip("/") + "/assign_m3/jobs/" + str(uuid4())
         conn.execute("""UPDATE m3_cloud_boltz_job SET status='QUEUED',error_code=NULL,
@@ -314,6 +418,7 @@ def input_files(conn, job, plan, construct):
                 raise ValueError("M3_FROZEN_MSA_DRIFT")
             options = m2_packages.Package(
                 molecule_id=job["molecule_id"], construct_id=plan["construct_id"], seed=job["seed"],
+                **({"potentials":True,"mw_correction":True,"affinity_samples":5} if plan["protocol"]=="D2" else {}),
             )
             registered = m2_packages.compile_registered(conn, job["study_id"], options, msa_bytes=msa)
             job["package_sha256"] = registered["package_sha256"]
@@ -322,6 +427,14 @@ def input_files(conn, job, plan, construct):
             package = get_blob(registered["package_sha256"])
         with ZipFile(BytesIO(package)) as archive:
             members = {name: archive.read(name) for name in archive.namelist()}
+    request["gpu_count"] = plan["approved_scope_json"].get("gpu_count", 1)
+    if plan["protocol"] == "D2" and job["job_kind"] == "PREDICTION":
+        profile = profile_by_id(conn, plan["server_profile_id"])
+        runtime = (Path(__file__).parents[1] / "scientific/m3_d2_runtime.py").read_bytes()
+        members["d2_runtime.py"] = runtime
+        request.update(runtime_sha256=hashlib.sha256(runtime).hexdigest(), pins=d2_pins(),
+                       overlay=profile.get("remote_d2_overlay_dir") or
+                       profile["remote_work_dir"].rstrip("/") + "/assign_m3/d2_overlay")
     members["request.json"] = json.dumps(request, sort_keys=True).encode("utf-8")
     return members
 
@@ -400,6 +513,7 @@ def persist_result(conn, job, plan, construct, profile, raw):
         if not current["cancel_requested_at"]:
             enqueue_predictions(conn, plan, profile)
         return
+    audit = verify_d2_receipt(files, job, plan) if plan["protocol"] == "D2" else None
     # Keep the whole result ZIP as an immutable artifact. The native intake
     # handles just its prediction files and the unchanged registered inputs.
     files = {name: value for name, value in files.items()
@@ -417,6 +531,8 @@ def persist_result(conn, job, plan, construct, profile, raw):
     fresh.result_members(grant, files)
     preview = m2_prediction_results.validate(conn, job["study_id"], files, "boltz_native", managed_pre_affinity=True)
     fresh.reviewed_summary(conn, job["study_id"], grant, preview)
+    if audit:
+        preview["runs"][0]["d2_audit"] = audit
     outcome = m2_prediction_results.commit(conn, job["study_id"], files, "boltz_native", preview,
                                            cloud_job_id=job["id"])
     if len(outcome["run_ids"]) != 1:
@@ -460,10 +576,11 @@ class CloudWorker:
             job = conn.execute(
                 """SELECT j.* FROM m3_cloud_boltz_job j JOIN m3_cloud_boltz_plan p ON p.id=j.plan_id
                    WHERE j.status=ANY(%s) AND p.status=ANY(%s) AND p.approved_at IS NOT NULL
-                     AND (j.status <> 'QUEUED' OR j.id = (
+                     AND (j.status <> 'QUEUED' OR j.id IN (
                          SELECT q.id FROM m3_cloud_boltz_job q
                          WHERE q.plan_id=j.plan_id AND q.status=ANY(%s)
-                         ORDER BY (q.status='QUEUED'),q.created_at,q.id LIMIT 1))
+                         ORDER BY (q.status='QUEUED'),q.created_at,q.id
+                         LIMIT LEAST(4,GREATEST(1,(p.approved_scope_json->>'gpu_count')::int))))
                    ORDER BY j.updated_at,j.created_at LIMIT 1 FOR UPDATE OF j SKIP LOCKED""",
                 (list(ACTIVE_JOBS), list(ACTIVE_PLANS), list(ACTIVE_JOBS)),
             ).fetchone()
@@ -528,6 +645,11 @@ class CloudWorker:
                     remote = await transport.command("cancel", remote_id)
                 if remote.get("attempt_id") not in (None, str(job["attempt_id"])):
                     raise ValueError("M3_REMOTE_ATTEMPT_CONFLICT")
+                if type(remote.get("gpu_index")) is int and 0 <= remote["gpu_index"] < 4:
+                    info = {k:remote[k] for k in ("gpu_index", "retry_reason", "retry_from_gpu") if k in remote}
+                    with self.db.transaction() as conn:
+                        conn.execute("UPDATE m3_cloud_boltz_plan SET post_analysis_json=post_analysis_json || %s WHERE id=%s",
+                                     (json_value({str(job["id"]):info}),plan["id"]))
                 state = remote["status"]
                 if state not in {"SUBMITTING_IN_FLIGHT", "SUBMITTED", "RUNNING", "COMPLETED", "FAILED", "CANCELLED", "NOT_SUBMITTED"}:
                     raise ValueError("M3_REMOTE_STATE_INVALID")
@@ -592,6 +714,14 @@ def router(db):
         with db.transaction() as conn:
             study=lookup(conn,rid)
             discovery=latest_evidence(conn,rid) if body.source=="UNIPROT" else {}
+        accession = body.target_accession or study["target_accession"]
+        if (accession != study["target_accession"]) != (body.construct_role == "OFF_TARGET"):
+            reject("M3_CONSTRUCT_ROLE_CONFLICT")
+        if body.source == "UNIPROT" and body.construct_role == "OFF_TARGET":
+            from .scientific_playbook import protein, register_source
+            target = protein(accession)
+            with db.transaction() as conn:
+                return register_source(conn, study, target, body.construct_role)
         fasta=body.fasta
         if body.source=="UNIPROT":
             if fasta is not None or not re.fullmatch(r"[A-Z0-9]{6,10}",study["target_accession"]):
@@ -611,7 +741,8 @@ def router(db):
             fasta=">"+accession+"\n"+target["sequence"]["value"]+"\n"
         if not fasta:
             reject("TARGET_FASTA_REQUIRED")
-        record=full_length_record(study,fasta)
+        record=full_length_record({**study,"target_accession":accession},fasta)
+        record.update(construct_role=body.construct_role,gene_symbol=body.gene_symbol)
         with db.transaction() as conn:
             saved,_=m2_packages.ticket(conn,rid,m2_packages.history.CONSTRUCT,digest(record),record)
             return {k:saved[k] for k in ("id","accession","type","sequence_sha256","fasta_sha256")}
@@ -634,8 +765,20 @@ def router(db):
             if not source:
                 reject("M3_REGISTERED_INPUT_REQUIRED")
             raw = base64.b64decode(body.data_b64, validate=True)
-            return m3_msa_vault.freeze(conn, rid, study["target_accession"], source["sequence"], raw, "USER_UPLOADED")
+            return m3_msa_vault.freeze(conn, rid, source["accession"], source["sequence"], raw, "USER_UPLOADED")
 
+
+    @api.post("/tools/{tool}")
+    def assistant_action(rid:UUID,tool:str,body:Action):
+        from .scientific_playbook import dispatch
+        with db.transaction() as conn:
+            return dispatch(conn,rid,tool,body)
+
+    @api.get("/consensus")
+    def consensus(rid: UUID):
+        from .seed_consensus import load_groups
+        with db.transaction() as conn:
+            return {"groups":load_groups(conn,rid)}
 
     @api.get("/options")
     def options(rid: UUID):
@@ -647,7 +790,7 @@ def router(db):
         with db.transaction() as conn:
             rows = conn.execute("SELECT * FROM m3_cloud_boltz_plan WHERE study_id=%s ORDER BY created_at DESC LIMIT 50",
                                 (rid,)).fetchall()
-            return serializable(rows)
+            return serializable([deadline_view(r) for r in rows])
 
     @api.post("/plans")
     def create(rid: UUID, body: PlanInput):
@@ -660,6 +803,9 @@ def router(db):
             row = plan_by_id(conn, rid, plan_id)
             jobs = conn.execute("SELECT * FROM m3_cloud_boltz_job WHERE plan_id=%s ORDER BY created_at", (plan_id,)).fetchall()
             for job in jobs:
+                job.update((row.get("post_analysis_json") or {}).get(str(job["id"]),{}))
+                job.pop("idempotency_token",None)
+                job.pop("remote_job_dir",None)
                 if job["analysis_job_id"]:
                     event = m2_analysis_jobs.latest_event(conn, rid, {"id": job["analysis_job_id"]},
                                                           (m2_analysis_jobs.END, m2_analysis_jobs.STOP))

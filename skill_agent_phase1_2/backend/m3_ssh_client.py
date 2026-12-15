@@ -126,31 +126,45 @@ class RunnerTransport:
                              else "M3_REMOTE_COMMAND_FAILED")
         return data
 
-    async def inspect_d2_overlay(self, profile, receipt):
-        from ..scientific.m2_d2_package import input_provider
-
-        provider = input_provider()
-        path = profile.get("remote_d2_overlay_dir")
-        if not path or not provider:
-            return {"status": "D2_ORIGINALS_REQUIRED", "verified_files": 0}
-        if receipt.get("boltz_source_sha256") != provider["parser_source_hashes"]:
+    async def inspect_d2_overlay(self, profile, receipt, *, sync=False):
+        pins = json.loads(RUNNER.with_name("d2_pins.json").read_bytes())
+        path = remote_path(profile.get("remote_d2_overlay_dir") or posixpath.join(self.root, "d2_overlay"))
+        if receipt.get("offline_mols") is False:
+            return {"status": "D2_OFFLINE_CACHE_REQUIRED", "verified_files": 0}
+        required = {"const.py": pins["sources"]["data/const.py"], "parse/csv.py": pins["sources"]["data/parse/csv.py"]}
+        if receipt.get("status") != "READY" or receipt.get("boltz_source_sha256") != required:
             return {"status": "D2_BASELINE_SOURCE_MISMATCH", "verified_files": 0}
-        required = [row for row in provider["dependency_files"]
-                    if row["name"].startswith("02_protocol_d_overlay/")]
-        if len(required) != 9:
-            raise ValueError("M3_D2_REFERENCE_MANIFEST_INVALID")
-        count = 0
         async with self.connection.start_sftp_client() as sftp:
-            for row in required:
-                remote = posixpath.join(remote_path(path), PurePosixPath(row["name"]).name)
+            if sync:
+                await sftp.makedirs(path, exist_ok=True)
+            for name, (size, digest) in pins["files"].items():
+                local = (RUNNER.parent / "d2_overlay_assets" / name).read_bytes()
+                if len(local) != size or b"\r" in local or hashlib.sha256(local).hexdigest() != digest:
+                    raise ValueError("M3_D2_LOCAL_ASSET_DRIFT")
+                remote = posixpath.join(path, name)
                 if not await sftp.exists(remote):
-                    return {"status": "D2_ORIGINALS_REQUIRED", "verified_files": count}
-                async with sftp.open(remote, "rb") as item:
-                    content = await item.read(row["size_bytes"] + 1)
-                if len(content) != row["size_bytes"] or hashlib.sha256(content).hexdigest() != row["sha256"]:
-                    return {"status": "D2_OVERLAY_HASH_MISMATCH", "verified_files": count}
-                count += 1
-        return {"status": "D2_LIVE_BENCHMARK_REQUIRED", "verified_files": count}
+                    if not sync:
+                        return {"status": "D2_ORIGINALS_REQUIRED", "verified_files": 0}
+                    from uuid import uuid4
+                    tmp = remote + "." + uuid4().hex
+                    async with sftp.open(tmp, "xb") as out:
+                        await out.write(local)
+                    await sftp.rename(tmp, remote)
+                async with sftp.open(remote, "rb") as stream:
+                    if await stream.read(size + 1) != local:
+                        # Never replace an existing installation with unknown content.
+                        return {"status": "D2_REMOTE_ORIGINAL_DRIFT", "verified_files": 0}
+        src = RUNNER.with_name("m3_d2_runtime.py").read_text(encoding="utf8")
+        src += f"\nprint(json.dumps(attest({path!r}, {pins!r})))\n"
+        result = await self.connection.run(shlex.join([self.python, "-I", "-B", "-"]),
+                                           input=src, timeout=65, check=False)
+        if result.exit_status:
+            return {"status": "D2_HOOK_OR_SOURCE_CHECK_FAILED", "verified_files": 0}
+        data = json.loads(result.stdout)
+        if data != {"status": "D2_READY", "verified_files": 9, "source_sha256": pins["sources"],
+                    "asset_sha256": {k: v[1] for k, v in pins["files"].items()}}:
+            raise ValueError("M3_D2_ATTESTATION_MISMATCH")
+        return data
 
     async def upload(self, job_id, members):
         root = self.job(job_id)

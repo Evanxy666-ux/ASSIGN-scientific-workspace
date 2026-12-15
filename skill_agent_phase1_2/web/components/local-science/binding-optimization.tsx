@@ -26,6 +26,7 @@ function Side({name,role,profile,sum,run,t}:{name:string;role:string;profile?:Pr
       <div><dt>P(binder)</dt><dd>{metricValue(run?.probability)}</dd></div>
       <div><dt>{t('选中构象','Selected pose')} · iPTM</dt><dd>{metricValue(run?.iptm)}</dd></div></dl></article>;
 }
+import {SeedConsensus} from './full-loop';
 export function BindingOptimization({base,study,t,en}:ViewProps){
   const [snapshot,chooseSnapshot]=useBindingPreference(study,'bpSnapshot',''),[edgeId,chooseEdge]=useBindingPreference(study,'bpDerivative','');
   const [seed,chooseSeed]=useBindingPreference(study,'bpSeed',''),[frameId,chooseFrame]=useBindingPreference(study,'bpFrame','');
@@ -64,6 +65,7 @@ export function BindingOptimization({base,study,t,en}:ViewProps){
   const direction=comparable&&typeof activity[0]==='number'&&typeof activity[1]==='number'?(activity[1]>activity[0]?t('衍生物的预测浓度较高。','The derivative has a higher predicted concentration.'):
     activity[1]<activity[0]?t('衍生物的预测浓度较低。','The derivative has a lower predicted concentration.'):t('两个预测浓度相同。','The predicted concentrations are equal.')):null;
   return <section className={css.study} aria-label={t('改构评估','Optimization')}>
+    <SeedConsensus base={base} en={en}/>
     <div className={css.filters}><label>{t('衍生物','Derivative')} <select value={edge.id} onChange={e=>chooseEdge(e.target.value)}>
       {data.edges.map(e=><option key={e.id} value={e.id}>{e.child} ← {e.parent}</option>)}</select></label>
       <label>Seed <select value={currentSeed} onChange={e=>chooseSeed(e.target.value)} disabled={options.length<2}>{!options.length&&<option value="">—</option>}{options.map(v=><option key={v} value={v}>{v==='unknown'?t('未知','Unknown'):v}</option>)}</select></label></div>

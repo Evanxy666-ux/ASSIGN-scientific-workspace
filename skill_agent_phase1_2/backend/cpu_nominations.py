@@ -61,7 +61,7 @@ def workspace(c,rid):
     fishing={}
     manifests={str(v["id"]):v["manifest"] for v in c.execute("SELECT id,manifest FROM external_handoffs WHERE research_id=%s",(rid,))}
     for ret in records(c,rid,"CPU_FISHING_RETURN"):
-        if ret.get("binding_status") not in {"MATCHED_USER_SUPPLIED","WORKFLOW_FIXTURE_BOUND"}:continue
+        if ret.get("binding_status") not in {"MATCHED_USER_SUPPLIED","USER_DECLARED_QUERY","WORKFLOW_FIXTURE_BOUND"}:continue
         manifest=manifests.get(ret["handoff_id"],{})
         fishing.setdefault((manifest.get("identity_hash"),manifest.get("full_inchikey"),manifest.get("version_id")),ret)
     for r in rows.values():
@@ -78,7 +78,7 @@ def workspace(c,rid):
     for raw in records(c,rid,predictions.RUN):
         run=predictions.qualified_read(raw)
         r=rows.get(str(run.get("molecule_id")))
-        if not r or run.get("adapter")!="BOLTZ_NATIVE_V1" or run.get("full_inchikey")!=r["full_inchikey"]:
+        if not r or run.get("construct_role")=="OFF_TARGET" or run.get("adapter")!="BOLTZ_NATIVE_V1" or run.get("full_inchikey")!=r["full_inchikey"]:
             continue
         aff=run.get("affinity") or {}
         if r["prediction"] and (r["prediction"]["predicted_ic50_like_nm"] is not None or aff.get("ic50_like_nm") is None):continue
@@ -110,7 +110,26 @@ def workspace(c,rid):
             change=doc.get("parent_change") or {}
             if change.get("derivative")==pose and "parent_retention" not in metrics:
                 metrics.update(parent_retention=change.get("ratio"),parent_pose_id=change["parent"],parent_pair_sha256=meta["artifact_hash"])
-    return {"research_id":str(rid),"molecules":list(rows.values()),"history":records(c,rid,KIND),"scientific_status":STATUS}
+    from .seed_consensus import load_groups
+    groups = load_groups(c,rid,catalogue)
+    for group in groups:
+        r = rows.get(group["molecule_id"])
+        if not r or group["role"] != "PRIMARY_TARGET" or r["full_inchikey"] != group["full_inchikey"]:
+            continue
+        r.setdefault("seed_groups", []).append(group)
+        if r["prediction"] and any(v.get("run_id")==r["prediction"]["run_id"] for v in group["seeds"]):
+            r["prediction"].update(execution_protocol=group["protocol"],seed_count=group["total"],
+                                   construct_id=group["construct_id"],frozen_msa_sha256=group["frozen_msa_sha256"])
+            if group["total"]>1 and group["protocol"]=="D2":
+                scores = [ref["jaccard"] for ref in group["references"] if ref["jaccard"] is not None]
+                r["contacts"]["HEAVY_ATOM_DISTANCE"] = {
+                    "parent_retention": None if group["retention_pct"] is None else group["retention_pct"]/100,
+                    "reference_jaccard": sum(scores)/len(scores) if scores else None,
+                    "basis":"SEED_MAJORITY_4A_MEAN_AVAILABLE_REFERENCES"}
+            if group["total"]>1:
+                r["prediction"].update(seed=None,predicted_ic50_like_nm=group["median_nm"],
+                                       binder_probability=group["binder_median"])
+    return {"seed_groups":groups,"research_id":str(rid),"molecules":list(rows.values()),"history":records(c,rid,KIND),"scientific_status":STATUS}
 
 
 def nominate(c,rid,body):

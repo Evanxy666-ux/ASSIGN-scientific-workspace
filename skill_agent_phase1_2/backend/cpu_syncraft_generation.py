@@ -233,14 +233,15 @@ def router(db,vault):
 
     @api.post("")
     def generate(rid:UUID,body:Generate,request:Request):
-        sid=request.cookies.get(COOKIE)
-        key=request.headers.get("idempotency-key","")
+        return send(rid,body,request.cookies.get(COOKIE),request.headers.get("idempotency-key",""),request.url.path)
+
+    def send(rid,body,sid,key,endpoint):
         if not re.fullmatch(r"[A-Za-z0-9_-]{8,120}",key):
             raise HTTPException(422,"IDEMPOTENCY_KEY_REQUIRED")
         if re.search(r"\bsk-[A-Za-z0-9_-]{12,}",body.objective):
             raise HTTPException(422,"BYOK_OBJECTIVE_CONTAINS_CREDENTIAL")
         with db.transaction() as conn:
-            intent=resolve_intent(conn,rid,body,key,request.url.path,vault,sid,instance)
+            intent=resolve_intent(conn,rid,body,key,endpoint,vault,sid,instance)
             gid=intent["id"]
             current=lookup_status(conn,rid,intent,instance)
             if current["status"] not in {"PREPARED","PROCESSING"}:
@@ -299,4 +300,8 @@ def router(db,vault):
         return get(rid,UUID(gid))
     from .cpu_derivative_detail import routes as derivative_routes
     api.include_router(derivative_routes(db))
-    return api
+    from .syncraft_campaign import router as campaigns
+    combined = APIRouter()
+    combined.include_router(api)
+    combined.include_router(campaigns(db,vault,send))
+    return combined

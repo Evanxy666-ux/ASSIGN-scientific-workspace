@@ -27,9 +27,10 @@ function Mark({value,t}:{value:string;t:Translate}){
   const text=value===pos?t('接触','Contact'):value===neg?t('确认无接触','Non-contact'):t('未知','Unknown');
   return <span className={'bp-mark '+(value===pos?'positive':value===neg?'negative':'unknown')} title={text}>{text}</span>;
 }
+import {SeedConsensus} from './full-loop';
 export function BindingContacts(props:Props){
   const study=props.study||props.base.split('/')[2]||'';
-  return <ContactPanel key={study} {...props} study={study}/>;
+  return <><SeedConsensus base={props.base} en={props.en}/><ContactPanel key={study} {...props} study={study}/></>;
 }
 function ContactPanel({base,names,runs,t,en,revision,study}:{study:string}&Props){
   const [,openTab]=useBindingPreference(study,'bpTab','residues');

@@ -186,7 +186,7 @@ def router(db, *, on_change=lambda: None):
         on_change()
         return view(row)
 
-    async def remote(profile_id, action, approved=False):
+    async def remote(profile_id, action, approved=False, sync=False):
         with db.transaction() as conn:
             profile = profile_by_id(conn, profile_id)
         async with connect(profile, secret_for(profile)) as session:
@@ -197,7 +197,9 @@ def router(db, *, on_change=lambda: None):
             if not provider or result.get("boltz_source_sha256") != provider["parser_source_hashes"]:
                 result["status"] = "UNVERIFIED"
                 result.setdefault("unverified_reasons", []).append("BOLTZ_SOURCE_PIN_MISMATCH")
-            result["d2"] = await transport.inspect_d2_overlay(profile, result)
+            overlay = (await transport.inspect_d2_overlay(profile, result, sync=True) if sync
+                       else await transport.inspect_d2_overlay(profile, result))
+            result["d2_overlay"] = result["d2"] = overlay
         with db.transaction() as conn:
             changed = conn.execute(
                 """UPDATE m3_cloud_server_profile SET last_probe_json=%s,
@@ -208,6 +210,10 @@ def router(db, *, on_change=lambda: None):
                 raise HTTPException(409, "M3_CLOUD_PROFILE_CHANGED")
         on_change()
         return result
+
+    @api.post("/{profile_id}/sync-d2-overlay")
+    async def sync_d2(profile_id: UUID):
+        return await remote(profile_id, "probe", sync=True)
 
     @api.post("/{profile_id}/probe")
     async def probe(profile_id: UUID):

@@ -62,7 +62,7 @@ def test_probe_mainstream_linux_gpu(monkeypatch, tmp_path, distro, release, cuda
     assert (info["status"], info["unverified_reasons"], info["vram_mib"], info["gpu_count"]) == ("READY", [], 8192, 1)
     assert set(info["boltz_source_sha256"]) == {"const.py","parse/csv.py"}
     monkeypatch.setattr(runner.subprocess,"check_output",lambda args,**kw: "525.105.17, NVIDIA GeForce RTX 4090, 24564" if args[0]=="nvidia-smi" else runner.json.dumps(["12.8",True]))
-    monkeypatch.setattr(runner, "resolve_boltz_cache", lambda: Path("/data/boltz/weights"))
+    monkeypatch.setattr(runner, "resolve_boltz_cache", lambda **kw: Path("/data/boltz/weights"))
     info = runner.probe()
     assert (info["status"], info["unverified_reasons"], info["vram_mib"]) == ("READY", [], 24564)
     assert Path(info["boltz_cache"]).as_posix() == "/data/boltz/weights"

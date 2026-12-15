@@ -47,19 +47,23 @@ def check_job(job):
     UUID(job.name)
 
 
-def resolve_boltz_cache() -> Path | None:
+def resolve_boltz_cache(*, expanded=False) -> Path | None:
     configured = os.environ.get("BOLTZ_CACHE")
     paths = ([Path(configured).expanduser()] if configured else []) + [
         Path.home() / ".boltz", *SYSTEM_CACHES]
-    fallback = None
+    fallback = archived = None
     for path in paths:
         if not all((path / name).is_file() for name in ("boltz2_conf.ckpt", "boltz2_aff.ckpt")):
             continue
-        if (path / "mols").is_dir() or any((path / name).is_file() for name in ("mols.tar", "ccd.pkl")):
+        if (path / "mols").is_dir():
             return path.resolve()
+        if archived is None and any((path / name).is_file() for name in ("mols.tar", "ccd.pkl")):
+            if not expanded:
+                return path.resolve()
+            archived = path.resolve()
         if fallback is None:
             fallback = path.resolve()
-    return fallback
+    return archived or fallback
 
 
 def probe():
@@ -115,8 +119,16 @@ def probe():
                 sources[name] = file_hash(source)
     if len(sources) != 2:
         reasons.append("BOLTZ_SOURCES_MISSING")
-    cache = resolve_boltz_cache()
-    return {"boltz_cache": str(cache) if cache else None, "status": "UNVERIFIED" if reasons else "READY", "unverified_reasons": reasons,
+    cache = resolve_boltz_cache(expanded=True)
+    try:
+        processes = subprocess.check_output(
+            ["nvidia-smi", "--query-compute-apps=pid", "--format=csv,noheader,nounits"],
+            text=True, timeout=8, stderr=subprocess.DEVNULL)
+        idle = bool(cards) and not processes.strip()
+    except (OSError, subprocess.SubprocessError):
+        idle = None
+    return {"gpu_idle": idle, "gpu_models": [c[1] for c in cards],
+            "offline_mols": bool(cache and (cache / "mols").is_dir()), "boltz_cache": str(cache) if cache else None, "status": "UNVERIFIED" if reasons else "READY", "unverified_reasons": reasons,
             "boltz_source_sha256": sources, "os_id": os_release.get("ID"), "os_version": os_release.get("VERSION_ID"),
             "machine": platform.machine(), "python": platform.python_version(), "boltz": installed,
             "nvidia_driver": cards[0][0] if cards else None, "gpu_name": cards[0][1] if cards else None,
@@ -199,6 +211,37 @@ def group_signal(process, identity, sig):
         pass
 
 
+def download_ready(get, url, **kwargs):
+    result = get(url, **kwargs)
+    if url.startswith(MSA_SERVER + "/result/download/"):
+        for _ in range(6):
+            if result.status_code != 404:
+                break
+            time.sleep(2.5)
+            result = get(url, **kwargs)
+        if result.status_code != 200:
+            raise ValueError("M3_MSA_RESULT_NOT_AVAILABLE")
+    return result
+
+
+def alignment_rows(a3m, sequence):
+    rows = []
+    for line in a3m.replace("\x00", "").splitlines():
+        line = line.strip()
+        if line.startswith(">"):
+            rows.append("")
+        elif line:
+            if not rows:
+                raise ValueError("M3_MSA_HEADER_MISSING")
+            rows[-1] += line
+    if not rows or rows[0] != sequence:
+        raise ValueError("M3_MSA_QUERY_MISMATCH")
+    if any(not re.fullmatch("[A-Za-z-]+", row) or sum(not c.islower() for c in row) != len(sequence)
+           for row in rows):
+        raise ValueError("M3_MSA_ALIGNMENT_LENGTH")
+    return rows[:8192]
+
+
 def msa_worker(job):
     from boltz.data.msa.mmseqs2 import run_mmseqs2
 
@@ -211,14 +254,15 @@ def msa_worker(job):
     if not hasattr(tarfile, "data_filter"):
         raise ValueError("M3_REMOTE_SAFE_ARCHIVE_SUPPORT_REQUIRED")
     tarfile.TarFile.extraction_filter = staticmethod(tarfile.data_filter)
-    matches = run_mmseqs2(sequence, prefix=str(job / "msa_work"), use_pairing=False, host_url=MSA_SERVER)
-    lines = matches[0].replace("\x00", "").splitlines()
-    rows = [row.strip() for row in lines if row.strip() and not row.startswith(">")]
-    if not rows or rows[0] != sequence:
-        raise ValueError("M3_MSA_QUERY_MISMATCH")
+    import requests
+    from unittest.mock import patch
+    get = requests.get
+    with patch.object(requests, "get", lambda url, **kw: download_ready(get, url, **kw)):
+        matches = run_mmseqs2(sequence, prefix=str(job / "msa_work"), use_pairing=False, host_url=MSA_SERVER)
+    rows = alignment_rows(matches[0], sequence)
     (job / "results").mkdir()
     with (job / "results/window.csv").open("x", encoding="ascii", newline="") as output:
-        writer = csv.writer(output)
+        writer = csv.writer(output, lineterminator="\n")
         writer.writerow(("key", "sequence"))
         writer.writerows((-1, row) for row in rows)
 
@@ -229,7 +273,7 @@ def execution(job, request):
     if request["kind"] == "MSA_FREEZE":
         entry = "from pathlib import Path; import runpy,sys; runpy.run_path(sys.argv[1])['msa_worker'](Path(sys.argv[2]))"
         return [sys.executable, "-I", "-c", entry, str(Path(__file__).resolve()), str(job)]
-    if request.get("protocol") != "STANDARD":
+    if request.get("protocol") not in {"STANDARD", "D2"}:
         raise ValueError("M3_D2_VERIFIED_RUNNER_REQUIRED")
     config = read(job / "prediction_config.json")
     manifest = read(job / "manifest.json")
@@ -248,7 +292,7 @@ def execution(job, request):
         raise ValueError("M3_FROZEN_MSA_REQUIRED")
     argv = [sys.executable, "-m", "boltz.main", "predict", "input.yaml", "--model", "boltz2",
             "--seed", str(request["seed"]), "--out_dir", "results"]
-    cache = resolve_boltz_cache()
+    cache = resolve_boltz_cache(expanded=request.get("protocol")=="D2")
     if cache is not None:
         argv.extend(["--cache", str(cache)])
     options = {"recycling": "--recycling_steps", "sampling": "--sampling_steps", "samples": "--diffusion_samples",
@@ -261,13 +305,69 @@ def execution(job, request):
     for key, flag in (("potentials", "--use_potentials"), ("mw_correction", "--affinity_mw_correction")):
         if config.get(key) is True:
             argv.append(flag)
+    if request["protocol"] == "D2":
+        if (not pinned_msa or msa != "msa.csv" or not cache or not config.get("potentials")
+                or not config.get("mw_correction") or config["affinity_samples"] != 5):
+            raise ValueError("M3_D2_FROZEN_CONFIG_REQUIRED")
+        if file_hash(job / "d2_runtime.py") != request["runtime_sha256"]:
+            raise ValueError("M3_D2_RUNTIME_DRIFT")
+        entry = ("from pathlib import Path; import json,sys,runpy; p=Path.cwd(); "
+                 "r=json.loads((p/'request.json').read_bytes()); "
+                 "runpy.run_path(str(p/'d2_runtime.py'))['predict'](p,r,r['pins'],sys.argv[1:])")
+        return [sys.executable, "-I", "-B", "-c", entry, *argv[3:],
+                "--affinity_use_physical_guidance", "--max_msa_seqs", "8192", "--num_workers", "2"]
     return argv
+
+
+def acquire_slot(root, choices, deadline, cancel):
+    """Publish an entire lease atomically. flock serializes stale-owner recovery."""
+    import fcntl
+    folder = root / "gpu_slots"
+    folder.mkdir(exist_ok=True)
+    if folder.is_symlink():
+        raise ValueError("M3_INVALID_SLOT_PATH")
+    while time.time() < deadline and not cancel.exists():
+        with (folder / ".mutex").open("a") as mutex:
+            fcntl.flock(mutex, fcntl.LOCK_EX)
+            for card in choices:
+                path = folder / f"gpu_{card}.lock"
+                if path.exists():
+                    lease = read(path)
+                    if any(alive(p) for p in lease["owners"]):
+                        continue
+                owner = process_identity(os.getpid())
+                save(path, {"owners": [owner]})
+                return path, card, owner
+        time.sleep(.4)
+    raise ValueError("M3_SLOT_WAIT_EXPIRED")
+
+
+def alive(owner):
+    try:
+        return process_identity(owner["pid"]) == owner
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+
+
+def release_slot(slot):
+    if slot:
+        path, _, owner = slot
+        if path.is_file() and read(path)["owners"][0] == owner:
+            path.unlink()
+
+
+def transient_init(log):
+    initial = log.lower()
+    return (any(term in initial for term in (b"cublas_status_not_initialized", b"cuda initialization error",
+                    b"cudnn_status_not_initialized", b"cusolver_status_not_initialized", b"openblas blas_thread_init"))
+            and not any(term in initial for term in (b"sampling:", b"predicting dataloader", b"device-side assert")))
 
 
 def run_worker(job_dir, command_factory=execution):
     job = Path(job_dir)
     current = status(job)
     request = read(job / "request.json")
+    slot = None
     process = None
     process_info = None
     try:
@@ -280,41 +380,73 @@ def run_worker(job_dir, command_factory=execution):
             if version != BOLTZ_VERSION:
                 raise ValueError("M3_REMOTE_BOLTZ_VERSION_CHANGED")
             current.update(boltz_version=version, executed_seed=request["seed"])
-        with (job / "execution.log").open("ab") as log:
-            process = subprocess.Popen(
-                command, stdin=subprocess.DEVNULL, stdout=log, stderr=log, cwd=job,
-                start_new_session=True,
-            )
-        if sys.platform.startswith("linux") and process.poll() is None:
-            try:
-                process_info = process_identity(process.pid)
-            except FileNotFoundError:
-                pass
-        current.update(process_info or {"pid": process.pid}, status="RUNNING")
-        save(job / "job_state.json", current)
-        while process.poll() is None:
-            cancelled = (job / "cancel.request").exists()
-            overdue = time.time() >= current["deadline_epoch"]
-            if cancelled or overdue:
-                group_signal(process, process_info, signal.SIGTERM)
-                try:
-                    process.wait(timeout=8)
-                except subprocess.TimeoutExpired:
-                    group_signal(process, process_info, signal.SIGKILL)
-                    process.wait(timeout=8)
-                reason = "M3_REMOTE_CANCELLED" if cancelled else "M3_REMOTE_RUNTIME_LIMIT"
-                save(job / "job_state.json", {**current, "status": "CANCELLED", "error_code": reason})
+        count = max(1, min(4, int(request.get("gpu_count", 1))))
+        choices = list(range(count))
+        for trial in range(2):
+            env = os.environ.copy()
+            process_info = None
+            if request["kind"] == "PREDICTION" and sys.platform.startswith("linux"):
+                slot = acquire_slot(job.parent.parent, choices, current["deadline_epoch"], job / "cancel.request")
+                env["CUDA_VISIBLE_DEVICES"] = str(slot[1])
+                current["gpu_index"] = slot[1]
+            if time.time() >= current["deadline_epoch"] or (job / "cancel.request").exists():
+                save(job / "job_state.json", {**current, "status":"CANCELLED"})
                 return
-            time.sleep(0.25)
+            started = time.monotonic()
+            with (job / "execution.log").open("ab") as log:
+                offset = log.tell()
+                process = subprocess.Popen(
+                    command, stdin=subprocess.DEVNULL, stdout=log, stderr=log, cwd=job,
+                    start_new_session=True, env=env,
+                )
+            if sys.platform.startswith("linux") and process.poll() is None:
+                try:
+                    process_info = process_identity(process.pid)
+                except FileNotFoundError:
+                    pass
+            if slot and process_info:
+                save(slot[0], {"owners": [slot[2], process_info]})
+            current.update(process_info or {"pid": process.pid}, status="RUNNING")
+            save(job / "job_state.json", current)
+            while process.poll() is None:
+                cancelled = (job / "cancel.request").exists()
+                overdue = time.time() >= current["deadline_epoch"]
+                if cancelled or overdue:
+                    group_signal(process, process_info, signal.SIGTERM)
+                    try:
+                        process.wait(timeout=8)
+                    except subprocess.TimeoutExpired:
+                        group_signal(process, process_info, signal.SIGKILL)
+                        process.wait(timeout=8)
+                    reason = "M3_REMOTE_CANCELLED" if cancelled else "M3_REMOTE_RUNTIME_LIMIT"
+                    save(job / "job_state.json", {**current, "status": "CANCELLED", "error_code": reason})
+                    return
+                time.sleep(0.25)
+            if not slot or not process.returncode or trial or count < 2 or time.monotonic()-started > 120:
+                break
+            with (job / "execution.log").open("rb") as stream:
+                stream.seek(offset)
+                if not transient_init(stream.read(1024**2)):
+                    break
+            if (job / "results").exists():
+                (job / "results").rename(job / "failed-init")
+            choices = [(slot[1] + 1) % count]
+            current.update(retry_reason="M3_NUMERICAL_INIT", retry_from_gpu=slot[1])
+            release_slot(slot)
+            slot = None
         succeeded = process.returncode == 0
         save(job / "job_state.json", {**current, "status": "COMPLETED" if succeeded else "FAILED",
                                       "error_code": None if succeeded else "M3_REMOTE_PROCESS_FAILED"})
     except Exception as exc:
         if process is not None and process.poll() is None:
             group_signal(process, process_info, getattr(signal, "SIGKILL", signal.SIGTERM))
+            process.wait(timeout=8)
         message = str(exc)
         safe = message if re.fullmatch("M3_[A-Z0-9_]+", message) else "M3_REMOTE_SUPERVISOR_FAILED"
         save(job / "job_state.json", {**current, "status": "FAILED", "error_code": safe})
+    finally:
+        if process is None or process.poll() is not None:
+            release_slot(slot)
 
 
 def file_hash(path):
@@ -350,7 +482,7 @@ def pack(job):
                     members[name] = file_hash(path)
             if not members or "m3-result-manifest.json" in members:
                 raise ValueError("M3_REMOTE_RESULT_EMPTY")
-            execution_receipt = {key: current[key] for key in ("boltz_version", "executed_seed") if key in current}
+            execution_receipt = {key: current[key] for key in ("boltz_version", "executed_seed", "gpu_index", "retry_reason", "retry_from_gpu") if key in current}
             archive.writestr("m3-result-manifest.json", json.dumps({
                 **execution_receipt,
                 "attempt_id": current["attempt_id"], "job_id": job.name, "members": members,

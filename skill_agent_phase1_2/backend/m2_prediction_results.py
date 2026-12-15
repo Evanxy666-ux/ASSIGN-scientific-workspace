@@ -52,6 +52,12 @@ def pose(conn, rid, pose_id):
 
 def _bind(run, study, project, chem, *, specification=None):
     accession, species = study["target_accession"], study["species"]
+    if specification and specification["accession"] != accession:
+        require(any(c.get("construct_role") == "OFF_TARGET" and c["accession"] == specification["accession"]
+                    and str(c["id"]) == str(specification["construct_id"]) for c in project["constructs"]),
+                "PREDICTION_RESEARCH_TARGET_MISMATCH")
+        accession = specification["accession"]
+        run["construct_role"] = "OFF_TARGET"
     require(not run["accession"] or accession==run["accession"],"PREDICTION_RESEARCH_TARGET_MISMATCH")
     require(not run["species"] or species.casefold()==run["species"].casefold(),"PREDICTION_RESEARCH_SPECIES_MISMATCH")
     is_d2=run["adapter"]=="HISTORICAL_D2_V1"
@@ -310,6 +316,9 @@ def _register_poses(conn,rid,r,signature):
         mapping=([{"canonical_position":p,"aa":aa,"chain":"A","auth_seq_id":p if p in observed else None,"insertion_code":""}
                   for p,aa in zip(r["canonical_positions"],r["sequence"])] if d2 else [])
         payload={**item,"research_id":str(rid),"version_id":None,"scope_type":"M2_PREDICTION",
+                 "execution_protocol":r.get("execution_protocol","D2" if d2 else "STANDARD"),
+                 "construct_role":r.get("construct_role","PRIMARY_TARGET"),
+                 "frozen_msa_sha256":r.get("frozen_msa_sha256"),
                  "source_type":"M2_HISTORICAL_D2" if d2 else "M2_STANDARD_BOLTZ",
                  "accession":r["accession"],"species":r["species"],"role":r["role"],"ligand_name":r["ligand_name"],
                  "ligand_inchikey":r["full_inchikey"],"identity_hash":r["identity_hash"],"molecule_id":r["molecule_id"],
@@ -372,7 +381,7 @@ def _m3_output_custody(conn, rid, job_id, run):
     # Internal entry from the pinned-SSH worker after integrity checking its
     # archived result. Upload APIs never supply a cloud job ID.
     job = conn.execute(
-        """SELECT j.*,p.approved_at,p.plan_sha256,p.approved_scope_json
+        """SELECT j.*,p.approved_at,p.plan_sha256,p.approved_scope_json,p.frozen_msa_sha256
            FROM m3_cloud_boltz_job j JOIN m3_cloud_boltz_plan p ON p.id=j.plan_id
            WHERE j.id=%s AND j.study_id=%s AND j.job_kind='PREDICTION' AND j.status='COMMITTING'
            FOR UPDATE OF j""", (job_id,rid),
@@ -386,6 +395,10 @@ def _m3_output_custody(conn, rid, job_id, run):
             and str(job["approved_scope_json"]["construct_id"]) == str(run.get("construct_id"))
             and job["seed"] == spec.get("requested_seed")
             and run.get("poses"), "M3_CLOUD_OUTPUT_CUSTODY_REQUIRED")
+    scope = job["approved_scope_json"]
+    require((scope["protocol"] == "D2") == bool(run.get("d2_audit")), "M3_PROTOCOL_AUDIT_MISMATCH")
+    run.update(execution_protocol=scope["protocol"],construct_role=scope.get("construct_role","PRIMARY_TARGET"),
+               frozen_msa_sha256=job["frozen_msa_sha256"])
     return {"job_id": str(job["id"]), "attempt_id": str(job["attempt_id"]),
             "result_bundle_sha256":job["result_bundle_sha256"], "approved_plan_sha256":job["plan_sha256"]}
 

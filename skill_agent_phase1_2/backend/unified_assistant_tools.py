@@ -15,7 +15,10 @@ from . import m2_analysis_jobs as jobs, m22_native_analysis as native
 from . import m2_prediction_results as predictions
 from ..scientific.contracts import digest
 
+from . import scientific_playbook as playbook
+
 M3_TOOLS = {
+    **playbook.TOOLS,
     "inspect_cloud_servers": "Check verified cloud readiness without connecting or exposing server addresses.",
     "propose_construct_window": "Read registered construct ranges and explicitly matched molecule options for a draft.",
     "create_cloud_boltz_plan_card": "Save a draft from a cloud option already observed. Never dispatch a job.",
@@ -62,7 +65,16 @@ def cloud_observation(db, rid, aid, name, state, args):
         servers = conn.execute("""SELECT id,name FROM m3_cloud_server_profile
             WHERE host_key_fingerprint IS NOT NULL AND last_probe_json->>'status'='READY'
             ORDER BY is_default DESC,created_at,id LIMIT 3""").fetchall()
-        if name == "inspect_cloud_servers":
+        if name == "advise_construct_window":
+            acc = re.search(r"\b(?:[OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9][A-Z][A-Z0-9]{2}[0-9])\b",state["objective"].upper())
+            advice = playbook.dispatch(conn,rid,name,playbook.Action(target_accession=acc[0] if acc else None))
+            line = f"{advice['accession']} · {advice['start']}–{advice['end']} · {advice['basis']}。请在助手卡片核对并登记。"
+        elif name == "recommend_syncraft_cloud_shortlist":
+            shortlist=playbook.recommendation(conn,rid)
+            line = "本地启发式建议，待实验验证。"+"、".join(r["name"] for r in shortlist["recommendations"])
+        elif name == "preflight_and_draft_d2_cloud_plan":
+            line = "请在助手预检卡片指定分子及构建体，核验 9 份原件并保存草案。计算仍需逐案批准。"
+        elif name == "inspect_cloud_servers":
             line = "当前无已固定指纹并通过环境检查的云服务器。" if not servers else f"当前有 {len(servers)} 台已检验云服务器可用于方案草拟。"
         elif name == "propose_construct_window":
             identities = evidence_targets(conn, rid)

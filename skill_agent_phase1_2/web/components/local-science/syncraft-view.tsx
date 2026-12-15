@@ -35,6 +35,8 @@ const tabs=[
  ['comparison','结构比较','Comparison'],['validation','科学验证','Scientific validation'],['admet','ADMET','ADMET'],['exports','导出与候选','Exports & candidates'],
  ['new','新建改构','New generation'],['history','生成历史','Generation history'],['evidence','技术证据','Technical evidence']
 ] as const;
+import {CampaignPanel} from './ai-editing';
+
 export function SynCraft(props:Props){
   const {base,version,selections,t,en}=props;
   const search=useSyncExternalStore(listen,()=>window.location.search,()=>'');
@@ -80,8 +82,8 @@ export function SynCraft(props:Props){
     history.error?<p role="alert">{history.error} <button onClick={()=>refresh(n=>n+1)}>{t('重新读取','Reload')}</button></p>:
     !history.data?<p role="status">{t('正在读取登记记录…','Loading registered results…')}</p>:
     <><div className="sc-tabs" aria-label={t('SynCraft 工作区','SynCraft workspace')}>{tabs.filter(([id])=>item||id==='new'||id==='history').map(([id,zh,eng])=><button key={id} aria-pressed={tab===id} onClick={()=>navigate({tab:id})}>{t(zh,eng)}</button>)}</div>
-      {tab==='history'?<History rows={rows} t={t} show={select}/>:tab==='new'?<section className="panel sc-generate"><label>{t('优化模式','Optimization mode')}<select aria-label={t('优化模式','Optimization mode')} value={mode} onChange={e=>navigate({mode:e.target.value})}><option value="LOCAL">{t('本地编辑','Local editing')}</option><option value="AI">{t('AI 辅助编辑','AI-assisted editing')}</option></select></label>
-       {mode==='AI'?<AiEditing key={c.identity_hash} candidate={c} version={version.id} base={base} t={t} onSaved={()=>refresh(n=>n+1)}/>:<Chemistry key={c.identity_hash} view="local-edit" fixedParent={c} {...props}/>}</section>:
+      {tab==='history'?<History rows={rows} t={t} show={select}/>:tab==='new'?<section className="panel sc-generate"><label>{t('优化模式','Optimization mode')}<select aria-label={t('优化模式','Optimization mode')} value={mode} onChange={e=>navigate({mode:e.target.value})}><option value="LOCAL">{t('本地编辑','Local editing')}</option><option value="AI">{t('单次精调（1–3 个）','Single edit (1–3)')}</option><option value="CAMPAIGN">{t('批量多策略改构战役（36–40 候选 · 推荐）','Multi-arm campaign (36–40 proposals)')}</option></select></label>
+       {mode==='CAMPAIGN'?<CampaignPanel key={c.identity_hash} parent={c.identity_hash} version={version.id} base={base} t={t}/>:mode==='AI'?<AiEditing key={c.identity_hash} candidate={c} version={version.id} base={base} t={t} onSaved={()=>refresh(n=>n+1)}/>:<Chemistry key={c.identity_hash} view="local-edit" fixedParent={c} {...props}/>}</section>:
        item?<ResultPanel key={item.p.proposal_id} path={base+'/syncraft/generations/'+encodeURIComponent(item.g.id)+'/proposals/'+encodeURIComponent(item.p.proposal_id)} base={base} tab={tab} parent={c} generation={item.g} proposal={item.p} versionId={version.id} admetAvailable={props.admetAvailable} en={en} t={t}/>:<p>{t('暂无已登记的衍生物。','No registered derivative available.')}</p>}</>}
   </div>;
 }
