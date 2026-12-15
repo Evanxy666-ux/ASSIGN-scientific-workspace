@@ -150,8 +150,18 @@ def test_grouping_and_figure_provenance():
     assert len(gs)==4 and [r["retention_pct"] for r in gs]==[None,100,None,None]
     for n in (5,6,7):
         for locale in ("zh","en"):
-            title,raw=full_loop_report.figure(dict(groups=gs,campaign=None,fishing=None,nomination=None),n,locale)
-            assert title and ElementTree.fromstring(raw).get("width")=="1400"
+            from skill_agent_phase1_2.backend.comparison_graphics import render_png
+            import struct, zlib
+            sid=sha256(b"frozen snapshot").hexdigest()
+            title,raw=full_loop_report.figure(dict(groups=gs,campaign=None,fishing=None,nomination=None),n,locale,sid)
+            xml=ElementTree.fromstring(raw)
+            assert xml.get("width")=="1400" and xml.findtext("{http://www.w3.org/2000/svg}title")==title
+            expected={"snapshot_sha256":sid,"figure":n,"locale":locale}
+            assert json.loads(xml.findtext("{http://www.w3.org/2000/svg}metadata"))==expected
+            png=render_png(raw)
+            assert struct.unpack(">II",png[16:24])==(3000,round(960*3000/1400))
+            assert b"SourceSVG_SHA256\x00"+sha256(raw).hexdigest().encode() in png
+            assert json.loads(zlib.decompress(png.split(b"ASSIGN_Figure\x00\x00",1)[1]))==expected
 
 
 def test_campaign_arms_and_exclusions():

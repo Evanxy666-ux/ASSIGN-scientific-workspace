@@ -855,8 +855,8 @@
     },
     {
       "path": "skill_agent_phase1_2/backend/cpu_manuscript_report.py",
-      "bytes": 52323,
-      "sha256": "b6e5f715d3954f28a8bea6e19424bb86707b758cc9a12f56ad2938a93d688632"
+      "bytes": 52327,
+      "sha256": "c847b3b9a389b3daf468233b519435fd35babcb19a9e310484948336d675ea9a"
     },
     {
       "path": "skill_agent_phase1_2/backend/cpu_molecule_library.py",
@@ -945,8 +945,8 @@
     },
     {
       "path": "skill_agent_phase1_2/backend/full_loop_report.py",
-      "bytes": 11121,
-      "sha256": "cf2d4f8dfd980ed599503a17fd7b3e5d693655b66a2b8f25afd8dffab5c1d178"
+      "bytes": 11314,
+      "sha256": "f6c8e7d3f566ad5f82efe01b3cc3c179d5ea142bae4e30c566f1bdde2f180d4e"
     },
     {
       "path": "skill_agent_phase1_2/backend/handoff_continuation.py",
@@ -2945,8 +2945,8 @@
     },
     {
       "path": "skill_agent_phase1_2/tests/test_v080_full_loop.py",
-      "bytes": 15280,
-      "sha256": "9c0cbd8224c65bb006879449c1157741cf4dc0c4cdffdd4787b70d372f25c727"
+      "bytes": 15986,
+      "sha256": "f3339cec8575b802bcaa6b67f06d3a07b583bc06acb359345a1e0271bb1a004c"
     },
     {
       "path": "skill_agent_phase1_2/tests/unified_fixtures.py",

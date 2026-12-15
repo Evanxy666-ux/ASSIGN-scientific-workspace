@@ -690,7 +690,7 @@ def generate(c,rid,body,db=None,vault=None,session=None):
     article=narrative(doc,body.locale);assets={"snapshot.json":raw};images=[];figure_list=[]
     from .full_loop_report import figure as extra_figure
     for n in range(1,8 if doc.get("groups") else 5):
-        caption,svg=figure(doc,n,body.locale,sid) if n<=4 else extra_figure(doc,n,body.locale)
+        caption,svg=figure(doc,n,body.locale,sid) if n<=4 else extra_figure(doc,n,body.locale,sid)
         png=render_png(svg,timeout=90)
         assets[f"figures/figure-{n}.svg"]=svg;assets[f"figures/figure-{n}.png"]=png
         images.append((caption,png));figure_list.append({"number":n,"caption":caption,"svg_sha256":put_blob(svg),"png_sha256":put_blob(png)})

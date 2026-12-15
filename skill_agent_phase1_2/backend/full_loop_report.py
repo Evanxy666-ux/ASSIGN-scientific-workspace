@@ -1,5 +1,7 @@
 """Distribution panels and audit tables built from the frozen study, without fresh lookups."""
 from collections import Counter
+import html
+import json
 import math
 from .manuscript_figures import text,rect,label,heat
 
@@ -51,7 +53,7 @@ def enhance(doc, sections, en):
                f"Of {campaign.get('done','—')} proposals, {campaign.get('geometry','—')} unique new structures passed geometry and stereo checks. Local ADMET covered {campaign.get('admet','—')} products. Shortlisting was heuristic. Nominations are computational and mechanistic probes pending experimental validation.")+" "+recovery,[7])
 
 
-def figure(doc,n,locale):
+def figure(doc,n,locale,sid):
     def t(z,e):
         return e if locale=="en" else z
     teal,amber,ink,muted="#127974","#cb7531","#153d47","#51717a"
@@ -60,6 +62,8 @@ def figure(doc,n,locale):
              7:t("SynCraft · 从改构到提名","SynCraft · From designs to nominations")}[n]
     caption = t("图 ","Figure ")+str(n)+" · "+title
     out=['<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="960" viewBox="0 0 1400 960" font-family="Arial, Microsoft YaHei, sans-serif">',
+         '<metadata>'+html.escape(json.dumps({"snapshot_sha256":sid,"figure":n,"locale":locale}))+'</metadata>',
+         '<title>'+html.escape(caption)+'</title>',
          rect(0,0,1400,960,"white"),rect(55,44,8,40,teal),text(82,78,caption,33,ink,700)]
     primary = [g for g in doc["groups"] if g["role"]=="PRIMARY_TARGET" and g["protocol"]=="D2"]
     def line(x,y,a,b,color="#dce7e8",width=1):
