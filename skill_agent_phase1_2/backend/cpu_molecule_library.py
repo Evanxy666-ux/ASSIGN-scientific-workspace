@@ -510,7 +510,9 @@ def router(db,mutate):
             if study["target_accession"] != "Q15391":
                 return None
             rows=records(c,rid,"CPU_PUBLIC_REFERENCE")
-            return {"name":"PPTN","public_id":"PubChem:42611190","registered":bool(rows)}
+            return {"name":"PPTN","public_id":"PubChem:42611190","registered":bool(rows),
+                    "id":rows[0]["id"] if rows else None,
+                    "full_inchikey":rows[0]["identity"]["full_inchikey"] if rows else None}
 
     @api.post("/public-reference")
     def register_reference(rid:UUID):

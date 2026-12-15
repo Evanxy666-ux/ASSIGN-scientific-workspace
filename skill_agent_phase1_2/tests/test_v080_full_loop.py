@@ -172,3 +172,12 @@ def test_edit_only_waits():
     with pytest.raises(ValueError): edit.choose_rate(399,5000)
     part["events"].append(dict(at=45000))
     with pytest.raises(ValueError):list(edit.ranges(part,100))
+
+
+def test_unsettled_campaign_fees_are_not_counted_as_spend():
+    from skill_agent_phase1_2.backend.syncraft_campaign import campaign_costs
+    slots = [dict(generation_id="a", status="FAILED"), dict(generation_id="b", status="UNKNOWN")]
+    costs = [dict(run_or_generation_id=name, state=state, charged_micro_cny=value)
+             for name,state,value in [("a","UNKNOWN",300), ("b","USAGE_UNKNOWN",200),
+                                      ("c","ACCOUNTED",30), ("d","CANCELLED_BEFORE_SEND",200)]]
+    assert campaign_costs(slots,costs)==(30,500,2)

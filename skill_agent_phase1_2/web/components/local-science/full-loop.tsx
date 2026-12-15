@@ -36,7 +36,7 @@ export function SeedConsensus({base,en}:{base:string;en:boolean}){
 
 type Product={id:string;name:string;arm:string;score?:number;admet?:Record<string,number>;qc:{status:string;qed?:number;sa?:number;pains?:boolean}};
 type Campaign={id:string;identity_hash:string;total_slots:number;status:string;done:number;valid:number;items:Product[];
-  geometry:number;admet:number;top8:string[];charged_cny:number;unknown:number;arm_progress:Record<string,number>;stage?:string};
+  geometry:number;admet:number;top8:string[];charged_cny:number;held_cny:number;unknown:number;arm_progress:Record<string,number>;stage?:string};
 export function CampaignPanel({base,version,parent,t}:{base:string;version:string;parent:string;t:Translate}){
   const path=base+'/syncraft/campaigns';
   const [campaign,setCampaign]=useState<Campaign|null>(null),[error,fail]=useState(''),[busy,setBusy]=useState(false);
@@ -70,7 +70,7 @@ export function CampaignPanel({base,version,parent,t}:{base:string;version:strin
     {error&&<p role="alert">{error}</p>}
     {r&&<><div className={css.metrics} data-status={r.status}>
       {[t('尝试','Attempts'),t('合法','Valid'),t('唯一新结构','Novel'),'3D / Stereo','ADMET','Top 8'].map((label,i)=><div key={label}><small>{label}</small><strong>{[r.done+'/'+r.total_slots,r.valid,r.items.length,r.geometry,r.admet,r.top8.length][i]}</strong></div>)}
-    </div><progress max={r.total_slots} value={r.done}/><p>{r.stage||r.status} · ¥{r.charged_cny.toFixed(4)} · {t('待核账','Unsettled')} {r.unknown}</p>
+    </div><progress max={r.total_slots} value={r.done}/><p>{r.stage||r.status} · ¥{r.charged_cny.toFixed(4)} · {t('待核账','Unsettled')} {r.unknown} (¥{r.held_cny.toFixed(4)})</p>
     <div className="actions">{['A · k2','B · k5','C · Explore','D · Simplify'].map(a=><span key={a}>{a} · {Object.entries(r.arm_progress).find(([k])=>k.startsWith('ARM_'+a[0]))?.[1]??0}</span>)}</div>
     <p>{t('本地初筛启发式排序，非实验活性证明。','Local heuristic ranking only. Experimental validation is required.')}</p>
     {r.top8.length===8&&<Link className="primary" href={'/research-agent?study='+encodeURIComponent(base.split('/')[2])+'&shortlist=1'}>{t('带入优选 Top 8 前往第 ②/⑤ 步创建 5-Seed Full D2 云端方案','Draft a five-seed Full D2 plan with the top eight')}</Link>}
@@ -90,17 +90,20 @@ type Protein={accession:string;count:number;rank:number;gene_symbol?:string;leng
 type Panel={proteins:Protein[];count:number;pockets:number;accession:string;in_top100:boolean;windows:{accession:string;start:number;end:number;groups:SeedGroup[]}[]};
 export function FishingPanel({path,t}:{path:string;t:Translate}){
   const [panel,set]=useState<Panel|null>(null),[update,tick]=useState(0),[busy,setBusy]=useState(false),[error,fail]=useState('');
-  useEffect(()=>{const c=new AbortController();let timer:ReturnType<typeof setTimeout>;
+  useEffect(()=>{const c=new AbortController();let timer:ReturnType<typeof setTimeout>;let attempts=0;
     const load=()=>void get<{panel:Panel|null}>(path+'/proteins',c.signal).then(({panel})=>{
       if(c.signal.aborted)return;set(panel);
-      if(busy&&panel?.proteins.some(r=>!r.length))timer=setTimeout(load,3500);else setBusy(false);
+      if(busy&&panel?.proteins.some(r=>!r.length)){
+        if(++attempts<30)timer=setTimeout(load,3500);
+        else {setBusy(false);fail(t('部分编号未返回注释，可重试缺失项。','Some annotations are unavailable. Retry missing records.'))}
+      }else setBusy(false);
     }).catch(()=>setBusy(false));load();return ()=>{c.abort();clearTimeout(timer)}},[path,update,busy]);
   if(!panel)return null;
   return <section className={css.section} data-testid="fishing-proteins">
     <h3>{t('脱靶选择性复核（切窗 + 3-Seed Full D2）','Off-target window review · 3-seed Full D2')}</h3>
     <strong>{panel.pockets} {t('口袋','pockets')} → {panel.count} {t('唯一蛋白','unique proteins')}</strong>
     <p>{panel.accession} · {t('探索性靶点假设。未进 Top-100 不等于无结合，安全靶点命中不等于确证毒性。','Exploratory target hypotheses. Top-100 absence does not exclude binding. Hits do not establish toxicity.')}</p>
-    <button type="button" disabled={busy} onClick={()=>{setBusy(true);void post(path+'/proteins/annotate',{},crypto.randomUUID()).then(()=>tick(v=>v+1)).catch(e=>{fail(explain(e,false));setBusy(false)})}}>{t('仅用公开编号补全 UniProt 功能域','Annotate from public UniProt identifiers')}</button>
+    <button type="button" disabled={busy} onClick={()=>{setBusy(true);fail("");void post(path+'/proteins/annotate',{},crypto.randomUUID()).then(()=>tick(v=>v+1)).catch(e=>{fail(explain(e,false));setBusy(false)})}}>{t('仅用公开编号补全 UniProt 功能域','Annotate from public UniProt identifiers')}</button>
     {error&&<p role="alert">{error}</p>}
     <div className={css.scroll}><table><thead><tr>{['#','UniProt',t('基因','Gene'),'aa',t('口袋','Pockets'),t('连续区间与依据','Window and basis'),'MSA','Predicted IC50-like (nM)'].map(h=><th key={h}>{h}</th>)}</tr></thead>
     <tbody>{panel.proteins.map(p=>{const window=panel.windows.find(w=>w.accession===p.accession);return <tr key={p.accession} data-accession={p.accession}>

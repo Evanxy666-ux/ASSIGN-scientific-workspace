@@ -69,3 +69,42 @@ def test_chunked_limit_rejects_before_dispatch():
     scope = {"type":"http","headers":[],"method":"POST"}
     asyncio.run(BodyLimit(reject_dispatch,limit=5)(scope,receive,send))
     assert sent[0]["status"] == 413
+
+
+def test_full_loop_exact_writes_reach_grant_only_on_unified_m3(monkeypatch):
+    """Exercise the real HTTP boundary, stopping before any DB/SSH/paid operations."""
+    rid = "00000000-0000-4000-8000-000000000001"
+    cpu = f"/api/v1/researches/{rid}/cpu/"
+    cloud = f"/api/v1/m3/cloud-profiles/{rid}/sync-d2-overlay"
+    resources = ["public-reference", "fishing/handoffs/proteins/annotate", "syncraft/campaigns",
+                 "m3/tools/advise_construct_window", "m3/tools/preflight_and_draft_d2_cloud_plan",
+                 "m3/tools/recommend_syncraft_cloud_shortlist"]
+    allowed = [cloud] + [cpu + name for name in resources]
+    settings = Settings.environment()
+    monkeypatch.setenv("ASSIGN_AGENT_AUTH_MODE", "local-byok")
+    monkeypatch.setenv("ASSIGN_ENABLE_M3_CLOUD", "1")
+    monkeypatch.delenv("ASSIGN_SECRETS_ROOT", raising=False)
+    app = create_app(settings)
+    registered = app.openapi()["paths"]
+    for path in allowed:
+        template = path.replace(rid, "{profile_id}" if path == cloud else "{rid}")
+        if "/tools/" in template:
+            template = template.rsplit("/", 1)[0]+"/{tool}"
+        assert "post" in registered[template]
+    # No lifespan startup. In particular, no workers, network or database recovery.
+    client = TestClient(app, base_url=settings.origin, client=("127.0.0.1", 10000))
+    headers = {"x-csrf-token": client.get("/api/v1/session").json()["csrf"]}
+    with patch("skill_agent_phase1_2.backend.m22_fresh_grant.http_write",
+               side_effect=HTTPException(403, "FRESH_ROUTE_NOT_AUTHORIZED")) as grant:
+        for path in allowed:
+            assert client.post(path,json={}).json()["detail"] == "CSRF_TOKEN_REQUIRED"
+            assert client.post(path,json={},headers=headers).json()["detail"] == "FRESH_ROUTE_NOT_AUTHORIZED"
+            grant.assert_called_once_with(path, "POST")
+            grant.reset_mock()
+        for path in [p+"/other" for p in allowed] + [cpu+"m3/tools/approve",cloud.replace(rid,"invalid")]:
+            assert client.post(path,json={},headers=headers).json()["detail"] == "LOCAL_CPU_REVIEW_ACTION_UNAVAILABLE"
+        app.state.m3_cloud = False
+        for path in allowed:
+            assert client.post(path,json={},headers=headers).json()["detail"] == "LOCAL_CPU_REVIEW_ACTION_UNAVAILABLE"
+        grant.assert_not_called()
+    client.close()

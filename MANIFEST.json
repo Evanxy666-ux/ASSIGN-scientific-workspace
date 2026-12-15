@@ -360,8 +360,8 @@
     },
     {
       "path": "scripts/full_loop_journey.cjs",
-      "bytes": 27691,
-      "sha256": "b6550e29637cc96c6c68f1920495afa8e9a8f9c39202885e20bb9ac90e5679ab"
+      "bytes": 30574,
+      "sha256": "2b54b1fb48ff91bede645e67ac7bb93187b0be2057b9dcb9bedc2a99f1d38294"
     },
     {
       "path": "scripts/import-reviewed-contact-method.py",
@@ -860,8 +860,8 @@
     },
     {
       "path": "skill_agent_phase1_2/backend/cpu_molecule_library.py",
-      "bytes": 32347,
-      "sha256": "f892b1a97b97e63ed9320e5e6a0137d6653a8d50c7e0966aa0f25deeb3f04bea"
+      "bytes": 32497,
+      "sha256": "fb266fccfe61e61c0a728a3b22c48dd626c955ab9ebd4c44407d0c98b1908fe9"
     },
     {
       "path": "skill_agent_phase1_2/backend/cpu_nominations.py",
@@ -1595,8 +1595,8 @@
     },
     {
       "path": "skill_agent_phase1_2/backend/security.py",
-      "bytes": 9003,
-      "sha256": "5659b45355f74992304348d5b3bce34201c57900396b86cc1f83e555ebe5b00a"
+      "bytes": 9448,
+      "sha256": "1fac6992954cffad2fa8d2e604015407c2834ffd849bff233527481634eddc33"
     },
     {
       "path": "skill_agent_phase1_2/backend/seed_consensus.py",
@@ -1635,8 +1635,8 @@
     },
     {
       "path": "skill_agent_phase1_2/backend/syncraft_campaign.py",
-      "bytes": 12575,
-      "sha256": "8094fb7a3848f8a888c77f5b380b5fb86c44145b0838a23b717096984c04d0ae"
+      "bytes": 13127,
+      "sha256": "de8cf4f120842d3a324f5de2a1f459b108859b7a1bdc7b43c3ea7f40a580e4c8"
     },
     {
       "path": "skill_agent_phase1_2/backend/syncraft_minimal.py",
@@ -2620,8 +2620,8 @@
     },
     {
       "path": "skill_agent_phase1_2/tests/test_cpu_boundary.py",
-      "bytes": 4034,
-      "sha256": "34886735eea516dc755fba6101e049570b8840b692a618bfcf0b026da1cb2be6"
+      "bytes": 6390,
+      "sha256": "01149ef2f2c179460ecb3fa2c47920b345388a993f779958442f702fa4ca3a9b"
     },
     {
       "path": "skill_agent_phase1_2/tests/test_cpu_byok.py",
@@ -2945,8 +2945,8 @@
     },
     {
       "path": "skill_agent_phase1_2/tests/test_v080_full_loop.py",
-      "bytes": 8591,
-      "sha256": "20d47bb311842da468986b9ab34428c5d1a36fff8f475ba2bbf23dd534cede55"
+      "bytes": 9146,
+      "sha256": "10797ab0f9d4b079c812b38fb34d25a5332135c0181804511fb0be8bad657d6e"
     },
     {
       "path": "skill_agent_phase1_2/tests/unified_fixtures.py",
@@ -3345,8 +3345,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/full-loop.tsx",
-      "bytes": 11540,
-      "sha256": "2256abb3e9b4ab8dc85a971ebb64b430ae7e61fe9769ff4494bd35abcd4042ae"
+      "bytes": 11795,
+      "sha256": "c2fc2a76d64b5fd60b353ca3e97428492484e8f2e7208821fe8fdce28709e1c1"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/historical-evidence.tsx",

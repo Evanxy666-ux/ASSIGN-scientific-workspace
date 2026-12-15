@@ -29,7 +29,7 @@ const wait=ms=>page.waitForTimeout(ms);
 const test=(id,p=page)=>p.getByTestId(id);
 const label=(name,p=page)=>p.getByLabel(name,{exact:true});
 const button=(name,p=page)=>p.getByRole('button',{name,exact:true});
-function log(type,name){part.events.push({at:elapsed(),type,name});save()}
+function log(type,name){console.log(part.n,type,name);part.events.push({at:elapsed(),type,name});save()}
 async function move(loc){
   await loc.scrollIntoViewIfNeeded();
   const box=await loc.boundingBox();
@@ -47,7 +47,7 @@ async function choose(loc,value){
   await move(loc);log('select','Select option');await loc.selectOption(value);await wait(340);
 }
 async function byOption(loc,pattern){
-  await loc.locator('option').filter({hasText:pattern}).first.waitFor({state:'attached',timeout:90000});
+  await loc.locator('option').filter({hasText:pattern}).first().waitFor({state:'attached',timeout:90000});
   const options=await loc.locator('option').evaluateAll(xs=>xs.map(x=>[x.textContent,x.value]));
   const match=options.filter(([n])=>pattern.test(n));
   requireThat(match.length===1,'AMBIGUOUS_OPTION');
@@ -60,6 +60,8 @@ const endpoint=r=>new URL(r.url()).pathname;
 async function postUI(loc,suffix,name){
   const [r]=await Promise.all([page.waitForResponse(r=>r.request().method()==='POST'&&
     endpoint(r).endsWith(suffix),{timeout:140000}),click(loc,name)]);
+  if(name==='Save study'&&suffix==='/researches'&&r.status()===409&&
+    (await r.json()).detail?.code==='RESEARCH_NAME_TARGET_MATCH')return {duplicate:true};
   requireThat(r.ok(),'UI_POST_'+r.status());
   return r.json();
 }
@@ -118,16 +120,25 @@ async function startPart(name){
     });
   },name);
   page=await ctx.newPage();start=performance.now();
-  page.setDefaultTimeout(30000);
+  page.setDefaultTimeout(13000);
+  page.on('response',async r=>{
+    if(r.status()<400)return;
+    try{
+      const d=(await r.json()).detail;
+      const action=endpoint(r).split('/').at(-1);
+      console.log('HTTP',r.status(),/^[a-z_-]{1,45}$/.test(action)?action:'resource',
+          typeof d==='string'&&/^[A-Z0-9_]{1,80}$/.test(d)?d:'');
+    }catch{console.log('HTTP',r.status())}
+  });
   part={n,name,events:[],waits:[],started:new Date().toISOString()};state.parts.push(part);save();
   observed.clear();
   page.on('response',async r=>{
     if(r.request().method()!=='GET'||!r.ok()||!state.study_id||!endpoint(r).includes('/'+state.study_id+'/'))return;
     const key=endpoint(r).split('/cpu/').at(-1);
-    if(!/^(public-structures|poses\/[^/]+\/analyses|m3\/(plans\/[^/]+|consensus)|syncraft\/campaigns(\/[^/]+)?|fishing\/handoffs\/proteins)$/.test(key))return;
+    if(!/^(public-reference|public-structures|poses\/[^/]+\/analyses|m3\/(plans\/[^/]+|consensus)|syncraft\/campaigns(\/[^/]+)?|fishing\/handoffs\/proteins)$/.test(key))return;
     try{observed.set(key,await r.json())}catch{}
   });
-  await page.goto(origin+(state.study_id?'/overview?study='+state.study_id:'/'),{waitUntil:'domcontentloaded'});
+  await page.goto(origin+(state.study_id?'/?study='+state.study_id:'/'),{waitUntil:'domcontentloaded'});
 }
 async function stopPart(){
   const video=page.video();part.end=elapsed();
@@ -143,12 +154,11 @@ async function setup(){
     await fill(label('Study name'),'P2Y14R · Full D2 · ASSIGN v0.8.0');
     await fill(label('Target accession'),'Q15391');
     await fill(label('Species (optional)'),'Homo sapiens');
-    const objective=page.locator('select:visible').filter({has:page.locator('option[value="ANTAGONIST"]')}).first();
-    if(await objective.count())await choose(objective,'ANTAGONIST');
+    await fill(label('Objective (optional)'),'Evaluate P2Y14R computational probes for experimental follow-up.');
     intent('new-study');
     let s=await postUI(button('Save study'),'/researches','Save study');
-    if(!s.id)s=await postUI(button('Create separate study'),'/researches','Separate study');
-    requireThat(s.id&&s.id!=='8f7f8682-1d6a-4662-92b5-7c3e5f46fdc6'&&s.target_accession==='Q15391','STUDY_MISMATCH');
+    if(s.duplicate)s=await postUI(button('Create separate study'),'/researches','Separate study');
+    requireThat(s.action==='CREATED'&&s.id&&s.id!=='8f7f8682-1d6a-4662-92b5-7c3e5f46fdc6'&&s.target_accession==='Q15391','STUDY_MISMATCH');
     state.study_id=s.id;recorded();
   }
   await nav('candidates');
@@ -164,15 +174,22 @@ async function setup(){
     state.screen_id=screen.version_id;state.parent=candidates.find(c=>c.mol_id==='89380218').identity_hash;save();
   }
   if(!state.selection){
-    await click(button('Retain this scaffold for derivative property comparisons.'),'Choose rationale');
     const row=test('candidate-row').filter({has:button('89380218')});
-    const s=await postUI(row.getByRole('button',{name:'Set as parent'}),'/selection','Parent · 89380218');
-    requireThat(s.identity_hash===state.parent,'PARENT_MISMATCH');state.selection=true;save();
+    requireThat(await row.getAttribute('data-identity')===state.parent&&
+      await test('candidate-comparison').getAttribute('data-version')===state.screen_id,'SCREEN_MISMATCH');
+    if(!await row.getByRole('button',{name:/Selected parent/}).count()){
+      await click(button('89380218',row),'Select 89380218');
+      await click(button('Retain this scaffold for derivative property comparisons.'),'Choose rationale');
+      const s=await postUI(row.getByRole('button',{name:'Set as parent'}),'/selection','Parent · 89380218');
+      requireThat(s.identity_hash===state.parent,'PARENT_MISMATCH');
+    }
+    state.selection=true;save();
   }
   await nav('literature');await chapter('02   /   Literature and cryo-EM references');
   if(!state.reference){
-    const ref=await postUI(button('Verify and register PPTN'),'/public-reference','PPTN · comparator');
-    requireThat(ref.full_inchikey==='FOECKIWHCOYYFL-UHFFFAOYSA-N','PPTN_IDENTITY');
+    const saved=await until(()=>observed.get('public-reference'));
+    const ref=saved.registered?saved:await postUI(button('Verify and register PPTN'),'/public-reference','PPTN · comparator');
+    requireThat(ref.id&&ref.full_inchikey==='FOECKIWHCOYYFL-UHFFFAOYSA-N','PPTN_IDENTITY');
     state.reference=ref.id;save();
   }
   for(const [pdb,ccd] of [['9J0B','UPG'],['9J0I','UGA']]){
@@ -213,6 +230,8 @@ async function deployment(){
   await page.goto(origin+'/system',{waitUntil:'domcontentloaded'});
   const server=page.locator('article').filter({has:page.getByText('Paratera-4090',{exact:true})});
   const r=await postUI(button('Install and verify Full D2 (9/9)',server),'/sync-d2-overlay','Verify nine originals');
+  console.log('Profile',r.status,r.d2?.status,r.d2?.verified_files,r.gpu_idle,r.gpu_models?.length,
+    (r.unverified_reasons||[]).filter(s=>/^[A-Z_]+$/.test(s)));
   requireThat(r.status==='READY'&&r.d2?.status==='D2_READY'&&r.d2.verified_files===9&&
     r.gpu_idle===true&&r.gpu_models?.length===2&&r.gpu_models.every(x=>/4090/.test(x)),'D2_DUAL_IDLE_REQUIRED');
   state.deployment={at:new Date().toISOString(),status:r.d2.status,assets:r.d2.asset_sha256,
@@ -305,18 +324,24 @@ async function approve(key,accession,second=false){
   await header.scrollIntoViewIfNeeded();await evidence(record);
 }
 async function geometry(){
-  if(state.snapshot)return;
+  if(state.snapshot&&state.primary_consensus)return;
   await nav('binding-predictions');
+  if(!state.snapshot){
   await click(page.locator('#bp-tab-structure'),'3D pocket');
   const panel=test('binding-structure');
   await choose(label('Display',panel),'separate');
   const drawer=panel.locator('details.bp-control-drawer').first();
-  if(!await drawer.evaluate(e=>e.open))await click(drawer.locator('summary').first());
+  if(await drawer.locator('summary').first().isVisible()&&!await drawer.evaluate(e=>e.open))await click(drawer.locator('summary').first());
   await choose(label('Seed',panel),{label:'17'});
   const select=label('Molecule and pose',panel);
-  await byOption(select,/89380218/);
+  await until(()=>select.locator('option').filter({hasText:/89380218/}).count());
+  const options=await select.locator('option').filter({hasText:/89380218/})
+    .evaluateAll(rows=>rows.map(o=>({id:o.value,native:o.textContent.includes('Structure stage')})));
+  const picked=options.find(o=>o.native)||options[0];
+  await choose(select,picked.id);
+  const side=picked.native?test('native-viewer',panel):panel.locator('[data-viewer-side=left]');
   await wait(1000);
-  const canvas=panel.locator('canvas[data-state=ready]:visible').first();
+  const canvas=side.locator('canvas[data-state=ready]:visible').first();
   await canvas.waitFor({timeout:70000});await move(canvas);
   const box=await canvas.boundingBox();
   log('drag','Inspect registered coordinates');await page.mouse.down();
@@ -325,14 +350,16 @@ async function geometry(){
     await wait(30);
   }
   await page.mouse.up();await wait(650);
-  const r=await postUI(button('Save current 3D view to report gallery',panel).first(),'/report-figure','Save 3D view');
-  requireThat(r.id,'GALLERY_MISSING');
+  const r=await postUI(button('Save current 3D view to report gallery',side),'/poses/'+picked.id+'/report-figure','Save 3D view');
+  requireThat(r.id&&r.pose_id===picked.id,'GALLERY_MISSING');
+  state.snapshot=r.id;state.snapshot_pose=picked.id;save();
+  }
   await click(page.locator('#bp-tab-residues'),'Check 4.0 Å consensus');
   await test('seed-consensus').waitFor();
   const groups=await until(()=>observed.get('m3/consensus')?.groups);
   const initial=groups.filter(g=>g.construct_id===state.plans.primary.construct_id&&g.protocol==='D2');
   requireThat(initial.length===3&&initial.every(g=>g.references.length>=2&&g.n===5&&g.contact_n===5&&g.stereo_pass===5),'PRIMARY_CONSENSUS_REQUIRED');
-  state.snapshot=r.id;state.primary_consensus=initial;save();await wait(1300);
+  state.primary_consensus=initial;save();await wait(1300);
 }
 async function fishing(){
   if(state.targets)return;
@@ -344,17 +371,26 @@ async function fishing(){
     requireThat(h.identity_hash===state.parent,'QUERY_MISMATCH');state.handoff=h.id;save();
   }
   if(!state.fishing){
+    await choose(panel.getByLabel('Saved handoff'),state.handoff);
     await upload(panel.getByLabel('Returned original CSV'),'FISHING');
     await choose(panel.getByLabel('Return source'),'USER_SUPPLIED');
     await click(panel.getByRole('checkbox',{name:/I confirm this result/}),'Record user attribution');
-    await click(button('Register returned result',panel),'Register user-supplied file');
+    const receipt=await postUI(button('Register returned result',panel),'/'+state.handoff+'/returns','Register user-supplied file');
+    requireThat(receipt.handoff_id===state.handoff&&receipt.source_kind==='USER_SUPPLIED'&&
+      receipt.binding_status==='USER_DECLARED_QUERY'&&receipt.row_count===100&&
+      receipt.source_sha256==='59e918daabc280980a36f766ad4037e7356387a03c236c2bfe5e0dd5d6bea099','FISHING_SCOPE');
     const result=await until(()=>observed.get('fishing/handoffs/proteins')?.panel);
     requireThat(result.count===85&&result.pockets===100&&result.binding==='USER_DECLARED_QUERY'&&
       result.source_sha256==='59e918daabc280980a36f766ad4037e7356387a03c236c2bfe5e0dd5d6bea099','FISHING_EVIDENCE');
     state.fishing={count:result.count,pockets:result.pockets,sha256:result.source_sha256,binding:result.binding};save();
   }
-  await click(button('Annotate from public UniProt identifiers'),'Review annotated domain windows');
-  state.targets=await until(()=>{
+  const annotate=button('Annotate from public UniProt identifiers');
+  await click(annotate,'Review annotated domain windows');
+  let retried=false;
+  state.targets=await until(async()=>{
+    if(!retried&&await annotate.isEnabled()&&await test('fishing-proteins').getByRole('alert').count()){
+      retried=true;await click(annotate,'Retry missing public annotations');
+    }
     const list=observed.get('fishing/handoffs/proteins')?.panel?.proteins||[];
     const eligible=list.filter(p=>p.length>500&&p.advice&&p.advice.end-p.advice.start+1>=200&&
       p.advice.end-p.advice.start+1<=750&&p.features?.filter(f=>f.type==='Domain').length>=2);
@@ -362,7 +398,7 @@ async function fishing(){
     const others=eligible.filter(p=>p.accession!=='P29317').sort((a,b)=>a.rank-b.rank).slice(0,2);
     if(list.some(p=>p.rank<others[1].rank&&!p.length))return;
     return ['P29317',...others.map(x=>x.accession)];
-  },145000);
+  },245000);
   save();
   for(const acc of state.targets){await page.locator('[data-accession="'+acc+'"]').scrollIntoViewIfNeeded();await wait(750)}
 }
@@ -370,6 +406,7 @@ async function campaign(){
   if(state.campaign?.top8)return;
   await nav('syncraft');
   await choose(label('Selected parent'),state.parent);
+  await click(button('New generation'),'Review campaign controls');
   await choose(label('Optimization mode'),'CAMPAIGN');
   const p=test('campaign');await p.waitFor();
   if(!state.campaign){
@@ -383,9 +420,9 @@ async function campaign(){
     const r=observed.get('syncraft/campaigns/'+state.campaign.id)||observed.get('syncraft/campaigns')?.campaign;
     return r?.id===state.campaign.id&&r.status!=='RUNNING'&&r;
   },7200000));
-  requireThat(c.status==='COMPLETED'&&c.top8.length===8&&c.admet===c.geometry&&c.done===38&&
+  requireThat(c.status==='COMPLETED'&&c.unknown===0&&c.top8.length===8&&c.admet===c.geometry&&c.done===38&&
     c.frozen_msa_sha256===state.plans.primary.frozen_msa_sha256,'CAMPAIGN_QUALIFICATION');
-  for(const k of ['done','top8','valid','geometry','admet','charged_cny','arm_progress','unknown'])state.campaign[k]=c[k];
+  for(const k of ['done','top8','valid','geometry','admet','charged_cny','held_cny','arm_progress','unknown'])state.campaign[k]=c[k];
   state.campaign.unique=c.items.length;save();
   const image=p.locator('img[data-research-figure]').first();await click(image,'Inspect 2D design');
   await wait(1650);await page.keyboard.press('Escape');await wait(450);
@@ -415,17 +452,19 @@ async function reports(){
       state.reports[lang]={id:r.id,exports:r.exports,snapshot_sha256:r.snapshot_sha256};save();
     }
     const r=state.reports[lang];
-    const row=page.locator('[data-report-id="'+r.id+'"]');
+    const row=test('manuscript-library').locator('[data-report-id="'+r.id+'"]');
     await row.scrollIntoViewIfNeeded();
+    if(await row.getAttribute('aria-current')!=='true')await click(row.locator('.library-choice'),'Read report');
+    const article=page.locator('[data-testid="manuscript-reader"][data-report-id="'+r.id+'"]');
+    await article.waitFor();
     for(const ext of ['pdf','html','zip']){
       const [d]=await Promise.all([page.waitForEvent('download',{timeout:95000}),click(button(ext.toUpperCase(),row),lang+' · '+ext)]);
       const f=file(lang+'.'+ext);await d.saveAs(f);
       requireThat(hash.createHash('sha256').update(fs.readFileSync(f)).digest('hex')===r.exports[ext],'EXPORT_HASH_MISMATCH');
     }
-    const figs=page.locator('figure:visible');
+    const figs=article.locator('figure:visible');
     for(let i=0;i<Math.min(await figs.count(),8);i++){await figs.nth(i).scrollIntoViewIfNeeded();await wait(900)}
   }
-  state.complete=true;save();
 }
 async function main(){
   requireThat(!state.pending,'RECONCILE_PENDING_INTENT');
@@ -436,7 +475,7 @@ async function main(){
     for(const [title,done,fn] of [
       ['00   /   Two GPUs · Full D2',()=>state.deployment,deployment],
       ['01   /   P2Y14R · screening',()=>state.references['9J0I'],setup],
-      ['03   /   Five-seed consensus',()=>state.snapshot,async()=>{await approve('primary','Q15391');await geometry()}],
+      ['03   /   Five-seed consensus',()=>state.snapshot&&state.primary_consensus,async()=>{await approve('primary','Q15391');await geometry()}],
       ['04   /   Target hypotheses',()=>state.targets?.every(a=>state.plans[a]?.jobs),async()=>{
         await fishing();for(const a of state.targets)await approve(a,a)}],
       ['05   /   SynCraft · 38 slots',()=>state.plans.round2?.jobs,async()=>{
@@ -446,10 +485,12 @@ async function main(){
       if(done())continue;
       await startPart(title);
       try{await fn()}finally{await stopPart()}
+      if(fn===reports){state.complete=true;save()}
     }
   }finally{await browser.close()}
 }
 main().catch(e=>{
   console.log('Stopped · '+(/^[A-Z0-9_]+$/.test(e.message)?e.message:e.name==='TimeoutError'?'CONTROL_TIMEOUT':'UI_REVIEW_REQUIRED'));
+  console.log('operator lines',String(e.stack).split('\n').filter(l=>l.includes('full_loop_journey.cjs')).map(l=>l.match(/:(\d+):\d+/)?.[1]));
   process.exitCode=1;
 });

@@ -9,7 +9,7 @@ from uuid import UUID
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from pydantic import Field
 
-from . import cpu_admet, cpu_research as research, cpu_syncraft_generation as single
+from . import cny_ledger, cpu_admet, cpu_research as research, cpu_syncraft_generation as single
 from .cpu_molecule_library import catalog
 from .cpu_references import records
 from .cpu_storage import put_blob
@@ -158,6 +158,18 @@ def execute(db, rid, body, campaign, parent, send, sid):
         research.ticket(conn,rid,SUMMARY,digest(cid),final)
 
 
+def campaign_costs(steps,costs):
+    unresolved = {str(s["generation_id"]) for s in steps if s["status"]=="UNKNOWN" and s.get("generation_id")}
+    charged = holds = 0
+    for call in costs:
+        if call["state"] in cny_ledger.OPEN:
+            unresolved.add(str(call["run_or_generation_id"]))
+            holds += call["charged_micro_cny"]
+        elif call["state"] in ("ACCOUNTED","ACCOUNTED_UPPER"):
+            charged += call["charged_micro_cny"]
+    return charged, holds, len(unresolved)
+
+
 def view(conn,rid,campaign):
     cid = campaign["id"]
     def entries(kind):
@@ -167,14 +179,15 @@ def view(conn,rid,campaign):
     current = summary or next(iter(entries("CPU_SYNCRAFT_PROGRESS")), {})
     items = current.get("items",[])
     ids = [UUID(s["generation_id"]) for s in steps if s.get("generation_id")]
-    cost = conn.execute("""SELECT sum(charged_micro_cny) AS charged FROM cny_provider_call
-                  WHERE study_id=%s AND purpose='SYNCRAFT_AI_EDIT' AND run_or_generation_id=ANY(%s)""",(rid,ids)).fetchone()
+    costs = conn.execute("""SELECT run_or_generation_id, state, charged_micro_cny FROM cny_provider_call
+                  WHERE study_id=%s AND purpose='SYNCRAFT_AI_EDIT' AND run_or_generation_id=ANY(%s)""",(rid,ids)).fetchall()
+    charged, holds, unknown = campaign_costs(steps,costs)
     return {**{k:v for k,v in campaign.items() if k!="prior_keys"}, "items":items, "top8":current.get("top8",[]),
             "status":current.get("status","RUNNING"),"stage":current.get("stage"),"done":len(steps),
             "valid":sum(s["status"] in ("ACCEPTED","DUPLICATE") for s in steps),
             "arm_progress":dict(Counter(s["arm"] for s in steps)), "geometry":sum(r["qc"]["status"]=="PASS" for r in items),
-            "admet":sum(bool(r.get("admet")) for r in items),"charged_cny":float(cost["charged"] or 0)/1e6,
-            "unknown":sum(s["status"]=="UNKNOWN" for s in steps),"reason":current.get("reason"),
+            "admet":sum(bool(r.get("admet")) for r in items),"charged_cny":charged/1e6,"held_cny":holds/1e6,
+            "unknown":unknown,"reason":current.get("reason"),
             "qualification":"LOCAL_HEURISTIC_NOT_EXPERIMENTAL_ACTIVITY"}
 
 

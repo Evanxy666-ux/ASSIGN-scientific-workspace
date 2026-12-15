@@ -97,9 +97,13 @@ class LocalBoundary(BaseHTTPMiddleware):
                         if request.method == "POST":
                             allowed = allowed or bool(
                                 re.fullmatch(r"/api/v1/m3/cloud-profiles(?:/[0-9a-f-]{36}/"
-                                             r"(?:trust|reset-trust|probe|bootstrap|clear-credential))?", path)
+                                             r"(?:trust|reset-trust|probe|bootstrap|clear-credential|sync-d2-overlay))?", path)
                                 or re.fullmatch(r"/api/v1/researches/[0-9a-f-]{36}/cpu/m3/"
-                                                r"(?:plans(?:/[0-9a-f-]{36}/(?:approve|cancel|retry))?|windows|msa|constructs/full-length)", path)
+                                                r"(?:plans(?:/[0-9a-f-]{36}/(?:approve|cancel|retry))?|windows|msa|constructs/full-length|"
+                                                r"tools/(?:advise_construct_window|preflight_and_draft_d2_cloud_plan|"
+                                                r"recommend_syncraft_cloud_shortlist))", path)
+                                or re.fullmatch(r"/api/v1/researches/[0-9a-f-]{36}/cpu/"
+                                                r"(?:public-reference|fishing/handoffs/proteins/annotate|syncraft/campaigns)", path)
                             )
                         elif request.method == "DELETE":
                             allowed = allowed or bool(re.fullmatch(r"/api/v1/m3/cloud-profiles/[0-9a-f-]{36}", path))
