@@ -103,6 +103,7 @@ def protected_snapshot(directory, active):
     put(directory / "protection.json", {
         "database": backup, "formal_sha": active["sha"], "observed_at": now(),
         "quiescence_sha256": before["second_digest"], "stationary_workflow_fixtures": before.get("stationary_workflow_fixtures", []),
+        "stationary_declared_holds": before.get("stationary_declared_holds", []),
         "artifact_manifest_sha256": hash_file(directory / "artifact-manifest.json"),
     })
 

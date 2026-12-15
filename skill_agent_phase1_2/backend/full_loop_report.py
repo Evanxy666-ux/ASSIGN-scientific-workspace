@@ -45,8 +45,10 @@ def enhance(doc, sections, en):
                  ["UniProt",t("基因","Gene"),t("残基区间","Span"),"N",t("中位数","Median"),"Q25–Q75"],
                  [[w["accession"],w["gene_symbol"],f"{w['start']}–{w['end']}",g["n"],label(g["median_nm"]),
                    label(g["q25"])+"–"+label(g["q75"])] for w in windows for g in w["groups"]]))
+    recovery = t(f"其中 {campaign.get('supplemental')} 个为本地规则补位，原策略臂和拒绝记录保留。",
+                 f"Local rules filled {campaign.get('supplemental')} rejected slots. Original arm and rejection records were retained.") if campaign.get("supplemental") else ""
     append(5,t(f"在 {campaign.get('done','—')} 个改构槽位中，{campaign.get('geometry','—')} 个唯一新结构通过三维及立体化学检查，{campaign.get('admet','—')} 个完成本地 ADMET。初筛采用启发式排序。提名对象是待实验验证的计算与机制探针。",
-               f"Of {campaign.get('done','—')} proposals, {campaign.get('geometry','—')} unique new structures passed geometry and stereo checks. Local ADMET covered {campaign.get('admet','—')} products. Shortlisting was heuristic. Nominations are computational and mechanistic probes pending experimental validation."),[7])
+               f"Of {campaign.get('done','—')} proposals, {campaign.get('geometry','—')} unique new structures passed geometry and stereo checks. Local ADMET covered {campaign.get('admet','—')} products. Shortlisting was heuristic. Nominations are computational and mechanistic probes pending experimental validation.")+" "+recovery,[7])
 
 
 def figure(doc,n,locale):

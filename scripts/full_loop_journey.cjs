@@ -442,26 +442,49 @@ async function fishing(){
   for(const acc of state.targets){await page.locator('[data-accession="'+acc+'"]').scrollIntoViewIfNeeded();await wait(750)}
 }
 async function campaign(){
-  if(state.campaign?.top8)return;
+  if(state.campaign?.top8?.length===8)return;
   await nav('syncraft');
   await choose(label('Selected parent'),state.parent);
   await click(button('New generation'),'Review campaign controls');
   await choose(label('Optimization mode'),'CAMPAIGN');
   const p=test('campaign');await p.waitFor();
   if(!state.campaign){
+    requireThat(!state.local_recovery_proof,'NO_SECOND_CAMPAIGN');
     await fill(p.locator('[name=slots]'),'38');await wait(1350);
     intent('paid-campaign');
     const c=await postUI(button('Confirm charges and start campaign',p),'/syncraft/campaigns','Confirm 38 slots');
     requireThat(c.id&&c.total_slots===38&&c.identity_hash===state.parent,'CAMPAIGN_SCOPE');
     state.campaign={id:c.id};recorded();
   }
+  // This continuation has no provider request. Keep the previous charge and every open hold exact.
+  const prior=state.local_recovery_proof;
+  function sameLedger(r){
+    return prior&&prior.campaign_id===r.id&&prior.study_id===state.study_id&&prior.additional_calls===35&&
+      r.unknown===prior.unknown&&Math.round(r.charged_cny*1e6)===prior.accounted_micro_cny&&
+      Math.round(r.held_cny*1e6)===prior.held_micro_cny&&r.done===38&&r.total_slots===38&&
+      r.frozen_msa_sha256===state.plans.primary.frozen_msa_sha256&&r.identity_hash===state.parent;
+  }
+  const getCampaign=()=>observed.get('syncraft/campaigns/'+state.campaign.id)||observed.get('syncraft/campaigns')?.campaign;
+  if(prior){
+    const old=await until(getCampaign);
+    requireThat(sameLedger(old)&&old.id===state.campaign.id,'CAMPAIGN_LEDGER_DRIFT');
+    if(!old.local_recovery){
+      requireThat(old.status==='PARTIAL'&&old.can_recover&&!state.campaign.recovery_requested,'RECOVERY_REVIEW');
+      intent('local-recovery-'+old.id);
+      const resumed=await postUI(button('Fill rejected slots locally',p),'/syncraft/campaigns/local-recovery','Apply local rules · no model calls');
+      requireThat(sameLedger(resumed)&&resumed.local_recovery,'LOCAL_RECOVERY_NOT_OBSERVED');
+      state.campaign.recovery_requested=true;recorded();
+    }
+  }
   const c=await passive('campaign',()=>until(()=>{
-    const r=observed.get('syncraft/campaigns/'+state.campaign.id)||observed.get('syncraft/campaigns')?.campaign;
+    const r=getCampaign();
+    if(prior&&!r?.local_recovery)return;
     return r?.id===state.campaign.id&&r.status!=='RUNNING'&&r;
   },7200000));
-  requireThat(c.status==='COMPLETED'&&c.unknown===0&&c.top8.length===8&&c.admet===c.geometry&&c.done===38&&
+  const accounting=prior?(sameLedger(c)&&c.local_recovery==='COMPLETED'&&c.supplemental>0):c.unknown===0;
+  requireThat(c.status==='COMPLETED'&&accounting&&c.top8.length===8&&c.admet===c.geometry&&c.done===38&&
     c.frozen_msa_sha256===state.plans.primary.frozen_msa_sha256,'CAMPAIGN_QUALIFICATION');
-  for(const k of ['done','top8','valid','geometry','admet','charged_cny','held_cny','arm_progress','unknown'])state.campaign[k]=c[k];
+  for(const k of ['done','top8','valid','geometry','admet','charged_cny','held_cny','arm_progress','unknown','local_recovery','supplemental'])state.campaign[k]=c[k];
   state.campaign.unique=c.items.length;save();
   const image=p.locator('img[data-research-figure]').first();await click(image,'Inspect 2D design');
   await wait(1650);await page.keyboard.press('Escape');await wait(450);

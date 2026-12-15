@@ -2,6 +2,8 @@
 import hashlib
 import json
 import re
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import psycopg
@@ -43,6 +45,71 @@ def fixture_proof(row):
             "return_id": batch["id"], "source_sha256": raw, "record_sha256": digest([handoff, event, batch])}
 
 
+DECLARED_SOURCE = "59e918daabc280980a36f766ad4037e7356387a03c236c2bfe5e0dd5d6bea099"
+ARTIFACTS = Path("D:/ASSIGN/runtime/artifacts/cpu-artifacts")
+
+
+def verified_bytes(key):
+    if not isinstance(key,str) or not re.fullmatch("[a-f0-9]{64}",key):
+        raise ValueError("Missing artifact digest")
+    path = ARTIFACTS / key[:2] / key
+    if (path.resolve(strict=True)!=path or path.stat().st_size>1_000_000 or
+            any(p.is_symlink() or p.is_junction() for p in (ARTIFACTS,path.parent,path))):
+        raise ValueError("Unsafe artifact")
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest()!=key:
+        raise ValueError("Artifact drift")
+    return data
+
+
+def declared_proof(row):
+    """Prove quiescence of one offline import. Scientific HOLD and non-attestation remain in force."""
+    h, event, batch = row["handoff"],row["event"],row["batch"]
+    if not event or not batch or row["has_result"] or row["has_continuation"]:
+        return None
+    m, data, payload = h["manifest"],batch["metadata"],event["payload"]
+    key = digest([h["id"],DECLARED_SOURCE,None,"USER_SUPPLIED"])
+    if not (
+        h["state"]==event["state"]=="HOLD" and h["version"]==event["version"]==2
+        and h["id"]==event["handoff_id"]==m.get("handoff_id")==data.get("handoff_id")
+        and h["research_id"]==m.get("research_id")==batch["research_id"]
+        and h["hold_reasons"]==[] and h["qualification"] is None and h["continuation"] is None
+        and m.get("contract")=="LOCAL_CPU_FISHING_HANDOFF_V1" and m.get("external_submission")=="NOT_VERIFIED"
+        and m.get("version_id")==data.get("version_id") and digest(m)==h["manifest_sha256"]
+        and event["kind"]=="CPU_FISHING_FILE_IMPORTED" and batch["kind"]=="CPU_FISHING_RETURN"
+        and batch["status"]=="REGISTERED" and batch["id"]==payload.get("return_id")==data.get("id")
+        and payload.get("source_kind")==data.get("source_kind")=="USER_SUPPLIED"
+        and payload.get("binding_status")==data.get("binding_status")=="USER_DECLARED_QUERY"
+        and data.get("provenance")=="REPLAYED" and data.get("scientific_status")=="TARGET_HYPOTHESES_ONLY"
+        and data.get("issues")==["NO_PROVIDER_QUERY_ATTESTATION"] and data.get("provider_attestation")=="NOT_VERIFIED"
+        and data.get("receipt_sha256") is None and data.get("source_sha256")==DECLARED_SOURCE
+        and data.get("row_count")==100 and batch["content_sha256"]==digest([key,"USER_DECLARED_QUERY"])
+    ):
+        return None
+    try:
+        if json.loads(verified_bytes(h["manifest_sha256"]))!=m or not verified_bytes(m["sdf_sha256"]):
+            return None
+        raw = verified_bytes(DECLARED_SOURCE)
+        checkout = str(Path(__file__).resolve().parents[1])
+        sys.path.insert(0,checkout)
+        try:
+            from skill_agent_phase1_2.scientific.fishing_importer import parse_discovery_csv
+        finally:
+            sys.path.remove(checkout)
+        source = parse_discovery_csv(raw)["records"]
+        if len(source)!=100 or len({r["target_accession_hint"] for r in source})!=85:
+            return None
+        expected = [{k:r[k] for k in ("source_ordinal","model_pocket_identifier","score","target_accession_hint",
+                    "accession_status")} | {"source_rank": r["raw_record"].get("rank")} for r in source]
+        if data.get("records")!=expected:
+            return None
+    except (OSError,KeyError,TypeError,ValueError):
+        return None
+    return {"handoff_id":h["id"],"research_id":h["research_id"],"version":h["version"],
+            "return_id":batch["id"],"source_sha256":DECLARED_SOURCE,"record_sha256":digest([h,event,batch]),
+            "binding_status":"USER_DECLARED_QUERY","state":"HOLD"}
+
+
 def fixture_watermark(conn):
     rows = conn.execute("""
         SELECT to_jsonb(h) AS handoff, to_jsonb(e) AS event, to_jsonb(b) AS batch,
@@ -55,7 +122,7 @@ def fixture_watermark(conn):
     """)
     proofs = []
     for row in rows:
-        proof = fixture_proof(row)
+        proof = fixture_proof(row) or declared_proof(row)
         if proof is None:
             return None
         proofs.append(proof)
@@ -87,7 +154,8 @@ def snapshot(observer, connection_factory=formal_connection):
     watermark = digest([original["second_digest"], before])
     return {**original, "status": "PASS", "blocking": [], "legacy_blocking": original["blocking"],
             "legacy_digest": original["second_digest"], "first_digest": watermark, "second_digest": watermark,
-            "stationary_workflow_fixtures": before}
+            "stationary_workflow_fixtures": [x for x in before if not x.get("binding_status")],
+            "stationary_declared_holds": [x for x in before if x.get("binding_status")=="USER_DECLARED_QUERY"]}
 
 
 def for_release(observer):

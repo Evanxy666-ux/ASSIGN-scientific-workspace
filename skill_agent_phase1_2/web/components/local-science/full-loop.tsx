@@ -34,8 +34,8 @@ export function SeedConsensus({base,en}:{base:string;en:boolean}){
   </section>
 }
 
-type Product={id:string;name:string;arm:string;score?:number;admet?:Record<string,number>;qc:{status:string;qed?:number;sa?:number;pains?:boolean}};
-type Campaign={id:string;identity_hash:string;total_slots:number;status:string;done:number;valid:number;items:Product[];
+type Product={origin?:string;id:string;name:string;arm:string;score?:number;admet?:Record<string,number>;qc:{status:string;qed?:number;sa?:number;pains?:boolean}};
+type Campaign={can_recover?:boolean;local_recovery?:string;reason?:string;supplemental?:number;id:string;identity_hash:string;total_slots:number;status:string;done:number;valid:number;items:Product[];
   geometry:number;admet:number;top8:string[];charged_cny:number;held_cny:number;unknown:number;arm_progress:Record<string,number>;stage?:string};
 export function CampaignPanel({base,version,parent,t}:{base:string;version:string;parent:string;t:Translate}){
   const path=base+'/syncraft/campaigns';
@@ -71,6 +71,16 @@ export function CampaignPanel({base,version,parent,t}:{base:string;version:strin
     {r&&<><div className={css.metrics} data-status={r.status}>
       {[t('尝试','Attempts'),t('合法','Valid'),t('唯一新结构','Novel'),'3D / Stereo','ADMET','Top 8'].map((label,i)=><div key={label}><small>{label}</small><strong>{[r.done+'/'+r.total_slots,r.valid,r.items.length,r.geometry,r.admet,r.top8.length][i]}</strong></div>)}
     </div><progress max={r.total_slots} value={r.done}/><p>{r.stage||r.status} · ¥{r.charged_cny.toFixed(4)} · {t('待核账','Unsettled')} {r.unknown} (¥{r.held_cny.toFixed(4)})</p>
+    {r.can_recover&&<div className="actions">
+      <button type="button" className="primary" disabled={busy} onClick={()=>{
+        setBusy(true);fail('');
+        void post<Campaign>(path+'/local-recovery',{campaign_id:r.id},crypto.randomUUID())
+          .then(setCampaign).catch(e=>fail(explain(e,en))).finally(()=>setBusy(false))
+      }}>{t('仅用本地规则补位','Fill rejected slots locally')}</button>
+      <span>{t('只补已结算且明确拒绝的槽位。保留原记录，待核账项不重发，不产生模型费用。','Only accounted rejections qualify. Unsettled calls stay on hold. No new model charges.')}</span>
+    </div>}
+    {r.local_recovery==='FAILED'&&<p role="alert">{t('本地补位未完成，请复核。','Local recovery needs review.')} {r.reason}</p>}
+    {!!r.supplemental&&<p>{t('其中本地规则补位','Local rule replacements')} · {r.supplemental} · {t('保留原策略臂记录','Original arm receipts retained')}</p>}
     <div className="actions">{['A · k2','B · k5','C · Explore','D · Simplify'].map(a=><span key={a}>{a} · {Object.entries(r.arm_progress).find(([k])=>k.startsWith('ARM_'+a[0]))?.[1]??0}</span>)}</div>
     <p>{t('本地初筛启发式排序，非实验活性证明。','Local heuristic ranking only. Experimental validation is required.')}</p>
     {r.top8.length===8&&<Link className="primary" href={'/research-agent?study='+encodeURIComponent(base.split('/')[2])+'&shortlist=1'}>{t('带入优选 Top 8 前往第 ②/⑤ 步创建 5-Seed Full D2 云端方案','Draft a five-seed Full D2 plan with the top eight')}</Link>}
@@ -81,7 +91,7 @@ export function CampaignPanel({base,version,parent,t}:{base:string;version:strin
     <label><input type="checkbox" checked={tested} onChange={e=>onlyTested(e.target.checked)}/>ADMET ✓</label></div>
     <div className="table-wrap"><table><thead><tr>{['2D',t('衍生物','Product'),'Arm','3D','QED','SA','PAINS','hERG','HIA','Top 8'].map(k=><th key={k}>{k}</th>)}</tr></thead>
     <tbody>{items?.map(p=><tr key={p.id}><td>{images[p.id]&&<img data-research-figure alt={p.name} width="96" height="68" src={'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(images[p.id])}/>}</td>
-    <th>{p.name}</th><td>{p.arm.slice(4,5)}</td><td>{p.qc.status}</td><td>{number(p.qc.qed)}</td><td>{number(p.qc.sa)}</td>
+    <th>{p.name}</th><td>{p.arm.slice(4,5)}{p.origin==='LOCAL_RULE'?' · RULE':''}</td><td>{p.qc.status}</td><td>{number(p.qc.qed)}</td><td>{number(p.qc.sa)}</td>
     <td>{p.qc.pains==null?'—':p.qc.pains?'!':'−'}</td><td>{number(p.admet?.hERG)}</td><td>{number(p.admet?.HIA_Hou)}</td><td>{r.top8.indexOf(p.id)+1||'—'}</td></tr>)}</tbody></table></div></>}
   </section>
 }

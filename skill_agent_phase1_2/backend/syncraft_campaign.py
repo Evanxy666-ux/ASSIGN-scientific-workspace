@@ -61,8 +61,8 @@ def shortlist(items):
     return [r["id"] for r in chosen[:8]]
 
 
-def fallback(conn, rid, body, parent, site):
-    receipt = research.chemistry(dict(op="edit", smiles=parent["smiles"], origin="RULE",
+def fallback(conn, rid, body, parent, site, receipt=None):
+    receipt = receipt or research.chemistry(dict(op="edit", smiles=parent["smiles"], origin="RULE",
                                       rule=site["rule"], atom_index=site["atom_index"]))
     if receipt["parent_identity_hash"] != body.identity_hash:
         raise ValueError("PARENT_DRIFT")
@@ -170,6 +170,103 @@ def campaign_costs(steps,costs):
     return charged, holds, len(unresolved)
 
 
+RULE_START = "CPU_SYNCRAFT_LOCAL_START"
+RULE_FINISH = "CPU_SYNCRAFT_LOCAL_RESULT"
+
+
+class LocalRecovery(StrictModel):
+    campaign_id: UUID
+
+
+def rejected_slots(steps, costs):
+    """Only billed, rejected proposals can be replaced. Never reuse an unresolved slot."""
+    states = {str(c["run_or_generation_id"]): c["state"] for c in costs}
+    return sorted((s for s in steps if s["status"] == "REJECTED" and
+                   states.get(str(s.get("generation_id"))) == "ACCOUNTED"),
+                  key=lambda s: (not s["arm"].startswith("ARM_D_"), s["slot"]))
+
+
+def local_candidates(conn, rid, campaign, items, rejected):
+    body = Campaign(**{k: campaign[k] for k in Campaign.model_fields})
+    parent = research.current_candidate(conn, rid, body)
+    known = set(campaign["prior_keys"]) | {m["full_inchikey"] for m in catalog(conn, rid).values()}
+    sites = parent.get("edit_sites") or research.chemistry(
+        {"op":"profiles","smiles":[parent["smiles"]]})["profiles"][parent["smiles"]]["edit_sites"]
+    supplements = []
+    for site in sites:
+        if len(supplements) >= min(20, len(rejected)):
+            break
+        try:
+            edit = research.chemistry(dict(op="edit", smiles=parent["smiles"], origin="RULE",
+                                            rule=site["rule"], atom_index=site["atom_index"]))
+        except (HTTPException, ValueError):
+            continue
+        key = edit["child"]["identity"]["full_inchikey"]
+        if key in known:
+            continue
+        slot = rejected[len(supplements)]
+        result = fallback(conn, rid, body, parent, site, edit)
+        if result["status"] != "ACCEPTED":
+            raise ValueError("DERIVATIVE_COLLISION")
+        known.add(key)
+        supplements.append(dict(id=result["derivative_id"], full_inchikey=key, slot=slot["slot"],
+                                original_arm=slot["arm"], original_step=slot["id"], origin="LOCAL_RULE",
+                                rule=site["rule"], atom_index=site["atom_index"], arm="ARM_D_SIMPLIFICATION_AND_RULES"))
+    molecules = catalog(conn, rid)
+    for item in supplements:
+        row = molecules[item["id"]]
+        if (row["role"] != "DERIVATIVE" or row.get("version_id") != campaign["version_id"] or
+                row.get("parent_identity_hash") != body.identity_hash or row["full_inchikey"] != item["full_inchikey"]):
+            raise ValueError("LOCAL_RULE_LINEAGE_DRIFT")
+        item.update(name=row["name"], identity_hash=row["identity_hash"])
+    for start in range(0,len(supplements),6):
+        batch = supplements[start:start+6]
+        checks = research.chemistry({"op":"campaign_quality",
+            "items":{i["full_inchikey"]:molecules[i["id"]]["smiles"] for i in batch}})["results"]
+        for item in batch:
+            qc = checks[item["full_inchikey"]]
+            if "sdf" in qc:
+                qc["sdf_sha256"] = put_blob(qc.pop("sdf").encode())
+            item["qc"] = qc
+    items.extend(supplements)
+    qualified = {r["identity_hash"]:r for r in items if r["qc"]["status"]=="PASS"}
+    if len(qualified)<8 or len(qualified)!=sum(r["qc"]["status"]=="PASS" for r in items):
+        raise ValueError("INSUFFICIENT_UNIQUE_GEOMETRY")
+    for start in range(0,len(qualified),20):
+        selected = list(qualified)[start:start+20]
+        docs = cpu_admet.predict_batch(conn,rid,cpu_admet.BatchPrediction(
+            version_id=body.version_id,identity_hashes=selected,include_derivatives=True))["results"]
+        if {d["identity_hash"] for d in docs}!=set(selected):
+            raise ValueError("BATCH_INCOMPLETE")
+        for doc in docs:
+            row = qualified[doc["identity_hash"]]
+            if row.get("admet_sha256",doc["source_sha256"])!=doc["source_sha256"]:
+                raise ValueError("ADMET_SOURCE_DRIFT")
+            row["admet"] = {e["endpoint_id"]:e.get("value") for e in doc["endpoints"]}
+            row["admet_sha256"] = doc["source_sha256"]
+    chosen = shortlist(items)
+    if len(set(chosen))!=8 or any(len(row["admet"])!=41 or not row["qc"].get("sdf_sha256") for row in qualified.values()):
+        raise ValueError("INCOMPLETE_LOCAL_SHORTLIST")
+    return dict(items=items, top8=chosen, supplemental=len(supplements), status="COMPLETED")
+
+
+def recover_local(db, rid, campaign, claim):
+    cid = campaign["id"]
+    with db.transaction() as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",(f"{rid}/rules/{cid}",))
+        if any(x["campaign_id"]==cid for x in records(conn,rid,RULE_FINISH)):
+            return
+        try:
+            with conn.transaction():
+                summary = next(s for s in records(conn,rid,SUMMARY) if s["id"]==claim["summary_id"] and s["campaign_id"]==cid)
+                result = local_candidates(conn,rid,campaign,summary["items"],claim["rejected"])
+        except Exception as exc:
+            # No partial set is published. The original summary and the provider fence never change.
+            reason = str(exc) if isinstance(exc,ValueError) and re.fullmatch("[A-Z_]{4,64}",str(exc)) else "LOCAL_REVIEW_REQUIRED"
+            result = dict(status="FAILED",reason=reason)
+        research.ticket(conn,rid,RULE_FINISH,digest(cid),dict(result,campaign_id=cid,claim_id=claim["id"]))
+
+
 def view(conn,rid,campaign):
     cid = campaign["id"]
     def entries(kind):
@@ -177,6 +274,14 @@ def view(conn,rid,campaign):
     steps = entries(STEP)
     summary = next(iter(entries(SUMMARY)),None)
     current = summary or next(iter(entries("CPU_SYNCRAFT_PROGRESS")), {})
+    claim = next(iter(entries(RULE_START)),None)
+    recovered = next(iter(entries(RULE_FINISH)),None)
+    if claim and not recovered:
+        current = {**current,"status":"RUNNING","stage":"LOCAL_RULE_QC_ADMET"}
+    elif recovered and recovered["status"]=="COMPLETED":
+        current = recovered
+    elif recovered:
+        current = {**current,"reason":recovered["reason"]}
     items = current.get("items",[])
     ids = [UUID(s["generation_id"]) for s in steps if s.get("generation_id")]
     costs = conn.execute("""SELECT run_or_generation_id, state, charged_micro_cny FROM cny_provider_call
@@ -184,7 +289,11 @@ def view(conn,rid,campaign):
     charged, holds, unknown = campaign_costs(steps,costs)
     return {**{k:v for k,v in campaign.items() if k!="prior_keys"}, "items":items, "top8":current.get("top8",[]),
             "status":current.get("status","RUNNING"),"stage":current.get("stage"),"done":len(steps),
-            "valid":sum(s["status"] in ("ACCEPTED","DUPLICATE") for s in steps),
+            "local_recovery":(recovered["status"] if recovered else "RUNNING") if claim else None,
+            "can_recover":bool(not claim and summary and summary["status"]=="PARTIAL" and
+                               len(steps)==campaign["total_slots"] and len(current["top8"])<8 and rejected_slots(steps,costs)),
+            "supplemental":current.get("supplemental",0),
+            "valid":sum(s["status"] in ("ACCEPTED","DUPLICATE") for s in steps)+current.get("supplemental",0),
             "arm_progress":dict(Counter(s["arm"] for s in steps)), "geometry":sum(r["qc"]["status"]=="PASS" for r in items),
             "admet":sum(bool(r.get("admet")) for r in items),"charged_cny":charged/1e6,"held_cny":holds/1e6,
             "unknown":unknown,"reason":current.get("reason"),
@@ -234,6 +343,30 @@ def router(db,vault,send):
         with db.transaction() as conn:
             research.research_management.lookup(conn,rid)
             return {"campaign":latest(conn,rid)}
+
+    @api.post("/local-recovery")
+    def recover(rid: UUID, body: LocalRecovery, tasks: BackgroundTasks):
+        with db.transaction() as conn:
+            campaign = research.owned(conn,rid,body.campaign_id,CAMPAIGN)
+            cid = campaign["id"]
+            current = view(conn,rid,campaign)
+            if current["local_recovery"]:
+                return current
+            if not current["can_recover"]:
+                raise HTTPException(409,"NO_REJECTED_SLOTS_TO_RECOVER")
+            summary = next(s for s in records(conn,rid,SUMMARY) if s["campaign_id"]==cid)
+            steps = [s for s in records(conn,rid,STEP) if s["campaign_id"]==cid]
+            costs = conn.execute("""SELECT run_or_generation_id,state FROM cny_provider_call
+                         WHERE study_id=%s AND purpose='SYNCRAFT_AI_EDIT' AND run_or_generation_id=ANY(%s)""",
+                         (rid,[UUID(s["generation_id"]) for s in steps if s.get("generation_id")])).fetchall()
+            allowed = rejected_slots(steps,costs)
+            if not allowed or len({s["slot"] for s in steps})!=campaign["total_slots"]:
+                raise HTTPException(409,"RECOVERY_SCOPE_MISMATCH")
+            claim, new = research.ticket(conn,rid,RULE_START,digest(cid),
+                dict(campaign_id=cid,summary_id=summary["id"],rejected=allowed))
+            if new:
+                tasks.add_task(recover_local,db,rid,campaign,claim)
+            return view(conn,rid,campaign)
 
     @api.get("/{cid}")
     def detail(rid: UUID, cid: UUID):

@@ -248,3 +248,55 @@ assert AllChem.Descriptors is other
 """
     subprocess.run([worker, "-B", "-c", checks], cwd=Path(__file__).resolve().parents[2],
                    check=True, timeout=30)
+
+
+def test_local_recovery_only_uses_final_rejections():
+    steps = [dict(id=str(i),slot=i,generation_id=str(i),status=status,arm=arm)
+             for i,(status,arm) in enumerate([("REJECTED","ARM_C"),("REJECTED","ARM_D_SIMPLIFICATION_AND_RULES"),
+                ("ACCEPTED","ARM_B"),("REJECTED","ARM_C"),("FAILED","ARM_D"),("DUPLICATE","ARM_D")])]
+    costs = [dict(run_or_generation_id=str(i),state="UNKNOWN" if i==3 else "ACCOUNTED",
+                  charged_micro_cny=100) for i in range(len(steps))]
+    before = json.dumps([steps,costs])
+    assert [x["slot"] for x in campaign.rejected_slots(steps,costs)]==[1,0]
+    assert campaign.campaign_costs(steps,costs)==(500,100,1)
+    assert json.dumps([steps,costs])==before
+
+
+def test_local_recovery_deduplicates_and_scores_only_complete_admet(monkeypatch):
+    cid,version=str(uuid4()),str(uuid4())
+    parent="a"*64
+    camp=dict(id=cid,version_id=version,prior_keys=["old"],identity_hash=parent,total_slots=38,
+              anchor_residues=[1],objective="local")
+    sites=[dict(rule="RULE",atom_index=i) for i in range(10)]
+    molecules={}
+    def worker(req):
+        if req["op"]=="edit":
+            i=req["atom_index"]
+            key="old" if i==0 else str(max(i,2))
+            return dict(child=dict(identity=dict(full_inchikey=key)))
+        assert req["op"]=="campaign_quality"
+        return dict(results={k:dict(status="PASS",sdf=k,qed=0.4,sa=2,pains=False) for k in req["items"]})
+    def register(conn,rid,body,source,site,edit):
+        k=edit["child"]["identity"]["full_inchikey"]
+        assert k not in molecules and k!="old"
+        molecules[k]=dict(id=k,role="DERIVATIVE",version_id=version,name="local"+k,
+            identity_hash=k*64,full_inchikey=k,parent_identity_hash=parent,smiles="C")
+        return dict(status="ACCEPTED",derivative_id=k)
+    def batch(conn,rid,body):
+        assert body.include_derivatives and len(body.identity_hashes)==8
+        ids=["HIA_Hou","hERG","DILI","CYP3A4_Veith"]+[str(i) for i in range(37)]
+        return dict(results=[dict(identity_hash=k,source_sha256="b"*64,
+            endpoints=[dict(endpoint_id=name,value=0.4) for name in ids]) for k in body.identity_hashes])
+    monkeypatch.setattr(campaign.research,"current_candidate",lambda *args:dict(smiles="C",edit_sites=sites))
+    monkeypatch.setattr(campaign.research,"chemistry",worker)
+    monkeypatch.setattr(campaign,"catalog",lambda *a:molecules)
+    monkeypatch.setattr(campaign,"fallback",register)
+    monkeypatch.setattr(campaign,"put_blob",lambda data:sha256(data).hexdigest())
+    monkeypatch.setattr(campaign.cpu_admet,"predict_batch",batch)
+    eligible=[dict(slot=i,arm="ARM_C",id=str(i)) for i in range(8)]
+    result=campaign.local_candidates(None,None,camp,[],eligible)
+    assert len(set(result["top8"]))==result["supplemental"]==8
+    assert all(len(x["admet"])==41 and x["origin"]=="LOCAL_RULE" for x in result["items"])
+    molecules.clear()
+    with pytest.raises(ValueError,match="INSUFFICIENT_UNIQUE_GEOMETRY"):
+        campaign.local_candidates(None,None,camp,[],eligible[:-1])

@@ -76,7 +76,7 @@ def test_full_loop_exact_writes_reach_grant_only_on_unified_m3(monkeypatch):
     rid = "00000000-0000-4000-8000-000000000001"
     cpu = f"/api/v1/researches/{rid}/cpu/"
     cloud = f"/api/v1/m3/cloud-profiles/{rid}/sync-d2-overlay"
-    resources = ["public-reference", "fishing/handoffs/proteins/annotate", "syncraft/campaigns",
+    resources = ["public-reference", "fishing/handoffs/proteins/annotate", "syncraft/campaigns", "syncraft/campaigns/local-recovery",
                  "m3/tools/advise_construct_window", "m3/tools/preflight_and_draft_d2_cloud_plan",
                  "m3/tools/recommend_syncraft_cloud_shortlist"]
     allowed = [cloud] + [cpu + name for name in resources]

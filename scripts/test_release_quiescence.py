@@ -67,3 +67,36 @@ def test_fixture_polling_still_rejects_other_work_and_changed_watermarks(monkeyp
     assert run(monkeypatch, proof, [{"version": 3}])["status"] == "HOLD"
     assert run(monkeypatch, None, None)["status"] == "HOLD"
     assert run(monkeypatch, [], [], status="PASS", blocking=[])["second_digest"] == "old"
+
+
+def test_declared_offline_csv_requires_exact_source_and_is_still_held(tmp_path,monkeypatch):
+    import hashlib,json
+    def put(b):
+        key=hashlib.sha256(b).hexdigest()
+        (tmp_path/key[:2]).mkdir(exist_ok=True)
+        (tmp_path/key[:2]/key).write_bytes(b)
+        return key
+    raw=("pdb ID,score\n"+"".join(f"AF-A{i%85}-F1-x,1\n" for i in range(100))).encode()
+    key=put(raw)
+    monkeypatch.setattr(guard,"ARTIFACTS",tmp_path)
+    monkeypatch.setattr(guard,"DECLARED_SOURCE",key)
+    row=sample()
+    h,e,b=row["handoff"],row["event"],row["batch"]
+    h["manifest"]["sdf_sha256"]=put(b"test structure")
+    h["manifest_sha256"]=put(json.dumps(h["manifest"],sort_keys=True,separators=(",",":")).encode())
+    e["payload"].update(source_kind="USER_SUPPLIED",binding_status="USER_DECLARED_QUERY")
+    meta=b["metadata"]
+    meta.update(source_sha256=key,source_kind="USER_SUPPLIED",binding_status="USER_DECLARED_QUERY",provenance="REPLAYED",
+                issues=["NO_PROVIDER_QUERY_ATTESTATION"],scientific_status="TARGET_HYPOTHESES_ONLY",row_count=100,
+                records=[dict(source_ordinal=i+1,model_pocket_identifier=f"AF-A{i%85}-F1-x",score=1.0,
+                    target_accession_hint=f"A{i%85}",accession_status="UNVERIFIED_HINT",source_rank=None) for i in range(100)])
+    b["content_sha256"]=guard.digest([guard.digest(["handoff",key,None,"USER_SUPPLIED"]),"USER_DECLARED_QUERY"])
+    assert guard.fixture_proof(row) is None
+    assert guard.declared_proof(row)["state"]==h["state"]=="HOLD"
+    for obj,k,v in [(row,"has_continuation",True),(meta,"issues",[]),(row,"has_result",True),(meta,"row_count",99),
+                    (meta["records"][0],"score",2.0),(meta,"provider_attestation","VERIFIED"),(h,"version",3)]:
+        old=obj[k];obj[k]=v
+        assert guard.declared_proof(row) is None
+        obj[k]=old
+    (tmp_path/key[:2]/key).write_bytes(b"drift")
+    assert guard.declared_proof(row) is None
