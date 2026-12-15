@@ -19,6 +19,18 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def ensure_weight_descriptor():
+    """Resolve the legacy Boltz 2.2.1 lookup in this isolated child only."""
+    from rdkit import Chem
+    from rdkit.Chem import AllChem, Descriptors
+
+    if not hasattr(AllChem, "Descriptors"):
+        AllChem.Descriptors = Descriptors
+    weight = getattr(AllChem.Descriptors, "MolWt", None)
+    require(callable(weight) and weight is Descriptors.MolWt and
+            46.06 < weight(Chem.MolFromSmiles("CCO")) < 46.08, "DESCRIPTOR_MISMATCH")
+
+
 def materialize(source, dest, pins):
     require(source.is_absolute() and source.resolve() == source, "OVERLAY_PATH_INVALID")
     require(importlib.metadata.version("boltz") == "2.2.1", "VERSION_DRIFT")
@@ -42,6 +54,7 @@ def materialize(source, dest, pins):
         path = package / relative
         matches = [a["sha256"] for a in baseline["assets"] if a["path"] == str(path)]
         require(matches == [sha(path)], "HOOK_SOURCE_DRIFT")
+    ensure_weight_descriptor()
     # Import only the clean copy, never arbitrary sibling modules on the host.
     sys.path.insert(0, str(overlay))
     import featurizer_d2_hook as hook

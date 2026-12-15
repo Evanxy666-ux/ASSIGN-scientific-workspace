@@ -271,6 +271,39 @@ async function evidence(record){
   },86400000));
   record.jobs=jobs;save();await wait(1150);
 }
+async function retryParserFailures(record,proof){
+  const plan=await until(()=>observed.get(planKey(record.id)));
+  const scope=plan.approved_scope_json;
+  const jobs=plan.jobs.filter(j=>j.job_kind==='PREDICTION');
+  const frozen=plan.jobs.filter(j=>j.job_kind==='MSA_FREEZE');
+  const attempts=new Map(proof.failed.map(j=>[j.id,j]));
+  const cells=new Set(jobs.map(j=>JSON.stringify([j.molecule_id,j.seed])));
+  requireThat(!record.retried&&record.count===15&&!record.registered&&Object.keys(state.plans).length===1&&
+    proof.all_pre_inference===true&&proof.reason==='RDKIT_ALLCHEM_DESCRIPTORS_MISSING'&&
+    proof.plan_id===plan.id&&plan.id===record.id&&proof.plan_sha256===plan.plan_sha256&&
+    plan.plan_sha256===record.plan_sha256&&plan.study_id===state.study_id&&plan.protocol==='D2'&&
+    scope.target_accession==='Q15391'&&scope.construct_id===record.construct_id&&scope.gpu_task_cap===15&&
+    scope.seeds.join()==='17,29,43,53,71'&&scope.gpu_count===2&&scope.d2_overlay?.verified_files===9&&
+    state.deployment?.status==='D2_READY'&&state.deployment.idle&&plan.approved_at&&
+    plan.status==='PARTIAL'&&!plan.cancel_requested_at&&plan.frozen_msa_sha256===proof.frozen_msa_sha256&&
+    /^[a-f0-9]{64}$/.test(plan.frozen_msa_sha256)&&plan.jobs.length===16&&frozen.length===1&&
+    frozen[0].status==='COMPLETED'&&cells.size===15&&attempts.size===15&&jobs.every(j=>{
+      const a=attempts.get(j.id);
+      return a&&a.attempt_id===j.attempt_id&&a.molecule_id===j.molecule_id&&a.seed===String(j.seed)&&
+        scope.seeds.includes(j.seed)&&Object.hasOwn(scope.molecules,j.molecule_id)&&
+        a.package_sha256===j.package_sha256&&j.status==='FAILED'&&j.error_code==='M3_REMOTE_PROCESS_FAILED'&&
+        !j.imported_prediction_run_id&&!j.result_bundle_sha256;
+    }),'UNSAFE_PARSER_RETRY');
+  intent('retry-'+plan.id);
+  const r=await postUI(button('Retry failed jobs'),'/plans/'+plan.id+'/retry','Retry failed input parsing · same scope');
+  requireThat(r.id===plan.id&&r.plan_sha256===record.plan_sha256&&r.status==='RUNNING'&&
+    r.frozen_msa_sha256===plan.frozen_msa_sha256,'RETRY_NOT_OBSERVED');
+  record.retried={at:r.approved_at,prior:proof};delete state.parser_retry;recorded();
+  await until(()=>{
+    const next=observed.get(planKey(record.id));
+    return next?.jobs.filter(j=>attempts.has(j.id)&&j.attempt_id!==attempts.get(j.id).attempt_id).length===15;
+  });
+}
 async function approve(key,accession,second=false){
   const off=accession!=='Q15391', count=off?3:second?40:15;
   if(state.plans[key]?.jobs)return;
@@ -278,6 +311,7 @@ async function approve(key,accession,second=false){
   if(state.plans[key]){
     const id=state.plans[key].id;
     await choose(page.getByLabel(/Saved plans/),id);
+    if(key==='primary'&&state.parser_retry)await retryParserFailures(state.plans[key],state.parser_retry);
     return evidence(state.plans[key]);
   }
   const panel=test('d2-assistant');

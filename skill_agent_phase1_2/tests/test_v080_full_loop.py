@@ -221,3 +221,30 @@ reject(descriptor("CCOP(=S)(O)OCCC"),"CCD_STEREO_UNRESOLVED")
 reject(dict(d,full_inchikey="bad"),"CCD_AUTHORITY_KEY_CONFLICT")
 """
     subprocess.run([worker,"-B","-c",checks],cwd=Path(__file__).resolve().parents[2],check=True,timeout=30)
+
+
+def test_weight_descriptor_compatibility_is_process_local():
+    import os, subprocess, sys
+    from pathlib import Path
+    worker = os.environ.get("ASSIGN_RDKIT_PYTHON", sys.executable)
+    checks = """
+from types import SimpleNamespace
+from rdkit.Chem import AllChem, Descriptors
+from skill_agent_phase1_2.scientific.m3_d2_runtime import ensure_weight_descriptor
+if hasattr(AllChem, "Descriptors"):
+    del AllChem.Descriptors
+ensure_weight_descriptor()
+ensure_weight_descriptor()
+assert AllChem.Descriptors is Descriptors
+other = SimpleNamespace(MolWt=lambda _: 46.07)
+AllChem.Descriptors = other
+try:
+    ensure_weight_descriptor()
+except ValueError as exc:
+    assert str(exc) == "M3_D2_DESCRIPTOR_MISMATCH"
+else:
+    raise AssertionError("conflicting descriptor was accepted")
+assert AllChem.Descriptors is other
+"""
+    subprocess.run([worker, "-B", "-c", checks], cwd=Path(__file__).resolve().parents[2],
+                   check=True, timeout=30)

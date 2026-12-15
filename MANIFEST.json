@@ -360,8 +360,8 @@
     },
     {
       "path": "scripts/full_loop_journey.cjs",
-      "bytes": 31089,
-      "sha256": "d71a48a9cbd60ea27c9d628d2fdbbf2a9ad0037afb008d445be0b0b570615537"
+      "bytes": 33588,
+      "sha256": "1656fb8c71f7773f909903e43a68c76309d92300e9e9424383517b02c746dc9c"
     },
     {
       "path": "scripts/import-reviewed-contact-method.py",
@@ -2235,8 +2235,8 @@
     },
     {
       "path": "skill_agent_phase1_2/scientific/m3_d2_runtime.py",
-      "bytes": 10503,
-      "sha256": "8055a79594a4d31a6a470f0849dcbe2f34ac38a0752a6309409e784400c6b932"
+      "bytes": 11015,
+      "sha256": "67bf306a24781911416c948fdf16abd601c2854449f2e7b9998f27d81a29de68"
     },
     {
       "path": "skill_agent_phase1_2/scientific/m3_processed_pose.py",
@@ -2945,8 +2945,8 @@
     },
     {
       "path": "skill_agent_phase1_2/tests/test_v080_full_loop.py",
-      "bytes": 11242,
-      "sha256": "a8dc5e95558cdb8dbbb96de20519bf3aa5f2e2dcd2cb25dbf8c6f26160ce9c33"
+      "bytes": 12201,
+      "sha256": "a0098c6f4d2d026da53c977643f4d8453091eb8cba424491155a0b6fe5667643"
     },
     {
       "path": "skill_agent_phase1_2/tests/unified_fixtures.py",
