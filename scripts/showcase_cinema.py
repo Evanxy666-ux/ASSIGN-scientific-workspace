@@ -1,7 +1,8 @@
-"""Offline 1080p60 compositor. Only signed export plates and exact Flow job files are accepted."""
+"""Offline 1080p60 compositor. Only verified English plates and coordinate-derived frames are accepted."""
 from pathlib import Path
 from functools import lru_cache
 import os
+import re
 import json
 import math
 import hashlib
@@ -20,27 +21,27 @@ FLOW = [(0,7.5), (7.5,15), (24,27), (34,37.7), (46,49.5), (67,75)]
 # The left rail is legible at 720p. Each caption refers to the source immediately beside it.
 EDIT = [
  (0, "V1"), (7.5, "V2"),
- (15, "directory", "01   /   DIRECTORY", "跨靶点研究", "4 targets", ["ROR1    P2Y14R", "ADRB2    CA2"]),
- (18.25, "cases", "01   /   WORKSPACE", "一个工作台", "ASSIGN", ["从案例到独立研究", "保留证据与出处"]),
- (20.75, "pipeline", "01   /   WORKFLOW", "六步科研路径", "P2Y14R", ["人源受体   ·   Q15391", "全长构建体   1–338", "按导出证据计数"]),
+ (15, "directory", "01   /   DIRECTORY", "Multi-Target Hub", "4 targets", ["ROR1    P2Y14R", "ADRB2    CA2"]),
+ (18.25, "cases", "01   /   WORKSPACE", "Unified Platform", "ASSIGN", ["From curated cases to studies", "Full provenance preserved"]),
+ (20.75, "pipeline", "01   /   WORKFLOW", "Six-Step Pipeline", "P2Y14R", ["Human receptor  ·  Q15391", "Full-length construct  1–338", "Verified exported evidence"]),
  (24, "V3"),
- (27, "screening", "01   /   IDENTITY", "分子身份核验", "14 → 13", ["RDKit 规范化与去重", "立体化学单独核验"]),
- (29.3, "literature", "02   /   LITERATURE", "文献先导物", "PPTN", ["既有先导物作为参照", "结构与来源一并保留"]),
- (31.25, "reference", "02   /   CRYO-EM", "实验结构锚点", "PDB 9J0I", ["冷冻电镜   ·   2.76 Å", "参考配体   UGA"]),
+ (27, "screening", "01   /   IDENTITY", "Identity & Stereo QC", "14 → 13", ["RDKit canonical deduplication", "Explicit stereocenter audit"]),
+ (29.3, "literature", "02   /   LITERATURE", "Reference Antagonist", "PPTN", ["Known P2Y14R lead benchmark", "Structure & source linked"]),
+ (31.25, "reference", "02   /   CRYO-EM", "Structural Anchor", "PDB 9J0I", ["Cryo-EM reference  ·  2.76 Å", "Bound ligand  UGA (R401)"]),
  (34, "V4"),
- (37.7, "wizard", "03   /   FULL D2", "云端结构预测", "64 / 64", ["主靶 5 个计算重复", "脱靶窗口各 3 个", "不代表生物学重复"]),
- (40.1, "pose", "03   /   BOLTZ-2", "预测构象", "89380218", ["预测 IC50-like 中位数", "11.6526 nM", "计算估计，待实验验证"]),
- (42, "figure5", "03   /   CONSENSUS", "五次计算重复", "25", ["母体多数共识残基", "图示跨分子高频 24 位", "4.0 Å 重原子距离"]),
- (44, "prediction", "03   /   POCKET", "参考口袋重叠", "0.5714", ["Jaccard   ·   9J0I", "几何接触分析", "PLIP 未登记"]),
+ (37.7, "wizard", "03   /   FULL D2", "Multi-Seed Boltz-2", "64 / 64", ["5 seeds per primary ligand", "3 seeds per off-target window", "Computational repeats only"]),
+ (40.1, "pose", "03   /   BOLTZ-2", "Predicted Complex", "89380218", ["Median predicted IC50-like", "11.6526 nM", "Pending experimental assay"]),
+ (42, "figure5", "03   /   CONSENSUS", "Five-Seed Consensus", "25", ["25 parent consensus residues", "Top 24 cross-ligand sites shown", "4.0 Å heavy-atom cutoff"]),
+ (44, "prediction", "03   /   POCKET", "Pocket Overlap", "0.5714", ["Jaccard overlap  ·  PDB 9J0I", "4.0 Å geometric contact set", "PLIP unregistered in run"]),
  (46, "V5"),
- (49.5, "fishing", "04   /   DRUGCLIP", "探索性脱靶假说", "100 → 85", ["口袋去重至 85 个蛋白", "3 个多结构域窗口", "母体   89380218"]),
- (52, "figure7", "05   /   SYNCRAFT", "批量分子改构", "38 → 12", ["38 个设计槽位", "12 个通过三维质检", "8 个进入二轮复算"]),
- (54, "admet", "05   /   PROPERTIES", "横向性质对比", "41", ["本地 ADMET 预测端点", "逐分子记录结果"]),
- (56, "library", "06   /   REPORTS", "统一报告中心", "ZH / EN", ["两份确定性手稿", "逐项核验来源哈希"]),
- (59, "reports", "06   /   MANUSCRIPT", "双语研究手稿", "32 pages", ["每份 32 页", "图、表与证据就近编排"]),
- (61, "gallery", "06   /   FIGURES", "七张科研主图", "01 — 07", ["从结构预测到改构", "保留样本与方法边界"]),
- (64, "table", "06   /   TABLE 1", "实验提名与对照", "18", ["列证据并列对照", "提名仍待实验验证"]),
- (65.5, "appendix", "06   /   TABLE S1", "逐项追溯", "SHA-256", ["附录表 S1", "逐文件校验摘要"]),
+ (49.5, "fishing", "04   /   DRUGCLIP", "Off-Target Hypotheses", "100 → 85", ["Deduplicated to 85 proteins", "3 multi-domain windows", "Parent scaffold  89380218"]),
+ (52, "figure7", "05   /   SYNCRAFT", "Bioisosteric Editing", "38 → 12", ["38 structured design slots", "12 pass 3D geometry QC", "8 enter round-2 Boltz-2"]),
+ (54, "admet", "05   /   PROPERTIES", "Property Trade-Offs", "41", ["41 local ADMET endpoints", "Recorded per derivative"]),
+ (56, "library", "06   /   REPORTS", "Single Report Centre", "EN / ZH", ["Deterministic manuscripts", "Hash-verified source lock"]),
+ (59, "reports", "06   /   MANUSCRIPT", "Peer-Review Report", "32 pages", ["32 pages per language", "Inline figures, tables & limits"]),
+ (61, "gallery", "06   /   FIGURES", "Seven Main Figures", "01 — 07", ["Screening to R-group editing", "Explicit sample & method bounds"]),
+ (64, "table", "06   /   TABLE 1", "Probe Nominations", "18", ["18-column evidence matrix", "Pending experimental testing"]),
+ (65.5, "appendix", "06   /   TABLE S1", "Audit Provenance", "SHA-256", ["Supplementary Table S1", "Per-artifact digest ledger"]),
  (67, "V6")
 ]
 
@@ -50,9 +51,12 @@ def font(size,face):
     return ImageFont.truetype(str(FONT / face),size)
 
 
-def line(d,xy,text,size,fill=WHITE,face="msyh.ttc",bound=1830):
-    f=font(size,face)
+def line(d,xy,text,size,fill=WHITE,face="segoeui.ttf",bound=1830):
+    check(not re.search(r"[\u3400-\u9fff\uf900-\ufaff]",text),"Unexpected CJK in caption")
     x,y=xy
+    while size>21 and d.textlength(text,font=font(size,face))>bound-x-6:
+        size-=1
+    f=font(size,face)
     box=d.textbbox((x,y),text,font=f,anchor="lt")
     check(box[2]<bound and box[3]<H, "Text overflow: "+text)
     d.text((x,y),text,fill=fill,font=f,anchor="lt")
@@ -113,10 +117,10 @@ def spread(folder,row):
     line(d,(86,78),"A S S I G N",29,WHITE,"seguisb.ttf")
     line(d,(86,312),kicker,24,MINT,"seguisb.ttf",566)
     d.rectangle((86,370,139,374),fill=GOLD)
-    line(d,(82,414),head,50,WHITE,"msyhbd.ttc",565)
+    line(d,(82,414),head,50,WHITE,"seguisb.ttf",565)
     line(d,(80,515),value,85 if len(value)<9 else 72,GOLD,"seguisb.ttf",566)
     for i,subtitle in enumerate(lines):
-        line(d,(86,661+57*i),subtitle,30,PALE,"msyh.ttc",569)
+        line(d,(86,661+57*i),subtitle,30,PALE,"segoeui.ttf",569)
     line(d,(86,975),"P2Y14R    /    RESEARCH WORKSPACE",20,PALE,"seguisb.ttf")
     im=gallery(folder) if key=="gallery" else fitted(folder,key)
     im.thumbnail((1275,816),Image.Resampling.LANCZOS)
@@ -144,9 +148,9 @@ def lettering(last):
     for i,part in enumerate(lines):
         line(d,(100,y+47+51*i),part,35,WHITE,"georgia.ttf")
     if last:
-        line(d,(100,766),"计算驱动 · 待实验验证",38,GOLD,"msyhbd.ttc")
-        line(d,(101,845),"计算探针     89380218-R5    /    89380218-SC1",27,WHITE)
-        line(d,(101,942),"SHA-256     /     全链路可审计",24,MINT)
+        line(d,(100,766),"COMPUTATIONAL PROBES  ·  PENDING EXPERIMENTAL VALIDATION",27,GOLD,"seguisb.ttf",937)
+        line(d,(101,845),"Nominated Probes     89380218-R5    /    89380218-SC1",27,WHITE)
+        line(d,(101,942),"SHA-256     /     END-TO-END AUDITABLE PROVENANCE",24,MINT)
     return np.asarray(im)
 
 
@@ -160,82 +164,86 @@ def overlay(frame,layer,opacity):
     a=mask[y:y+h,x:x+w,None].astype(np.float32)*(opacity/255.)
     dst[:]=np.rint(dst*(1-a)+alpha[y:y+h,x:x+w,::-1]*a).astype("uint8")
 
+BADGES = ["CRYO-EM REFERENCE   ·   PDB 9J0I (2.76 Å)","BOLTZ-2 PREDICTED POSE   ·   PENDING VALIDATION","CRYO-EM ANCHOR   ·   PDB 9J0I   /   RDKIT 3D QC","BOLTZ-2 5-SEED ENSEMBLE   ·   PREDICTED POSES","SYNCRAFT BIOISOSTERIC EDIT   ·   89380218 → R5","NOMINATED PROBE COMPLEX   ·   PENDING VALIDATION"]
+NOTES = [
+    "P2Y14R   /   CHAIN R     ·     SCHEMATIC BILAYER",
+    "89380218     /     POLAR CONTACTS  ≤  4.0 Å",
+    "UGA R401    /    C4D (R)     ·     EMD-61055    /    0.36",
+    "25 CONSENSUS SITES    /    4.0 Å     ·     COMPUTATIONAL REPEATS",
+    "AROMATIC C–H  →  N     /     STEREOCENTRE (S) RETAINED",
+    "",
+]
+
+
+def digest(path):
+    with path.open("rb") as fh:
+        return hashlib.file_digest(fh,"sha256").hexdigest()
+
+
 def verify_jobs(ledger_path):
-    """Keep private job identities and absolute media paths out of release metadata."""
+    qa=ledger_path.parent
+    src=qa/"structures"
     log=json.loads(ledger_path.read_bytes())
-    rows=log["calls"]
-    check(log["accountId"]=="antigravity" and len(rows)==log["cumulative_calls"]<=12,"Account or credit ledger mismatch")
-    unique=set()
-    for row in rows:
-        p=row["params"]
-        check(p["accountId"]==row["accountId"]=="antigravity" and p["confirmCreditSpend"] is True
-              and p["outputs"]==1 and p["download"] and p["aspectRatio"]=="16:9" and p["upscale"]=="none"
-              and p["prompt"]==row["prompt"] and p["model"]==row["model"], "Unauthorised generation parameters")
-        check(row["jobId"] and row["jobId"] not in unique, "Missing or repeated Flow identity")
-        unique.add(row["jobId"])
+    calls=log["calls"]
+    check(log["accountId"]=="antigravity" and len(calls)==log["cumulative_calls"]<=6,"Flow cap")
+    check({r["shot"] for r in calls}=={"V1","V2","V6"},"Reference-guided attempts")
+    for row in calls:
+        args=row["params"]
+        ref=src/(row["shot"]+"-reference.png")
+        check(args["accountId"]==row["accountId"]=="antigravity" and args["confirmCreditSpend"] is True
+              and args["aspectRatio"]=="16:9" and args["outputs"]==1 and args["download"]
+              and args["upscale"]=="none" and list(map(Path,args["referenceFiles"]))==[ref]
+              and ref.resolve()==ref and row["reference_sha256"]==digest(ref), "Unverified reference")
+        with Image.open(ref) as im:
+            check(im.size==(3840,2160),"Reference must be 4K")
+    review=json.loads((qa/"scientific_shot_ledger.json").read_bytes())
+    source=json.loads((src/"provenance.json").read_bytes())
+    check(source["study"]==STUDY and source["exports"]==PINS and review["source"]==source,"Source lock")
+    check(review["flow_sha256"]==digest(ledger_path),"Flow ledger changed")
+    geometry=digest(src/"geometry.json")
     selected={}
-    for item in rows:
-        if item.get("status") not in ("completed","downloaded","complete","succeeded"):continue
-        path=Path(item["local_path"])
-        check(path.resolve()==path and path.is_relative_to(ledger_path.parent/"veo_raw") and path.is_file()
-              and path.stat().st_nlink==1 and item["jobId"] in path.name,"Source job identity mismatch")
-        with path.open("rb") as fh:
-            check(hashlib.file_digest(fh,"sha256").hexdigest()==item["sha256"],"Changed motion source")
-        check(item["has_audio"] and item["duration"]>=7.95 and item["width"]>=1280
-              and item["height"]>=720,"Missing picture or native effects")
-        selected[item["params"]["fileName"]]=path
-    check(set(selected)>=set("V"+str(n) for n in range(1,7)),"Six exact downloaded Flow assets required")
+    for i,(start,end) in enumerate(FLOW):
+        key="V"+str(i+1)
+        row=review["shots"][key]
+        meta=json.loads((src/(key+"-frames.json")).read_bytes())
+        path=src/(key+".mjpg")
+        check(meta["frames"]==round((end-start)*FPS) and meta["fps"]==60 and meta["sampling"]==[3840,2160]
+              and meta["output"]==[1920,1080] and meta["geometry"]==geometry
+              and meta["code"]==digest(Path(__file__).with_name("showcase_molecule.mjs"))
+              and row["render"]==meta and row["mode"]=="deterministic_3d_coordinates", "Shot source mismatch")
+        check(path.resolve()==path and path.stat().st_nlink==1 and digest(path)==meta["sha256"],"Changed shot")
+        selected[key]=path
     return selected
 
 
-def source_in(key):
-    start,end=FLOW[int(key[1:])-1]
-    # The final convergence occurs in the last two seconds of V4.
-    return 3.95 if key=="V4" else max(0,(8-(end-start))/2)
-
-
-def contact_lights(frame,t,move):
-    """Concept art only. Three glints track the illustrated atom and rim at 11 s."""
-    if not 10.57<t<12.3:
-        return
-    power=ease((t-10.57)/.43)*ease((12.3-t)/1.3)
-    x=409+(t-10.57)*5.0
-    beams=[((x-35,219),(328,202)),((x+14,259),(438,334)),((x+26,195),(477,132))]
-    # Tracked coordinates use the 864-wide reference proxy before the lens move.
-    def xy(point):
-        u,v=move@np.array([point[0]*W/864,point[1]*W/864,1.])
-        return round(u)-800,round(v)-160
-    light=np.zeros((700,700,3),np.uint8)
-    for a,b in beams:
-        p,q=xy(a),xy(b)
-        cv2.line(light,p,q,(90,193,253),2,cv2.LINE_AA)
-        cv2.circle(light,q,5,(175,241,255),-1,cv2.LINE_AA)
-    halo=cv2.GaussianBlur(light,(35,35),6)
-    cv2.addWeighted(light,.95,halo,2.1,0,dst=light)
-    region=frame[160:860,800:1500]
-    cv2.addWeighted(region,1.,light,power,0,dst=region)
-
-
-@lru_cache(maxsize=1)
-def concept_credit():
+@lru_cache(maxsize=6)
+def credit(key):
     im=Image.new("RGBA",(W,H))
     d=ImageDraw.Draw(im)
-    d.rounded_rectangle((1555,55,1844,109),27,fill=(3,20,28,190))
-    line(d,(1577,70),"分子示意   /   CONCEPT",22,WHITE)
+    i=int(key[1:])-1
+    label=BADGES[i]
+    left=round(1844-d.textlength(label,font=font(22,"seguisb.ttf"))-50)
+    d.rounded_rectangle((left,55,1844,109),27,fill=(3,20,28,222),outline=(104,212,192,139),width=1)
+    line(d,(left+24,71),label,22,WHITE,"seguisb.ttf",1840)
+    if NOTES[i]:
+        label=NOTES[i]
+        width=round(d.textlength(label,font=font(21,"seguisb.ttf")))
+        d.rounded_rectangle((76,968,122+width,1022),13,fill=(3,20,28,216))
+        line(d,(99,984),label,21,MINT,"seguisb.ttf")
     return np.asarray(im)
 
 
 def native_frames(ff, source, count, key):
-    offset=source_in(key)
-    graph="framerate=fps=60:interp_start=0:interp_end=255:scene=100,scale=1920:1080:flags=lanczos,tpad=stop_mode=clone:stop_duration=0.1"
-    command=[ff,"-nostdin","-loglevel","error","-ss",str(offset),"-i",str(source),"-an","-vf",graph,
-             "-frames:v",str(count),"-pix_fmt","bgr24","-f","rawvideo","-"]
-    with subprocess.Popen(command,stdout=subprocess.PIPE) as decoder:
+    # One independent supersampled WebGL draw per frame, no synthetic interpolation.
+    movie=cv2.VideoCapture(str(source),cv2.CAP_FFMPEG)
+    try:
         for _ in range(count):
-            frame=decoder.stdout.read(W*H*3)
-            check(len(frame)==W*H*3,"Short cinematic shot")
-            yield np.frombuffer(frame,np.uint8).reshape(H,W,3)
-        check(decoder.wait()==0,"Source decode failed")
+            ok,frame=movie.read()
+            check(ok and frame.shape==(H,W,3),"Bad molecular frame "+key)
+            yield frame
+        check(not movie.read()[0],"Excess molecular frames")
+    finally:
+        movie.release()
 
 
 def compose(ff,folder,selected,out):
@@ -264,13 +272,11 @@ def compose(ff,folder,selected,out):
                 t=clock/FPS
                 src=next(scene) if scene else flat
                 step=i/max(1,count-1)
-                zoom=1.003+(.017 if is_motion else .028)*step
-                move=cv2.getRotationMatrix2D((1030,510),0,zoom)
-                if key=="V2":
-                    move[0,2]+=270*ease((t-7.5)/3.4)
-                frame=cv2.warpAffine(src,move,(W,H),flags=cv2.INTER_LINEAR,borderMode=cv2.BORDER_REPLICATE)
-                if key=="V2":
-                    contact_lights(frame,t,move)
+                if is_motion:
+                    frame=src
+                else:
+                    move=cv2.getRotationMatrix2D((1030,510),0,1.003+.028*step)
+                    frame=cv2.warpAffine(src,move,(W,H),flags=cv2.INTER_LINEAR,borderMode=cv2.BORDER_REFLECT)
                 if key in ("V2","V6"):
                     opacity=ease((t-10.46)/.54 if key=="V2" else (t-67.5)/1.3)
                     if opacity:
@@ -278,7 +284,7 @@ def compose(ff,folder,selected,out):
                         cv2.addWeighted(frame,1-opacity,graded,opacity,0,dst=frame,dtype=cv2.CV_8U)
                         overlay(frame,slate[key=="V6"],opacity)
                 if is_motion:
-                    overlay(frame,concept_credit(),.92)
+                    overlay(frame,credit(key),1.0)
                 if not is_motion:
                     cv2.line(frame,(86,1028),(1832,1028),(70,76,46),1,cv2.LINE_AA)
                     cv2.line(frame,(86,1028),(86+int(1746*t/75),1028),(177,210,70),2,cv2.LINE_AA)
@@ -286,7 +292,7 @@ def compose(ff,folder,selected,out):
                     # A quarter-second optical dissolve, without a dip to black.
                     strength=ease((i+1)/15)
                     cv2.addWeighted(frame,strength,last,1-strength,0,dst=frame)
-                if clock==819:cv2.imwrite(str(out/"ASSIGN_v0.8.1_Poster_1080p.png"),frame)
+                if clock==819:cv2.imwrite(str(out/"ASSIGN_v0.8.2_Poster_1080p.png"),frame)
                 encoder.stdin.write(memoryview(frame))
                 clock+=1
             if scene:check(next(scene,None) is None,"Excess frame")

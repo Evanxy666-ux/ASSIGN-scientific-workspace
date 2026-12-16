@@ -17,14 +17,14 @@ from showcase_integrity import WAV, SOURCES, verify_sources, beat_grid_jumps, ve
 FF = imageio_ffmpeg.get_ffmpeg_exe()
 HERE = Path(__file__).resolve().parent
 HOME = Path("D:/ASSIGN")
-QA = HOME / "qa/v081-google-flow-showcase"
-BOX = HOME / "qa/v081-google-flow-showcase-handoff"
-BGM = "ASSIGN_v0.8.1_Showcase_BGM_48k.m4a"
-FULL = "ASSIGN_v0.8.1_Showcase_Full_1080p60.mp4"
-INTRO = "ASSIGN_v0.8.1_Intro_15s_1080p60.mp4"
-AUDIO_FULL = "ASSIGN_v0.8.1_Showcase_Full_48k.m4a"
-AUDIO_INTRO = "ASSIGN_v0.8.1_Intro_15s_48k.m4a"
-POSTER = "ASSIGN_v0.8.1_Poster_1080p.png"
+QA = HOME / "qa/v082-biological-english-showcase"
+BOX = HOME / "qa/v082-biological-english-showcase-handoff"
+BGM = "ASSIGN_v0.8.2_Showcase_BGM_48k.m4a"
+FULL = "ASSIGN_v0.8.2_Showcase_Full_1080p60.mp4"
+INTRO = "ASSIGN_v0.8.2_Intro_15s_1080p60.mp4"
+AUDIO_FULL = "ASSIGN_v0.8.2_Showcase_Full_48k.m4a"
+AUDIO_INTRO = "ASSIGN_v0.8.2_Intro_15s_48k.m4a"
+POSTER = "ASSIGN_v0.8.2_Poster_1080p.png"
 SHEET = "contact_sheet_full.png"
 
 
@@ -54,7 +54,7 @@ def fence(a):
     if state["active_lease_id"] != a.lease:
         print("FENCING_TOKEN_EXPIRED", flush=True)
         raise SystemExit(3)
-    check(state["phase"] == "PHASE_V081_GOOGLE_FLOW_SHOWCASE" and state["active_owner"] == "CODEX", "No active release")
+    check(state["phase"] == "PHASE_V082_BIOLOGICAL_ENGLISH_SHOWCASE" and state["active_owner"] == "CODEX", "No active release")
     if a.mode == "formal":
         check(state["gate"] == "FORMAL_CUTOVER" and state["status"] == "CANDIDATE_APPROVED"
               and state["approved_artifact_lock"]["commit_sha"] == a.sha, "Formal release is locked")
@@ -297,7 +297,8 @@ def main():
                clock=dict(width=1920,height=1080,fps=60,frames=4500,first=0,last=4499,cuts=[r[0] for r in EDIT]),
                narration=narration,release_assets=[*deliverables,manifest],beat_grid_jumps=0,
                source_sha256=SOURCES,dry_wav_sha256=WAV,effects=fx,
-               illustration="Generated molecular scenes are conceptual. Predictions await experimental validation.",
+               illustration="PDB 9J0I and EMD-61055, predicted poses and schematic membrane. Probes await validation.",
+               visual_language="en", scientific_ledger_sha256=digest(QA/"scientific_shot_ledger.json"),
                ffmpeg_sha256=digest(Path(FF)),capture_sha256=digest(target/"capture.json"))
     (tmp/manifest).write_text(json.dumps(doc,ensure_ascii=False,indent=2)+"\n",encoding="utf8")
     fence(a)

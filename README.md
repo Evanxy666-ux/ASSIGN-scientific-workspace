@@ -2,22 +2,22 @@
 
 **ASSIGN: Agent-aSsisted, Structure-Informed and reference-Guided computational screeNing of small molecules**
 
-## Showcase · Concept film and research workflow
+## Reviewer film · From structure to evidence
 
-Follow a P2Y14R study through six steps, from molecular screening to a research report.
+Follow six steps of a P2Y14R study in English. The structural sequences show [PDB 9J0I](https://www.rcsb.org/structure/9J0I) and [EMD-61055](https://www.ebi.ac.uk/emdb/EMD-61055), five computational repeats, and a mapped aromatic C–H to N edit. The bilayer and ligand approach illustrate orientation. They do not represent a simulation of binding.
 
-[![View the ASSIGN films and soundtracks](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.8.1-google-flow-cinematic-showcase/ASSIGN_v0.8.1_Poster_1080p.png)](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/tag/v0.8.1-google-flow-cinematic-showcase)
+[![View the ASSIGN films and soundtracks](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.8.2-structure-grounded-english-reviewer-showcase/ASSIGN_v0.8.2_Poster_1080p.png)](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/tag/v0.8.2-structure-grounded-english-reviewer-showcase)
 
 | Film | 1080p60 video | 48 kHz stereo master |
 |---|---|---|
-| Full workflow · 75 s | [MP4](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.8.1-google-flow-cinematic-showcase/ASSIGN_v0.8.1_Showcase_Full_1080p60.mp4) | [M4A](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.8.1-google-flow-cinematic-showcase/ASSIGN_v0.8.1_Showcase_Full_48k.m4a) |
-| Concept film · 15 s | [MP4](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.8.1-google-flow-cinematic-showcase/ASSIGN_v0.8.1_Intro_15s_1080p60.mp4) | [M4A](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.8.1-google-flow-cinematic-showcase/ASSIGN_v0.8.1_Intro_15s_48k.m4a) |
+| Full workflow · 75 s | [MP4](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.8.2-structure-grounded-english-reviewer-showcase/ASSIGN_v0.8.2_Showcase_Full_1080p60.mp4) | [M4A](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.8.2-structure-grounded-english-reviewer-showcase/ASSIGN_v0.8.2_Showcase_Full_48k.m4a) |
+| Concept film · 15 s | [MP4](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.8.2-structure-grounded-english-reviewer-showcase/ASSIGN_v0.8.2_Intro_15s_1080p60.mp4) | [M4A](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.8.2-structure-grounded-english-reviewer-showcase/ASSIGN_v0.8.2_Intro_15s_48k.m4a) |
 
 The 75-second film opens with 15 seconds of music. British English narration follows. Switch to the instrumental track or select English or Chinese subtitles in your player. The web theater also offers bilingual captions.
 
-[Instrumental · 48 kHz](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.8.1-google-flow-cinematic-showcase/ASSIGN_v0.8.1_Showcase_BGM_48k.m4a) · [English captions](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.8.1-google-flow-cinematic-showcase/ASSIGN_v0.8.1_Showcase_Subtitles_EN.vtt) · [Chinese captions](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.8.1-google-flow-cinematic-showcase/ASSIGN_v0.8.1_Showcase_Subtitles_ZH.vtt)
+[Instrumental · 48 kHz](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.8.2-structure-grounded-english-reviewer-showcase/ASSIGN_v0.8.2_Showcase_BGM_48k.m4a) · [English captions](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.8.2-structure-grounded-english-reviewer-showcase/ASSIGN_v0.8.2_Showcase_Subtitles_EN.vtt) · [Chinese captions](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.8.2-structure-grounded-english-reviewer-showcase/ASSIGN_v0.8.2_Showcase_Subtitles_ZH.vtt)
 
-[GitHub Release](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/tag/v0.8.1-google-flow-cinematic-showcase) · [showcase_manifest.json](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.8.1-google-flow-cinematic-showcase/showcase_manifest.json)
+[GitHub Release](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/tag/v0.8.2-structure-grounded-english-reviewer-showcase) · [showcase_manifest.json](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.8.2-structure-grounded-english-reviewer-showcase/showcase_manifest.json)
 
 Boltz-2 affinity estimates (Predicted IC50-like) and 3D binding poses are computational predictions. Nominated molecules are computational probes awaiting experimental validation. The target fishing example uses WORKFLOW_FIXTURE data and illustrates hypotheses for follow-up.
 

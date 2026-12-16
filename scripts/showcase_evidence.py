@@ -6,7 +6,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 HOME = Path("D:/ASSIGN")
-QA = HOME / "qa/v081-google-flow-showcase"
+QA = HOME / "qa/v082-biological-english-showcase"
 SOURCE = HOME / "exports/v080-full-loop-recording"
 STUDY = "1df9f10d-c6d9-40bc-9363-ed56e2c5220f"
 PINS = {"zh":"d12148f27879a061a572ac18647c4f412bb8ec163c14de84c14cb61ab9cb05cc",
@@ -43,7 +43,7 @@ def extract():
     receipt = json.loads((SOURCE/"FULL_LOOP_RECEIPT.json").read_bytes())
     check(receipt["study_id"] == STUDY and receipt["complete"], "Wrong source study")
     reports = []
-    for lang, pin in PINS.items():
+    for lang, pin in sorted(PINS.items()):
         path = SOURCE / (lang+".zip")
         report = receipt["reports"][lang]
         check(sha(path.read_bytes()) == report["exports"]["zip"] == pin, "Changed source archive")
@@ -59,7 +59,7 @@ def extract():
                   and len(article["figures"]) == 7, "Unexpected manuscript")
             reports.append(dict(**report, article=article, locale=lang, narrative_mode=article["narrative_mode"],
                                 nominated_molecules=receipt["probes"], created_at=None))
-            if lang != "zh":
+            if lang != "en":
                 continue
             s = json.loads(raw)
             check(s["research_id"] == STUDY and s["capture_kind"] == "NATIVE_POSE", "Wrong structure source")

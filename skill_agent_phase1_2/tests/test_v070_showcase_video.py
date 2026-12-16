@@ -187,7 +187,7 @@ def test_showcase_public_links():
     from pathlib import Path
     root = Path(__file__).resolve().parents[2]
     release = "https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/"
-    tag = "v0.8.1-google-flow-cinematic-showcase"
+    tag = "v0.8.2-structure-grounded-english-reviewer-showcase"
     url = release+"download/"+tag+"/"
     from skill_agent_phase1_2.backend.showcase import AUDIOS
     for path in ("README.md", "README_CN.md"):
@@ -272,3 +272,52 @@ def test_showcase_pipeline_counts_unique_export_evidence():
     assert evidence_steps(snapshot, reports)==dict(screening=1,references=2,binding=3,fishing=1,design=1,reports=2)
     with pytest.raises(ValueError, match="Incomplete exported pipeline"):
         evidence_steps(dict(snapshot,groups=[]), reports)
+
+
+def test_v082_delivery_scope():
+    from pathlib import Path
+    import ast
+    import re
+    from skill_agent_phase1_2.backend.showcase import AUDIOS
+
+    root = Path(__file__).resolve().parents[2]
+    names = [*FILES.values(), *SUBTITLES.values(), *AUDIOS.values()]
+    assert len(set(names)) == 8
+    assert all(n.startswith("ASSIGN_v0.8.2_") for n in names)
+    path = root / "scripts/showcase_cinema.py"
+    code = path.read_text("utf-8")
+    assert not re.search(r"[\u3400-\u9fff\uf900-\ufaff]", code)
+    literals = {node.targets[0].id: ast.literal_eval(node.value) for node in ast.parse(code).body
+                if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
+                and node.targets[0].id in {"EDIT", "BADGES", "FLOW", "NOTES"}}
+    shots = literals["EDIT"]
+    assert len(shots) == 24 and len(literals["BADGES"]) == len(literals["NOTES"]) == 6
+    assert [x[0] for x in shots if len(x)==2] == [0,7.5,24,34,46,67]
+    assert [round((b-a)*60) for a,b in literals["FLOW"]] == [450,450,180,222,210,480]
+    assert "PENDING VALIDATION" in literals["BADGES"][-1]
+    assert "C4D (R)" in literals["NOTES"][2] and "(S) RETAINED" in literals["NOTES"][4]
+    assert len({x[1] for x in shots}) == 24
+
+
+def test_v082_capture_rejects_wrong_plate_language(tmp_path, monkeypatch):
+    import json
+    import sys
+    from scripts import showcase_evidence as evidence
+    from scripts.showcase_integrity import verify_capture
+
+    monkeypatch.setitem(sys.modules,"showcase_evidence",evidence)
+    (tmp_path/"plates").mkdir()
+    rows = {}
+    for n in range(24):
+        data = str(n).encode()
+        (tmp_path/"plates"/f"p{n}.png").write_bytes(data)
+        rows[f"p{n}"] = dict(locale="en",cjk=0,sha256=sha256(data).hexdigest(),width=3840,height=2160)
+    doc = dict(study=evidence.STUDY,sources=evidence.PINS,denied=0,plates=rows,facts=dict(figures=list(range(1,8))))
+    def validate():
+        (tmp_path/"capture.json").write_text(json.dumps(doc))
+        verify_capture(tmp_path)
+    validate()
+    for lang,n in [("zh",0),("en",1)]:
+        rows["p3"].update(locale=lang,cjk=n)
+        with pytest.raises(ValueError,match="Plate integrity"):
+            validate()

@@ -11,7 +11,7 @@ test('preserves the source title and scientific scope',()=>{
   assert.equal(data.LOCKED_ASSIGN_TITLE,'ASSIGN: Agent-aSsisted, Structure-Informed and reference-Guided computational screeNing of small molecules');
   const script=read('data.ts')+read('scene.ts')+theater;
   assert.doesNotMatch(script,/validated inhibitor|confirmed binder|confirmed off-target toxicity|实验证实|已验证抑制剂|实测活性|确认结合|确认脱靶毒性/i);
-  for(const str of ['预测 IC50-like: ','WORKFLOW_FIXTURE','Target Hypotheses Only','Pending Experimental Validation'])assert(script.includes(str));
+  for(const str of ['Predicted IC50-like: ','WORKFLOW_FIXTURE','Target Hypotheses Only','Pending Experimental Validation'])assert(script.includes(str));
   assert.equal(new Set(data.plateNames).size,24);
   assert(theater.includes('data-testid="showcase-title">{LOCKED_ASSIGN_TITLE}'));
 });
@@ -21,7 +21,7 @@ test('home only, respects reduced motion, no replay after skip',()=>{
   for(const search of ['?study=x','?study=','?research=x','?view=tools','?tools=1','?run=x','?version=x'])assert(!auto(search));
   assert(!data.autoIntro('/reports','',false,null));assert(!data.autoIntro('/','',true,null));
   assert(!data.autoIntro('/','',false,'1'));
-  assert.equal(data.INTRO_SEEN,'assign.showcase.intro.seen.v3');
+  assert.equal(data.INTRO_SEEN,'assign.showcase.intro.seen.v4');
   assert(theater.includes("localStorage.setItem(INTRO_SEEN,'1')"));
   assert(theater.includes("e.key==='Escape'"));
 });
@@ -42,8 +42,8 @@ test('isolated and signed callouts cannot switch or invent facts',()=>{
   const real={...local,child:'89380218-SC1',ic50:'293.9',jaccard:'0.5517',reference:'9J0I',plip:'15',
     polished:true,rule:false,retention:'88.89',childPlip:'14',figures:[1,2,3,4],appendix:110};
   const captions=f=>[32,38,43,50,53,57,60,62,64,66].map(t=>{const s=data.shotAt(t,f);return [s.headline,...s.lines].join(' ');}).join(' ');
-  for(const key of ['270.1 nM','16   PLIP','0.53571','9J0B','89380218-R1','44 行','图 1 · 3 · 4'])assert(captions(local).includes(key));
-  for(const key of ['预测 IC50-like: 293.9 nM','0.5517','9J0I','15   PLIP','89380218-SC1','88.89%','14 项 PLIP','DeepSeek','fact_lock = PASSED','110 行']){
+  for(const key of ['270.1 nM','16   PLIP','0.53571','9J0B','89380218-R1','44 rows','Figures 1 · 3 · 4'])assert(captions(local).includes(key));
+  for(const key of ['Predicted IC50-like: 293.9 nM','0.5517','9J0I','15   PLIP','89380218-SC1','88.89%','14 PLIP','DeepSeek','fact_lock = PASSED','110 rows']){
     assert(!captions(local).includes(key)&&!captions().includes(key));assert(captions(real).includes(key));
   }
   assert(!data.shotAt(38,real).lines.includes('Predicted IC50-like'));
@@ -105,8 +105,8 @@ test('clock follows master, supports seeking and abandons the old stream',async(
   }finally{globalThis.Audio=old;}
 });
 
-test('seen.v2 visitors see the new cut once and fallback reads both revised phrases',()=>{
-  const store=new Map([['assign.showcase.intro.seen.v2','1']]);
+test('seen.v3 visitors see the new cut once and fallback reads both revised phrases',()=>{
+  const store=new Map([['assign.showcase.intro.seen.v3','1']]);
   const firstVisit=()=>data.autoIntro('/','',false,store.get(data.INTRO_SEEN)??null);
   assert(firstVisit());
   store.set(data.INTRO_SEEN,'1');
@@ -135,9 +135,17 @@ test('six caption windows follow the approved script and default to off',()=>{
 
 test('muted native video follows the master and has a canvas fallback',()=>{
   for(const marker of ['!renderOnly&&!!status?.videos[key]&&!failed[key]', 'data-testid="showcase-video"',
-    'muted playsInline','Math.abs(drift)>60','sync(pos,true)','onError={()=>setFailed','data-testid="showcase-canvas"',
+    'muted playsInline','Math.abs(drift)>23','sync(pos,true)','onError={()=>setFailed','data-testid="showcase-canvas"',
     '?download=1','el.pause()'])assert(theater.includes(marker),marker);
   const f={figures:[1,2,3,4,5,6,7],parent:'89380218'};
-  assert.match(data.shotAt(46,f).lines.join(' '),/85 个蛋白/);
+  assert.match(data.shotAt(46,f).lines.join(' '),/85 proteins/);
   assert.doesNotMatch(data.shotAt(46,f).lines.join(' '),/WORKFLOW_FIXTURE/);
+});
+
+test('the reviewer cut is English even offline and selects EN captions first',()=>{
+  assert.doesNotMatch(JSON.stringify(data.acts),/[\u3400-\u9fff\uf900-\ufaff]/u);
+  for(let frame=900;frame<4020;frame++)
+    assert.doesNotMatch(JSON.stringify(data.shotAt(frame/60)),/[\u3400-\u9fff\uf900-\ufaff]/u);
+  for(const marker of ['15s Concept Opener','75s Full Walkthrough','British Narration','Instrumental Score',
+    'Download 1080p60 MP4','subtitle!==1','subtitle!==3',"'EN','EN+ZH'"])assert(theater.includes(marker),marker);
 });

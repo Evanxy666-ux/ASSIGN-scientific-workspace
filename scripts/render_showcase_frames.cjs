@@ -3,7 +3,7 @@
 const path=require('node:path'),fs=require('node:fs'),assert=require('node:assert/strict');
 const {spawnSync}=require('node:child_process');
 const [sha,lease]=process.argv.slice(2);
-const qa='D:/ASSIGN/qa/v081-google-flow-showcase';
+const qa='D:/ASSIGN/qa/v082-biological-english-showcase';
 const state=JSON.parse(fs.readFileSync(qa+'-handoff/handoff_state.json','utf8'));
 if(!lease||lease!==state.active_lease_id)process.exit(3);
 assert.match(sha,/^[a-f0-9]{40}$/);

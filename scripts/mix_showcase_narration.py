@@ -21,7 +21,7 @@ F = 48000
 ATTACK, RELEASE = 13440, 24960
 DUCK_DB = 9.8
 DOC = Path(__file__).resolve().parents[1] / "skill_agent_phase1_2/web/components/local-science/showcase-narration.json"
-VTT = {lang: f"ASSIGN_v0.8.1_Showcase_Subtitles_{lang.upper()}.vtt" for lang in ("en", "zh")}
+VTT = {lang: f"ASSIGN_v0.8.2_Showcase_Subtitles_{lang.upper()}.vtt" for lang in ("en", "zh")}
 
 
 def require(ok, message):
@@ -165,9 +165,9 @@ def mix(ff, folder, out, bed_sha256=None):
 
 
 def sound_design(ff, out, sources):
-    """Trim SFX against the very same source windows used by the picture edit."""
+    """Synthesize original stereo foley within each coordinate shot."""
     import numpy as np
-    from showcase_cinema import FLOW, source_in
+    from showcase_cinema import FLOW
     records=[]
     for seconds in (15,75):
         path=out/f"{seconds}.wav"
@@ -179,25 +179,33 @@ def sound_design(ff, out, sources):
             if start>=seconds:break
             key="V"+str(i+1)
             n=round((end-start)*F)
-            off=round(source_in(key)*F)
-            # Roll off infrasonic rumble, tame fizzy consonant-like transients, and leave the voice band open.
-            raw=filtered(ff,sources[key],"aresample=48000,highpass=f=85:p=2,lowpass=f=9600:p=2,"
-                         "equalizer=f=1900:t=q:w=0.9:g=-5,equalizer=f=410:t=q:w=1.2:g=-1.7",2)
-            bed=np.frombuffer(raw,dtype="<f4").reshape(-1,2)[off:off+n].astype("float64")
-            require(len(bed)>=n-2500 and np.isfinite(bed).all(),"Incomplete atmosphere")
-            level=float(np.sqrt((bed**2).mean()))
-            require(level>1e-5,"Silent or unusable production sound")
-            target=(-32,-32,-34,-32,-36,-32)[i]
-            peak_limit=(.105,.11,.15,.15,.065,.16)[i]
-            gain=min(10**(target/20)/level,peak_limit/np.max(np.abs(bed)))
-            edge=np.arange(len(bed))
-            ramp_in=.5-.5*np.cos(np.pi*np.minimum(1,edge/(.34*F)))
-            ramp_out=.5-.5*np.cos(np.pi*np.minimum(1,(len(bed)-1-edge)/(.61*F)))
-            bed*=gain*(ramp_in*ramp_out)[:,None]
+            require(key in sources, "Missing geometry")
+            # Smooth attack and release. Two decorrelated filtered water textures
+            # surround a tuned glass partial that blooms at the contact event.
+            rng=np.random.default_rng(8200+i)
+            t=np.arange(n)/F
+            hz=(146.832,220.,293.665,174.614,246.942,146.832)[i]
+            centre=(.68,3.5,.53,.69,.57,.35)[i]
+            if i!=1:centre*=end-start
+            pulse=np.exp(-((t-centre)/.46)**2)
+            wavelet=np.sin(2*np.pi*hz*t+.38*np.sin(2.1*t))
+            bed=np.empty((n,2))
+            for ch in (0,1):
+                white=rng.normal(0,1,n)
+                air=np.convolve(white,np.hanning(31)/15,"same")-np.convolve(white,np.hanning(173)/86,"same")
+                harmonic=np.sin(2*np.pi*(hz*4.01+ch*.5)*t+.18*ch)
+                bed[:,ch]=(.22+.55*pulse)*harmonic+.67*wavelet+.33*np.sin(2*np.pi*hz*1.5*t+ch*.41)+air*(1.35+.62*np.sin(2*t+ch))
+            raw=bed.astype("<f4").tobytes()
+            edge=np.arange(n)
+            env=np.sin(np.minimum(1,edge/(.38*F))*np.pi/2)**2*np.sin(np.minimum(1,(n-1-edge)/(.61*F))*np.pi/2)**2
+            bed*=env[:,None]
+            gain=10**((-34,-33,-34,-35,-34,-34)[i]/20)/np.sqrt((bed**2).mean())
+            bed*=gain
+            require(np.isfinite(bed).all() and np.max(np.abs(bed))<.16 and -36<=10*np.log10((bed**2).mean())<=-32,"Foley envelope")
             begin=round(start*F)
             effects[begin:begin+len(bed)]=bed
             if seconds==75:
-                records.append(dict(shot=key,start=start,end=end,source_in=source_in(key),source_pcm_sha256=hashlib.sha256(raw).hexdigest(),
+                records.append(dict(shot=key,start=start,end=end,source="procedural-stereo",source_in=0,source_pcm_sha256=hashlib.sha256(raw).hexdigest(),
                                     gain_db=round(20*math.log10(gain),3),effect_rms_dbfs=round(10*math.log10((bed**2).mean()),3)))
         combined=.97*music+effects
         # C1-continuous soft ceiling with enough intersample headroom for AAC.

@@ -1,7 +1,7 @@
 {
   "format": "ASSIGN-unified-source-v1",
-  "status": "PHASE_V081_GOOGLE_FLOW_SHOWCASE · streamed cinematic showcase with bilingual captions",
-  "source_base": "987d6c75c040eaf37db1315864aa9fecef93a367",
+  "status": "PHASE_V082_BIOLOGICAL_ENGLISH_SHOWCASE · Structure-grounded English reviewer showcase",
+  "source_base": "04ba1360dd7c172b0116c722dd6c9b7d029b12fc",
   "files": [
     {
       "path": ".env.example",
@@ -35,13 +35,13 @@
     },
     {
       "path": "README.md",
-      "bytes": 4970,
-      "sha256": "1f75b80d10eb68964d9e6fe2830a66285377dfbcdead90605db7b54e80ee2f76"
+      "bytes": 5383,
+      "sha256": "78385cd79dc64b4e5252a9dc1f27888cf9c1aaccdd11efa842548f6d7d3afad0"
     },
     {
       "path": "README_CN.md",
-      "bytes": 3451,
-      "sha256": "eef2da4b7da7569cdb3a38ad71b4f82dd4981220cf9e1241b9bcadd31875be55"
+      "bytes": 3893,
+      "sha256": "33534cadbc8c2f4a1b03672f4f032aac5993338ee87d58c1bb5149e0d781238c"
     },
     {
       "path": "RELEASE_NOTES.md",
@@ -335,8 +335,8 @@
     },
     {
       "path": "scripts/assign_handoff.py",
-      "bytes": 2407,
-      "sha256": "3819655e48fc03f25a3592480f8ec644facd7ab7c0c305da7ef62a2df61672a2"
+      "bytes": 2414,
+      "sha256": "fb728ae3d62a31cc741a64039f06c62e242d6c0a13d144871ade842088f62be2"
     },
     {
       "path": "scripts/assign_supervisor.py",
@@ -345,13 +345,13 @@
     },
     {
       "path": "scripts/build_showcase_videos.py",
-      "bytes": 16231,
-      "sha256": "c8cbb36155cb4f98f95550f1ed4839ee2d86dd1321b3c0c79c09b7fec33ed9ef"
+      "bytes": 16359,
+      "sha256": "cdfbf1acc4a6a9b6632bba1143616d89c066de4a08192f7df63ceeb728baa51d"
     },
     {
       "path": "scripts/capture_showcase_plates.cjs",
-      "bytes": 24539,
-      "sha256": "8ffcb72e4733b154e4f8188d0abd634bb6516858ebfd0e27e399cb6d049db5f4"
+      "bytes": 26620,
+      "sha256": "48efb8c8b8397b90d75bf71062da068ba0f00e0f7d5ee757bbb62d859c704200"
     },
     {
       "path": "scripts/configure_cpu_role.sql",
@@ -361,7 +361,7 @@
     {
       "path": "scripts/full_loop_journey.cjs",
       "bytes": 35077,
-      "sha256": "9165c6bf8cd83b6bb6242ea745a32b0e83d30a7e3c3ff72badfce5c63f35b0b5"
+      "sha256": "10bc3abff1d24bfec34515031eefa16d8822174e6ffb1e7126d38ae9c0dbd5dd"
     },
     {
       "path": "scripts/import-reviewed-contact-method.py",
@@ -395,8 +395,8 @@
     },
     {
       "path": "scripts/mix_showcase_narration.py",
-      "bytes": 9855,
-      "sha256": "597013722c1ebdc45282fd5d4312f696997f7b79ea428a67c51f9dfca727b9e3"
+      "bytes": 10200,
+      "sha256": "c82f5b630ddec476e5182a07bc2c4a835dcd581453122b0f4329a18bb2748f83"
     },
     {
       "path": "scripts/pre-push-hygiene-audit.py",
@@ -425,8 +425,13 @@
     },
     {
       "path": "scripts/render_showcase_frames.cjs",
-      "bytes": 889,
-      "sha256": "54d4fa34bd27b854d8e5140cb7c1669d20c57a12e88f85cf1b95d193e49ed413"
+      "bytes": 896,
+      "sha256": "da8f62f411d2a498a340117ab2cf22a5c2fb6d55ac722dc04a1d2ec3822745cc"
+    },
+    {
+      "path": "scripts/render_showcase_molecules.cjs",
+      "bytes": 3810,
+      "sha256": "c5a9c2761adeee3206189c0907db0d77c30ecb11b3eba758611e7848122a8005"
     },
     {
       "path": "scripts/render_walkthrough_timelapse.py",
@@ -445,8 +450,13 @@
     },
     {
       "path": "scripts/showcase_cinema.py",
-      "bytes": 15743,
-      "sha256": "fc6f25f371927f270b61772b4e7842da3aaf879da01cbd623beef1d1342ff4f3"
+      "bytes": 16165,
+      "sha256": "372eeb808f502cee8e417051dee1d3372a7e8b550a30e1e73d26347968123daf"
+    },
+    {
+      "path": "scripts/showcase_coordinates.py",
+      "bytes": 14369,
+      "sha256": "367a3d0047065186c44219126e0d5859a5b32f5f1bdb8f74fce05feeaebb692d"
     },
     {
       "path": "scripts/showcase_dsp.py",
@@ -455,13 +465,18 @@
     },
     {
       "path": "scripts/showcase_evidence.py",
-      "bytes": 6025,
-      "sha256": "3c4b2251581678eb6b0e622475c3d45d84b95d4b18ebd7d65598e1f8f6cecee3"
+      "bytes": 6040,
+      "sha256": "14616bc0132b4dc0615342c164c3bf68ee556e62c9229424a9c4e05bc080ae9d"
     },
     {
       "path": "scripts/showcase_integrity.py",
-      "bytes": 2486,
-      "sha256": "7b6b1e38ab2d20e7789519f86f4815e83d3f160090b28ac5e1d3b2e3da72baa4"
+      "bytes": 2528,
+      "sha256": "772d2bb515c28e967f2c28a7d9f1845b369c67c9949b5ff1730a055939a0759c"
+    },
+    {
+      "path": "scripts/showcase_molecule.mjs",
+      "bytes": 12408,
+      "sha256": "c3f2384b781097e8cc88e6519f7eebbe5baf9251257966dd08dd0ecf578c0573"
     },
     {
       "path": "scripts/stage_unified_release.py",
@@ -1615,8 +1630,8 @@
     },
     {
       "path": "skill_agent_phase1_2/backend/showcase.py",
-      "bytes": 5584,
-      "sha256": "3c200a2d4a76dba1e37b87ef2d291c1bd70df1706f3640ea1b2e4aa2c0efd358"
+      "bytes": 5591,
+      "sha256": "8ee9de44dda21230735466735a2124a9c1e1914826e068037eff24e556f29e37"
     },
     {
       "path": "skill_agent_phase1_2/backend/staging_recovery.py",
@@ -2950,8 +2965,8 @@
     },
     {
       "path": "skill_agent_phase1_2/tests/test_v070_showcase_video.py",
-      "bytes": 13052,
-      "sha256": "a4822c803c918f7d018000737902ac9508c8247c55487c6bdf89f1aefa6ad9cc"
+      "bytes": 15271,
+      "sha256": "fef58fd4a0c8e1482f2ba1a0ca86d684868cbd89cc594939bb36d40a5f16a171"
     },
     {
       "path": "skill_agent_phase1_2/tests/test_v080_full_loop.py",
@@ -3450,8 +3465,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/showcase-data.ts",
-      "bytes": 7005,
-      "sha256": "e586b8068943fe12b9d83ce4b16c15322de7fc5c2bdd485b71ffc3b77c80b61d"
+      "bytes": 6729,
+      "sha256": "4d643aa9ec9c4b4a177cb8429542a94cde25d59a3d7954c3f81fa5d480b5d547"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/showcase-narration.json",
@@ -3460,13 +3475,13 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/showcase-pocket.ts",
-      "bytes": 7029,
-      "sha256": "d14d244b18c3ed7acae6b9836c13b0a0b899358a8e82ccde4c19aaa6102a5839"
+      "bytes": 2049,
+      "sha256": "c048a71a90b28443f3755a425b67888965e319ecaa7f50552d4c708daa28858b"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/showcase-scene.ts",
-      "bytes": 14438,
-      "sha256": "ffa8549ab3c67dbde5e3079bf42f3f24935028b6977573163e30c06cd74b6962"
+      "bytes": 14351,
+      "sha256": "c93d66edd98f0eb6af86283e9c551097a643a6900f5bcdde481ca4870ba3987c"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/showcase-score.json",
@@ -3475,8 +3490,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/showcase-theater.tsx",
-      "bytes": 11550,
-      "sha256": "f08e8da4c861e387d6e2262bc26ef94c7d0e6af3f0e7c2c9ac4d4233dcaaee19"
+      "bytes": 12031,
+      "sha256": "b03922879d87903d0730178047f80a99418943ecc8a52f85cb8d486c95fd3643"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/structure-view.tsx",
@@ -3695,8 +3710,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/tests/showcase-theater.test.mjs",
-      "bytes": 7840,
-      "sha256": "09d8a34c92e4562402746687290a26a3135672c5faae3de778c1a6590dbdc040"
+      "bytes": 8377,
+      "sha256": "df4574603e35692ddb9aa721d41f3efaad7411afba2be1aa0b6815df0ab00ddd"
     },
     {
       "path": "skill_agent_phase1_2/web/tests/unified-local-site.test.mjs",

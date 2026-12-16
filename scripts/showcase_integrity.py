@@ -61,5 +61,5 @@ def verify_capture(directory):
           len(capture["plates"])==24 and capture["facts"]["figures"]==list(range(1,8)), "Capture identity")
     for key,row in capture["plates"].items():
         p=directory/"plates"/(key+".png")
-        check(key.isalnum() and p.resolve()==p and sha(p.read_bytes())==row["sha256"] and
+        check(row["locale"]=="en" and row["cjk"]==0 and key.isalnum() and p.resolve()==p and sha(p.read_bytes())==row["sha256"] and
               (row["width"],row["height"])==(3840,2160),"Plate integrity")

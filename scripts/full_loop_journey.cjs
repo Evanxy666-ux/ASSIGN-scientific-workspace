@@ -98,7 +98,7 @@ async function startPart(name){
   });
   await ctx.addInitScript(title=>{
     if(location.protocol!=='http:')return;
-    localStorage.setItem('assign-m1-language','en');localStorage.setItem('assign.showcase.intro.seen.v3','1');
+    localStorage.setItem('assign-m1-language','en');localStorage.setItem('assign.showcase.intro.seen.v4','1');
     addEventListener('DOMContentLoaded',()=>{
       const style=document.createElement('style');
       style.textContent='#journey-badge,#journey-pointer,.journey-ring{position:fixed;z-index:2147483646;pointer-events:none}'+

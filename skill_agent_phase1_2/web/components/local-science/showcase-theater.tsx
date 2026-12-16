@@ -40,11 +40,11 @@ export function ShowcaseEntry({home,en}:{home:boolean;en:boolean}){
   return <>
     <button type="button" data-testid="open-showcase-theater" className="showcase-open" onClick={()=>setOpen(true)}>
       {en?'▶ Concept film':'▶ 概念片头'}</button>
-    {open&&createPortal(<AssignShowcaseTheater onClose={close}/>,document.body)}
+    {open&&createPortal(<AssignShowcaseTheater en={en} onClose={close}/>,document.body)}
   </>;
 }
 
-export function AssignShowcaseTheater({renderOnly=false,onClose}:{renderOnly?:boolean;onClose?:()=>void}){
+export function AssignShowcaseTheater({en=true,renderOnly=false,onClose}:{en?:boolean;renderOnly?:boolean;onClose?:()=>void}){
   const [mode,setMode]=useState<Mode>('intro15');
   const [muted,setMuted]=useState(true),[playing,setPlaying]=useState(!renderOnly);
   const [ms,setMs]=useState(0),[status,setStatus]=useState<Status>();
@@ -62,12 +62,12 @@ export function AssignShowcaseTheater({renderOnly=false,onClose}:{renderOnly?:bo
     const el=video.current;
     if(!el||el.readyState<1)return;
     const drift=pos-el.currentTime*1000;
-    if(force||(!el.seeking&&Math.abs(drift)>60)){
+    if(force||(!el.seeking&&Math.abs(drift)>23)){
       el.playbackRate=1;
       el.currentTime=pos/1000;
     }else if(!el.seeking&&!el.paused){
       // Correct small clock skew continuously. A hard seek discards the decoded GOP.
-      const rate=Math.abs(drift)<10?1:1+Math.max(-.08,Math.min(.08,drift/450));
+      const rate=Math.abs(drift)<10?1:1+Math.max(-.08,Math.min(.08,drift/225));
       if(Math.abs(el.playbackRate-rate)>.007)el.playbackRate=rate;
     }
   },[]);
@@ -188,43 +188,43 @@ export function AssignShowcaseTheater({renderOnly=false,onClose}:{renderOnly?:bo
       data-audio-track={track} muted playsInline preload="auto"
       poster={status?.videos.poster?VIDEO_ROOT+'/video/poster':undefined}
       src={VIDEO_ROOT+'/video/'+key} onError={()=>setFailed(f=>({...f,[key]:true}))}
-      aria-label="ASSIGN 科研工作流影片"/>:<canvas width={1920} height={1080} ref={canvas} data-audio-track={track} data-testid="showcase-canvas" aria-label="ASSIGN 科研工作流概念影片"/>}
+      aria-label={en?'ASSIGN research film':'ASSIGN 科研工作流影片'}/>:<canvas width={1920} height={1080} ref={canvas} data-audio-track={track} data-testid="showcase-canvas" aria-label={en?'ASSIGN workflow preview':'ASSIGN 科研工作流概念影片'}/>}
     <span className="showcase-title" data-testid="showcase-title">{LOCKED_ASSIGN_TITLE}</span>
   </>;
   if(renderOnly)return <div className="showcase-render">{screen}</div>;
-  return <div ref={dialog} role="dialog" aria-modal="true" aria-label="ASSIGN 概念片头" tabIndex={-1}
+  return <div ref={dialog} role="dialog" aria-modal="true" aria-label={en?'ASSIGN concept film':'ASSIGN 概念片头'} tabIndex={-1}
     data-testid="showcase-theater" data-mode={mode} data-playing={playing} data-muted={muted} className="showcase-theater">
     <div className="showcase-bar">
-      <button data-testid="showcase-intro" aria-pressed={mode==='intro15'} onClick={()=>choose('intro15')}>15 秒概念片头</button>
-      <button data-testid="showcase-full" aria-pressed={mode==='full75'} onClick={()=>choose('full75')}>75 秒完整介绍大片</button>
+      <button data-testid="showcase-intro" aria-pressed={mode==='intro15'} onClick={()=>choose('intro15')}>{en?'15s Concept Opener':'15 秒概念片头'}</button>
+      <button data-testid="showcase-full" aria-pressed={mode==='full75'} onClick={()=>choose('full75')}>{en?'75s Full Walkthrough':'75 秒完整介绍大片'}</button>
       <span className="showcase-heading">{LOCKED_ASSIGN_TITLE}</span>
-      <button data-testid="showcase-skip" onClick={onClose}>跳过进入工作台 · Esc</button>
+      <button data-testid="showcase-skip" onClick={onClose}>{en?'Enter Workspace · Esc':'跳过进入工作台 · Esc'}</button>
     </div>
     <div className="showcase-picture" data-captions={showText}>
       {screen}
       {showText&&<div className="showcase-caption-lane">
         {cue&&<div data-testid="showcase-subtitle-overlay" className="showcase-captions">
           {subtitle!==3&&<div lang="en-GB">{cue.en}</div>}
-          {subtitle!==2&&<div lang="zh-CN">{cue.zh}</div>}
+          {subtitle!==1&&<div lang="zh-CN">{cue.zh}</div>}
         </div>}
       </div>}
     </div>
     <div className="showcase-bar">
-      <button data-testid="showcase-play" onClick={()=>{if(at.current>=limit)seek(0);setPlaying(!playing);}}>{playing?'Ⅱ 暂停':'▶ 播放'}</button>
+      <button data-testid="showcase-play" onClick={()=>{if(at.current>=limit)seek(0);setPlaying(!playing);}}>{en?(playing?'Ⅱ Pause':'▶ Play'):(playing?'Ⅱ 暂停':'▶ 播放')}</button>
       <span>{sec(ms)} / {sec(limit)}</span>
-      <input aria-label="影片进度" type="range" data-testid="showcase-time" min={0} max={limit} step={1} value={ms} onChange={e=>seek(Number(e.target.value))}/>
+      <input aria-label={en?'Playback time':'影片进度'} type="range" data-testid="showcase-time" min={0} max={limit} step={1} value={ms} onChange={e=>seek(Number(e.target.value))}/>
       {mode==='full75'&&<>
-        <button data-testid="showcase-track" title="切换讲解与配乐" aria-pressed={track==='narrated'} onClick={()=>{
+        <button data-testid="showcase-track" title={en?'Switch audio track':'切换讲解与配乐'} aria-pressed={track==='narrated'} onClick={()=>{
           const next=track==='narrated'?'bgm':'narrated';
           audio.setTrack(next);setTrack(next);
-        }}>{track==='narrated'?'英式讲解':'纯享配乐'}</button>
-        <button data-testid="showcase-subtitles" title="讲解字幕" aria-pressed={showText}
-          onClick={()=>setSubtitle(v=>(v+1)%4)}>字幕: {['关','中英','EN','中文'][subtitle]}</button>
+        }}>{en?(track==='narrated'?'British Narration':'Instrumental Score'):(track==='narrated'?'英式讲解':'纯享配乐')}</button>
+        <button data-testid="showcase-subtitles" title={en?'Narration subtitles':'讲解字幕'} aria-pressed={showText}
+          onClick={()=>setSubtitle(v=>(v+1)%4)}>{en?'Subtitles: ':'字幕: '}{[en?'Off':'关','EN','EN+ZH',en?'ZH':'中文'][subtitle]}</button>
       </>}
       <button data-testid="showcase-sound" onClick={()=>{
         try{audio.setMuted(!muted);audio.seek(at.current,limit,playing);setMuted(!muted);}catch{setMuted(true);}
-      }}>{muted?'开启音效':'静音'}</button>
-      {status?.videos[key]&&<a download data-testid="showcase-download" href={VIDEO_ROOT+'/video/'+key+'?download=1'}>下载 1080p60 MP4</a>}
+      }}>{en?(muted?'Sound On':'Mute'):(muted?'开启音效':'静音')}</button>
+      {status?.videos[key]&&<a download data-testid="showcase-download" href={VIDEO_ROOT+'/video/'+key+'?download=1'}>{en?'Download 1080p60 MP4':'下载 1080p60 MP4'}</a>}
     </div>
   </div>;
 }

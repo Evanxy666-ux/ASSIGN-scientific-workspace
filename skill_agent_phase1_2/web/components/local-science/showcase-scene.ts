@@ -61,15 +61,15 @@ function chrome(c:C,t:number,index:number){
   }
 }
 function caption(c:C,index:number,u:number){
-  let [,zh,en]:readonly [number,string,string]=acts[index];
+  let [,heading,en]:readonly [number,string,string]=acts[index];
   if(index===4&&typeof window!=='undefined'&&window.location.port==='46770'){
-    zh='靶点反钓定母体 · SynCraft 本地规则改构与性质对照';
+    heading='Exploratory targets and property trade-offs';
     en='Target-Fishing Hypotheses · Local Rule Editing & Property Comparison';
   }
   c.save();
   c.translate(0,13*(1-ease(u/.7)));
   line(c,96,874,96,970,gold,4);
-  text(c,zh,125,912,44,white,600,1680);text(c,en,126,965,30,muted,400,1700);
+  text(c,heading,125,912,44,white,600,1680);text(c,en,126,965,30,muted,400,1700);
   c.restore();
 }
 function title(c:C,x:number,y:number,start:number,px:number,center=false){
@@ -111,12 +111,12 @@ function opening(c:C,t:number){
   c.fillStyle=g;c.fillRect(0,0,1920,1080);
   c.save();c.globalAlpha=1-clear;
   text(c,'01   /   MOLECULAR SPACE',96,177,21,mint,600,540,mono);
-  text(c,'概念示意   /   CONCEPT VISUAL',96,216,19,muted);
+  text(c,'7TM   /   SCHEMATIC VIEW',96,216,19,muted);
   const r=181+230*(1-ease(t/7.5));
   for(let i=0;i<4;i++)arc(c,925,492,r,PI/2*i+t*.22,.31,'#c3fff1a6',2);
   c.textAlign='right';
   text(c,t<7.5?'LIGAND    /    APPROACH':'POCKET    /    CONTACT',1822,732,23,gold,600,520,mono);
-  text(c,t<7.5?'配体接近结合口袋':'氢键  ·  疏水接触',1822,783,31,white);
+  text(c,t<7.5?'Extracellular pocket':'Membrane orientation',1822,783,31,white);
   c.restore();
   if(clear>0){
     c.save();c.globalAlpha=clear;
@@ -150,7 +150,7 @@ function opening(c:C,t:number){
 function fallback(c:C,label:string,x:number,y:number,w:number,h:number,t:number){
   box(c,x,y,w,h,12,'#0a2c35');
   text(c,'ASSIGN   /   '+label.toUpperCase(),x+50,y+74,29,mint,600,w-100,mono);
-  text(c,'矢量示意   ·   CONCEPT VIEW',x+50,y+123,21,muted);
+  text(c,'SCHEMATIC VIEW',x+50,y+123,21,muted);
   const cx=x+w*.55,cy=y+h*.58;
   for(let i=0;i<6;i++){
     const a=i*PI/3-t*.16,r=h*.25;
@@ -278,7 +278,7 @@ function finale(c:C,t:number){
   title(c,960,572,elapsed-2,37,true);
   c.textAlign='center';
   box(c,427,692,1066,71,36,'#382f22a0','#e0a23acc');
-  text(c,'SHA-256 全链路可审计 · 提名分子仅作待实验验证计算探针',960,739,32,gold,600,1010);
+  text(c,'SHA-256   /   END-TO-END AUDITABLE PROVENANCE',960,739,32,gold,600,1010);
   text(c,validation,960,809,26,white,500);
   text(c,repo,960,1032,24,mint,500,1500,mono);
   c.restore();caption(c,6,elapsed);
@@ -291,7 +291,7 @@ export function drawShowcase(c:C,ms:number,plates:Plates){
   if(act===0)opening(c,t);else if(act===6)finale(c,t);else workflow(c,t,act,plates);
   chrome(c,t,act);
   if(act>=1&&act<=5&&typeof window!=='undefined'&&window.location.port==='46770'){
-    c.textAlign='right';text(c,t>=28.5&&t<34||t>=37.7&&t<46?'隔离演示  /  结构研究样例':'隔离演示  /  筛选与报告样例',1822,1038,20,muted);c.textAlign='left';
+    c.textAlign='right';text(c,t>=28.5&&t<34||t>=37.7&&t<46?'ISOLATED PREVIEW  /  STRUCTURE':'ISOLATED PREVIEW  /  WORKSPACE',1822,1038,20,muted);c.textAlign='left';
   }
   const flash=Math.max(0,...acts.slice(1).map(([s])=>1-Math.abs(t-s)/.48));
   if(flash){c.globalAlpha=flash**2;glow(c,960,500,1240,'#77ffee52');}

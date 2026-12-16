@@ -3,12 +3,19 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
 const {chromium}=require(path.join(process.env.USERPROFILE,'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright'));
 const [mode,output,study]=process.argv.slice(2);
 assert.equal(mode,'candidate');
-const qa=path.resolve('D:/ASSIGN/qa/v081-google-flow-showcase');
+const qa=path.resolve('D:/ASSIGN/qa/v082-biological-english-showcase');
 const evidence=path.join(qa,'evidence'),origin='http://127.0.0.1:46770';
 const locationRoot=path.join(qa,'promo');
 const data=JSON.parse(fs.readFileSync(path.join(evidence,'replay.json'),'utf8'));
 assert.equal(data.study,'1df9f10d-c6d9-40bc-9363-ed56e2c5220f');
 const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
+const cjk=/[\u3400-\u9fff\uf900-\ufaff]/;
+assert.equal(data.reports[0].locale,'en');
+for(let i=1;i<=7;i++){
+  const svg=fs.readFileSync(path.join(evidence,'figure-'+i+'.svg'));
+  assert.equal(hash(svg),data.reports[0].article.figures[i-1].svg_sha256);
+  assert(!cjk.test(svg.toString('utf8')),'CJK in figure '+i);
+}
 const launch=()=>chromium.launch({channel:'chrome',headless:true,args:['--no-proxy-server','--no-first-run','--disable-background-networking','--disable-renderer-backgrounding','--disable-background-timer-throttling','--disable-backgrounding-occluded-windows','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
 
 assert.equal(path.resolve(output),locationRoot);
@@ -25,10 +32,10 @@ async function run(){
   for(const item of [locationRoot,plateDir])assert.equal(fs.realpathSync.native(item),item);
   const browser=await launch();
   try{
-    const context=await browser.newContext({viewport:{width:1920,height:1080},deviceScaleFactor:2,locale:'zh-CN',serviceWorkers:'block',acceptDownloads:false});
+    const context=await browser.newContext({viewport:{width:1920,height:1080},deviceScaleFactor:2,locale:'en-US',serviceWorkers:'block',acceptDownloads:false});
     await context.addInitScript(()=>{
-      localStorage.setItem('assign.showcase.intro.seen.v3','1');
-      localStorage.setItem('assign-m1-language','zh');
+      localStorage.setItem('assign.showcase.intro.seen.v4','1');
+      localStorage.setItem('assign-m1-language','en');
     });
     const page=await context.newPage();page.setDefaultTimeout(18000);
     await page.route('**/*',r=>{
@@ -94,6 +101,13 @@ async function run(){
         return !all.some(s=>sensitive.test(s));
       });
       assert(safe,'SENSITIVE_FIELD_IN_VIEW');
+      const capturedText=await page.locator('#showcase-print,#document-cut').evaluate(el=>{
+        const inline=[...el.querySelectorAll('img')].filter(im=>im.src.startsWith('data:image/svg+xml'));
+        return [el.innerText,...inline.map(im=>im.src.includes(';base64,')?
+          new TextDecoder().decode(Uint8Array.from(atob(im.src.split(',')[1]),c=>c.charCodeAt(0))):decodeURIComponent(im.src))].join('\n');
+      });
+      const failures=capturedText.match(/[\u3400-\u9fff\uf900-\ufaff]+/g);
+      assert(!cjk.test(capturedText),'CJK in '+name+' '+failures?.slice(0,6).join(' '));
       // The print overlay is fixed in viewport coordinates. Scrolling an
       // element screenshot can expose the underlying site during layout.
       const png=await page.screenshot({type:'png',scale:'device',animations:'disabled',style});
@@ -101,7 +115,7 @@ async function run(){
       assert(width===3840&&height===2160);
       const filename=path.join(plateDir,name+'.png');
       fs.writeFileSync(filename+'.new',png,{flag:'wx'});fs.renameSync(filename+'.new',filename);
-      meta.plates[name]={sha256:hash(png),width,height,route:new URL(page.url()).pathname};
+      meta.plates[name]={locale:'en',cjk:0,sha256:hash(png),width,height,route:new URL(page.url()).pathname};
       console.log('PLATE',name,width,height);
     }
     // Compose a capture-only print view from complete live DOM elements.
@@ -118,7 +132,7 @@ async function run(){
         style.textContent+=`
           #showcase-print .library-row{display:flex;align-items:center;gap:16px;border:1px solid #dae4e4;padding:16px;margin-top:14px;border-radius:10px}
           #showcase-print .library-row[aria-current=true]{background:#e0f5ee;border-color:#80cbbb}
-          #showcase-print .library-choice{flex:1;display:grid;grid-template-columns:148px 72px 1fr;gap:9px;align-items:center;text-align:left;background:none;border:0;color:#15363c;font-size:17px}
+          #showcase-print .library-choice{flex:1;display:grid;grid-template-columns:176px 130px 1fr;gap:9px;align-items:center;text-align:left;background:none;border:0;color:#15363c;font-size:17px}
           #showcase-print .library-choice small{grid-column:1/-1;font-size:16px;color:#316464}
           #showcase-print .library-row .actions{display:flex;gap:9px}
           #showcase-print .library-row .actions button{background:white;color:#11434b;border:1px solid #b3cbca;padding:8px 12px;border-radius:6px}
@@ -145,7 +159,7 @@ async function run(){
             if(steps.length!==6)throw Error('Missing steps');
             for(const [i,step] of steps.entries()){
               const card=step.querySelector('small[data-done="true"]');
-              if(!card||card.textContent.trim()!=='✓ 已完成 · '+counts[i]+' 项'||!(counts[i]>0))
+              if(!card||card.textContent.trim()!=='✓ Complete · '+counts[i]||!(counts[i]>0))
                 throw Error('Incomplete evidence on pipeline step '+(i+1));
             }
             group.style.cssText='position:absolute;inset:0;background:#f0f8f7';
@@ -158,7 +172,7 @@ async function run(){
             continue;
           }
           if(name==='directory'){
-            copy.setAttribute('aria-label','科研研究');
+            copy.setAttribute('aria-label','Research');
             const rows=[...copy.querySelectorAll('.dir-study')];
             const targets=['Q01973','Q15391','P07550','P00918'];
             const picks=targets.map(a=>rows.find(row=>{
@@ -167,6 +181,11 @@ async function run(){
             }));
             if(picks.some(p=>!p))throw Error('Missing target');
             copy.replaceChildren(...picks);
+            picks.forEach((row,i)=>{
+              const node=row.querySelector('strong');
+              if(/[\u3400-\u9fff\uf900-\ufaff]/.test(node.textContent))
+                node.textContent=['ROR1','P2Y14R','ADRB2','CA2'][i]+' · '+targets[i]+' research';
+            });
             copy.style.cssText='display:grid;gap:12px;width:100%';
           }
           if(name==='screening'){
@@ -179,9 +198,18 @@ async function run(){
             [...copy.querySelectorAll('tbody')].forEach(body=>[...body.rows].slice(name==='admet'?9:5).forEach(row=>row.remove()));
             if(name==='admet')copy.querySelectorAll('tr').forEach(row=>[...row.cells].slice(7).forEach(cell=>cell.remove()));
           }
+          if(name==='directory'||name==='cases'){
+            const walker=document.createTreeWalker(copy,NodeFilter.SHOW_TEXT);
+            let node;
+            const labels={'研究':'Study','筛选':'Screening','分子':'Molecules','条记录':'records','个候选':'candidates','靶点':'Target','案例':'Case','工作台':'Workspace','人类':'Human','打开':'Open','更新':'Updated'};
+            while((node=walker.nextNode()))node.data=node.data.replace(/[\u3400-\u9fff\uf900-\ufaff]+/g,s=>labels[s]??s);
+          }
           if(name==='cases')copy.style.padding='32px 42px';
+          if(name==='library')copy.querySelectorAll('.library-row').forEach(row=>{
+            row.querySelector('.library-choice b').textContent=row.dataset.locale==='en'?'English (EN)':'Chinese (ZH)';
+          });
           if(name==='library')copy.querySelectorAll('time').forEach(el=>{
-            if(!el.hasAttribute('datetime')){const label=document.createElement('span');label.textContent='导出快照';el.replaceWith(label);}
+            if(!el.hasAttribute('datetime')){const label=document.createElement('span');label.textContent='Exported snapshot';el.replaceWith(label);}
           });
           if(name==='wizard'){
             copy.querySelectorAll('td details').forEach(detail=>{
@@ -196,7 +224,7 @@ async function run(){
             if(rows.length!==14||expected.length!==rows.length)throw Error('Incomplete consensus rows');
             rows.forEach((row,i)=>{
               const headers=[...row.closest('table').tHead.rows[0].cells].map(c=>c.textContent.trim());
-              const values=['分子','Predicted IC50-like (nM)','接触共识'].map(title=>row.cells[headers.indexOf(title)]?.textContent.trim());
+              const values=['Ligand','Predicted IC50-like (nM)','Contacts'].map(title=>row.cells[headers.indexOf(title)]?.textContent.trim());
               if(values.some((v,j)=>!v||v!==expected[i][j]))throw Error('Consensus cell mismatch in row '+(i+1));
             });
           }
@@ -205,7 +233,7 @@ async function run(){
           if(name==='design'&&copy.tagName==='SECTION')copy.querySelectorAll(':scope > *:not(.sc-title,.sc-molecules,.sc-legend,.sc-qc)').forEach(e=>e.remove());
           if(name==='reports'){
             copy.querySelectorAll(':scope > *:not(header,h2,h3,p,aside)').forEach(e=>e.remove());
-            if(copy.querySelector('p')?.textContent.includes('0 份分子身份匹配的结构预测'))copy.querySelector('aside')?.remove();
+            if(copy.querySelector('p')?.textContent.includes('0 identity-matched predictions'))copy.querySelector('aside')?.remove();
           }
           if(name==='appendix'){
             copy.open=true;
@@ -266,7 +294,7 @@ async function run(){
     const studies=await context.request.get(origin+'/api/v1/researches',{maxRedirects:0}).then(r=>r.json());
     assert(studies.items.some(r=>r.id===study&&r.target_accession==='Q15391'));
     meta.targets=['Q01973','Q15391','P07550','P00918'].filter(a=>studies.items.some(s=>s.target_accession===a));
-    await page.getByRole('button',{name:'科研研究',exact:true}).click();await settle();
+    await page.getByRole('button',{name:'Research',exact:true}).click();await settle();
     await panel('directory',page.locator('.dir-list').first(),980);
     await go('cases',{},null);await panel('cases',page.locator('.case-cards article.panel').first(),810);
     await go('candidates');await tid('candidate-comparison').waitFor();
@@ -276,6 +304,7 @@ async function run(){
     meta.pipeline={steps:data.steps,basis:'Distinct screens, PDB entries, prediction runs, fishing returns, ADMET products and exported manuscripts'};
     await panel('pipeline',page.locator('.study-pipeline').first());
     const version=(await api('workspace')).versions.find(v=>v.row_count===14&&v.unique_count===13);assert(version);
+    await page.mouse.move(0,0);
     await panel('screening',row.locator('xpath=ancestor::table[1]'),1120);
     const svg=data.molecules.find(m=>m.name===data.facts.parent).svg;
     assert(!/<script|onload\s*=|<foreignObject/i.test(svg));
@@ -290,7 +319,7 @@ async function run(){
     const leadFig=page.locator('.literature-workspace .evidence-molecules figure').filter({hasText:'PPTN'}).first();
     await panel('literature',leadFig,600);
     const refs=data.references.filter((r,i,a)=>a.findIndex(q=>q.pdb_entry===r.pdb_entry)===i);
-    await proof('reference',table,{title:'公开实验参考结构   /   P2Y14R',cols:['PDB','配体','链','实验方法','分辨率'],
+    await proof('reference',table,{title:'Public Experimental Reference Structures   /   P2Y14R',cols:['PDB','Ligand','Chain','Experimental Method','Resolution'],
       rows:refs.map(r=>[r.pdb_entry,r.instance.ccd,r.instance.auth_chain,r.experimental_method[0],r.resolution[0]+' Å'])});
     await go('binding-predictions',{bpTab:'residues'});
     const groups=tid('seed-consensus');
@@ -300,21 +329,21 @@ async function run(){
     const pose=fs.readFileSync(path.join(evidence,'pose.png'));assert.equal(hash(pose),data.pose_sha256);
     await proof('pose',still,'data:image/png;base64,'+pose.toString('base64'));
     const parent=data.groups.find(g=>g.name==='89380218'&&g.accession==='Q15391');
-    await proof('prediction',table,{title:'89380218   /   4.0 Å 参考口袋重叠',cols:['参考结构','可比较残基','Jaccard','共识残基数'],
+    await proof('prediction',table,{title:'89380218   /   4.0 Å Reference Pocket Overlap',cols:['Reference Structure','Comparable Residues','Jaccard','Consensus Residues'],
       rows:parent.references.map(r=>[r.name,r.evaluable,r.jaccard.toFixed(4),parent.consensus.length])});
     await go('target-fishing');
-    await proof('fishing',table,{title:'DrugCLIP   /   探索性脱靶假说 · 多结构域窗口',cols:['基因','UniProt','窗口','计算重复'],
+    await proof('fishing',table,{title:'DrugCLIP   /   Exploratory Off-Target Hypotheses · Domain Windows',cols:['Gene','UniProt','Domain Window','Computational Seeds'],
       rows:data.proteins.windows.map(r=>[r.gene_symbol,r.accession,r.start+'–'+r.end,r.groups[0].n])});
     await go('syncraft',{mode:'CAMPAIGN',tab:'new',parent:data.campaign.identity_hash});
     const picks=data.reports[0].nominated_molecules.map(name=>data.campaign.items.find(x=>x.name===name&&x.admet));
     assert.equal(picks.length,2);assert(picks.every(x=>x&&Object.keys(x.admet).length===41));
     const metrics=Object.keys(picks[0].admet);
     assert.equal(metrics.length,41);
-    await proof('admet',table,{title:'ADMET   /   41 项性质预测节选',cols:['指标',...picks.map(x=>x.name)],
+    await proof('admet',table,{title:'ADMET   /   41 Predicted Property Endpoints (Selected)',cols:['Endpoint',...picks.map(x=>x.name)],
       rows:metrics.slice(0,7).map(m=>[m,...picks.map(x=>x.admet[m].toFixed(4))])});
     await go('reports');
     const library=tid('manuscript-library'),report=tid('manuscript-reader');
-    await library.locator('[data-mode="deterministic"][data-locale="zh"]').waitFor();
+    await library.locator('[data-mode="deterministic"][data-locale="en"][aria-current="true"]').waitFor();
     assert.equal(await report.getAttribute('data-report-id'),data.reports[0].id);
     assert.equal(await library.locator('[data-locale="en"]').count(),1);
     await panel('library',library,1100);await panel('reports',report,940);
@@ -324,7 +353,7 @@ async function run(){
       await proof('figure'+n,still,src);
       if(n===7)await proof('design',still,src);
     }
-    await panel('table',report.locator('table').filter({has:page.locator('caption').filter({hasText:'实验提名'})}).first(),2210);
+    await panel('table',report.locator('table').filter({has:page.locator('caption').filter({hasText:'Experimental priorities'})}).first(),2210);
     await panel('appendix',report.locator('details.provenance-drawer'),1080);
     assert.equal(Object.keys(meta.plates).length,24);
     for(const [name,item] of Object.entries(meta.plates)){

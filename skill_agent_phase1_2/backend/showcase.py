@@ -9,14 +9,14 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, HTTPException
 from starlette.responses import FileResponse
 
-FILES = {"intro": "ASSIGN_v0.8.1_Intro_15s_1080p60.mp4",
-         "full": "ASSIGN_v0.8.1_Showcase_Full_1080p60.mp4",
-         "poster": "ASSIGN_v0.8.1_Poster_1080p.png"}
-AUDIOS = {"intro": "ASSIGN_v0.8.1_Intro_15s_48k.m4a",
-          "full": "ASSIGN_v0.8.1_Showcase_Full_48k.m4a",
-          "bgm": "ASSIGN_v0.8.1_Showcase_BGM_48k.m4a"}
-SUBTITLES = {"en": "ASSIGN_v0.8.1_Showcase_Subtitles_EN.vtt",
-             "zh": "ASSIGN_v0.8.1_Showcase_Subtitles_ZH.vtt"}
+FILES = {"intro": "ASSIGN_v0.8.2_Intro_15s_1080p60.mp4",
+         "full": "ASSIGN_v0.8.2_Showcase_Full_1080p60.mp4",
+         "poster": "ASSIGN_v0.8.2_Poster_1080p.png"}
+AUDIOS = {"intro": "ASSIGN_v0.8.2_Intro_15s_48k.m4a",
+          "full": "ASSIGN_v0.8.2_Showcase_Full_48k.m4a",
+          "bgm": "ASSIGN_v0.8.2_Showcase_BGM_48k.m4a"}
+SUBTITLES = {"en": "ASSIGN_v0.8.2_Showcase_Subtitles_EN.vtt",
+             "zh": "ASSIGN_v0.8.2_Showcase_Subtitles_ZH.vtt"}
 PLATES = ("directory", "screening", "literature", "prediction", "fishing", "design", "reports",
           "pipeline", "cases", "reference", "wizard", "pose", "admet", "library", "table", "appendix",
           "figure1", "figure2", "figure3", "figure4", "molecule", "figure5", "figure6", "figure7")
@@ -25,7 +25,7 @@ PLATES = ("directory", "screening", "literature", "prediction", "fishing", "desi
 def media_directory(settings):
     ports = urlsplit(settings.origin).port, urlsplit("http://" + settings.api_host).port
     if ports == (46770, 46771):
-        return Path("D:/ASSIGN/qa/v081-google-flow-showcase/promo")
+        return Path("D:/ASSIGN/qa/v082-biological-english-showcase/promo")
     if ports == (20770, 20771):
         return Path("D:/ASSIGN/media/promo")
     return None
