@@ -475,8 +475,8 @@
     },
     {
       "path": "scripts/showcase_molecule.mjs",
-      "bytes": 12408,
-      "sha256": "c3f2384b781097e8cc88e6519f7eebbe5baf9251257966dd08dd0ecf578c0573"
+      "bytes": 12424,
+      "sha256": "b336a62701f676dce202c67299e323db09dade3566bafa743d58e7747225c4be"
     },
     {
       "path": "scripts/stage_unified_release.py",

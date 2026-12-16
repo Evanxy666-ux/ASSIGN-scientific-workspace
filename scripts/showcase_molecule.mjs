@@ -221,7 +221,7 @@ function setup(key){
        lig.obj.position.y=9.5*(1-f);
        rays.forEach(l=>l.material.opacity=.96*a);
        glow.intensity=13+14*a;
-       camera(centre.clone().add(V([0,7*(1-f),0])),-3.48+.72*ease(t*1.34),.42-.38*ease(t*1.34),30-10*f,.195*f);
+       camera(centre.clone().add(V([0,7*(1-f),0])),-3.48+.72*ease(t*1.34)+.24*(t-369/449),.42-.38*ease(t*1.34),30-10*f,.195*f);
      };
    }
    const colours=[0xe6a145,0xf3dc8d,0x97c1ce,0x7788aa,0xd58d53];
