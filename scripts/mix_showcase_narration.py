@@ -167,7 +167,7 @@ def mix(ff, folder, out, bed_sha256=None):
 def sound_design(ff, out, sources):
     """Trim SFX against the very same source windows used by the picture edit."""
     import numpy as np
-    from showcase_cinema import FLOW
+    from showcase_cinema import FLOW, source_in
     records=[]
     for seconds in (15,75):
         path=out/f"{seconds}.wav"
@@ -179,7 +179,7 @@ def sound_design(ff, out, sources):
             if start>=seconds:break
             key="V"+str(i+1)
             n=round((end-start)*F)
-            off=round((8-end+start)*F/2)
+            off=round(source_in(key)*F)
             # Roll off infrasonic rumble, tame fizzy consonant-like transients, and leave the voice band open.
             raw=filtered(ff,sources[key],"aresample=48000,highpass=f=85:p=2,lowpass=f=9600:p=2,"
                          "equalizer=f=1900:t=q:w=0.9:g=-5,equalizer=f=410:t=q:w=1.2:g=-1.7",2)
@@ -187,8 +187,9 @@ def sound_design(ff, out, sources):
             require(len(bed)>=n-2500 and np.isfinite(bed).all(),"Incomplete atmosphere")
             level=float(np.sqrt((bed**2).mean()))
             require(level>1e-5,"Silent or unusable production sound")
-            target=(-29,-28,-32,-31,-32,-30)[i]
-            gain=min(10**(target/20)/level,.17/np.max(np.abs(bed)))
+            target=(-32,-32,-34,-32,-36,-32)[i]
+            peak_limit=(.105,.11,.15,.15,.065,.16)[i]
+            gain=min(10**(target/20)/level,peak_limit/np.max(np.abs(bed)))
             edge=np.arange(len(bed))
             ramp_in=.5-.5*np.cos(np.pi*np.minimum(1,edge/(.34*F)))
             ramp_out=.5-.5*np.cos(np.pi*np.minimum(1,(len(bed)-1-edge)/(.61*F)))
@@ -196,7 +197,7 @@ def sound_design(ff, out, sources):
             begin=round(start*F)
             effects[begin:begin+len(bed)]=bed
             if seconds==75:
-                records.append(dict(shot=key,start=start,end=end,source_pcm_sha256=hashlib.sha256(raw).hexdigest(),
+                records.append(dict(shot=key,start=start,end=end,source_in=source_in(key),source_pcm_sha256=hashlib.sha256(raw).hexdigest(),
                                     gain_db=round(20*math.log10(gain),3),effect_rms_dbfs=round(10*math.log10((bed**2).mean()),3)))
         combined=.97*music+effects
         # C1-continuous soft ceiling with enough intersample headroom for AAC.

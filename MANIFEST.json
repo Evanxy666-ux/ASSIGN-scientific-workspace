@@ -395,8 +395,8 @@
     },
     {
       "path": "scripts/mix_showcase_narration.py",
-      "bytes": 9759,
-      "sha256": "a3e1d21694dde448290d87e7694f81f54bd6f9e3d6d61b81e008e898b348d7ac"
+      "bytes": 9855,
+      "sha256": "597013722c1ebdc45282fd5d4312f696997f7b79ea428a67c51f9dfca727b9e3"
     },
     {
       "path": "scripts/pre-push-hygiene-audit.py",
@@ -445,8 +445,8 @@
     },
     {
       "path": "scripts/showcase_cinema.py",
-      "bytes": 14169,
-      "sha256": "f59e7af1d4e2d8ec25b80423d4bca8816477c65154ed32883ba940b12bc9eacb"
+      "bytes": 15680,
+      "sha256": "91b6dc34a27177255177238c7bfab7915cbc349a576a3e5c52fad115e1b5eb96"
     },
     {
       "path": "scripts/showcase_dsp.py",

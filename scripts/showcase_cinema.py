@@ -145,7 +145,7 @@ def lettering(last):
         line(d,(100,y+47+51*i),part,35,WHITE,"georgia.ttf")
     if last:
         line(d,(100,766),"计算驱动 · 待实验验证",38,GOLD,"msyhbd.ttc")
-        line(d,(101,845),"89380218-R5    /    89380218-SC1",27,WHITE,"seguisb.ttf")
+        line(d,(101,845),"计算探针     89380218-R5    /    89380218-SC1",27,WHITE)
         line(d,(101,942),"SHA-256     /     全链路可审计",24,MINT)
     return np.asarray(im)
 
@@ -188,9 +188,45 @@ def verify_jobs(ledger_path):
     return selected
 
 
-def native_frames(ff, source, count):
-    # Centre-trim to each act, preserving the native lock point in the second shot.
-    offset=max(0,(8-count/FPS)/2)
+def source_in(key):
+    start,end=FLOW[int(key[1:])-1]
+    # The final convergence occurs in the last two seconds of V4.
+    return 3.95 if key=="V4" else max(0,(8-(end-start))/2)
+
+
+def contact_lights(frame,t,move):
+    """Concept art only. Three glints track the illustrated atom and rim at 11 s."""
+    if not 10.57<t<12.3:
+        return
+    power=ease((t-10.57)/.43)*ease((12.3-t)/1.3)
+    x=409+(t-10.57)*5.0
+    beams=[((x-35,219),(328,202)),((x+14,259),(438,334)),((x+26,195),(477,132))]
+    # Tracked coordinates use the 864-wide reference proxy before the lens move.
+    def xy(point):
+        u,v=move@np.array([point[0]*W/864,point[1]*W/864,1.])
+        return round(u)-800,round(v)-160
+    light=np.zeros((700,700,3),np.uint8)
+    for a,b in beams:
+        p,q=xy(a),xy(b)
+        cv2.line(light,p,q,(90,193,253),2,cv2.LINE_AA)
+        cv2.circle(light,q,5,(175,241,255),-1,cv2.LINE_AA)
+    halo=cv2.GaussianBlur(light,(35,35),6)
+    cv2.addWeighted(light,.95,halo,2.1,0,dst=light)
+    region=frame[160:860,800:1500]
+    cv2.addWeighted(region,1.,light,power,0,dst=region)
+
+
+@lru_cache(maxsize=1)
+def concept_credit():
+    im=Image.new("RGBA",(W,H))
+    d=ImageDraw.Draw(im)
+    d.rounded_rectangle((1555,55,1844,109),27,fill=(3,20,28,190))
+    line(d,(1577,70),"分子示意   /   CONCEPT",22,WHITE)
+    return np.asarray(im)
+
+
+def native_frames(ff, source, count, key):
+    offset=source_in(key)
     graph="framerate=fps=60:interp_start=0:interp_end=255:scene=100,scale=1920:1080:flags=lanczos,tpad=stop_mode=clone:stop_duration=0.1"
     command=[ff,"-nostdin","-loglevel","error","-ss",str(offset),"-i",str(source),"-an","-vf",graph,
              "-frames:v",str(count),"-pix_fmt","bgr24","-f","rawvideo","-"]
@@ -221,7 +257,7 @@ def compose(ff,folder,selected,out):
             count=round((stop-start)*FPS)
             check(clock==round(start*FPS),"Edit timebase")
             is_motion=key.startswith("V")
-            scene=native_frames(ff,selected[key],count) if is_motion else None
+            scene=native_frames(ff,selected[key],count,key) if is_motion else None
             flat=None if is_motion else spread(folder,row)
             print("Shot",key,start,stop,flush=True)
             for i in range(count):
@@ -230,13 +266,19 @@ def compose(ff,folder,selected,out):
                 step=i/max(1,count-1)
                 zoom=1.003+(.017 if is_motion else .028)*step
                 move=cv2.getRotationMatrix2D((1030,510),0,zoom)
-                frame=cv2.warpAffine(src,move,(W,H),flags=cv2.INTER_LINEAR,borderMode=cv2.BORDER_REFLECT)
+                if key=="V2":
+                    move[0,2]+=270*ease((t-7.5)/3.4)
+                frame=cv2.warpAffine(src,move,(W,H),flags=cv2.INTER_LINEAR,borderMode=cv2.BORDER_REPLICATE)
+                if key=="V2":
+                    contact_lights(frame,t,move)
                 if key in ("V2","V6"):
                     opacity=ease((t-10.46)/.54 if key=="V2" else (t-67.5)/1.3)
                     if opacity:
                         graded=cv2.add(cv2.multiply(frame,shade,dtype=cv2.CV_32F),dark)
                         cv2.addWeighted(frame,1-opacity,graded,opacity,0,dst=frame,dtype=cv2.CV_8U)
                         overlay(frame,slate[key=="V6"],opacity)
+                if is_motion:
+                    overlay(frame,concept_credit(),.92)
                 if not is_motion:
                     cv2.line(frame,(86,1028),(1832,1028),(70,76,46),1,cv2.LINE_AA)
                     cv2.line(frame,(86,1028),(86+int(1746*t/75),1028),(177,210,70),2,cv2.LINE_AA)
