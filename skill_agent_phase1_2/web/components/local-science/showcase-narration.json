@@ -10,7 +10,7 @@
     "ADMET": "ad-met",
     "PPTN": "P P T N",
     "9J0I": "nine J zero I",
-    "cryo-EM": "cryo E M",
+    "cryo-EM": "cry-oh E M",
     "four-ångström": "four angstrom"
   },
   "cues": [
@@ -33,19 +33,19 @@
       "zh": "RDKit 核验分子身份与立体化学。文献先导物 PPTN 与冷冻电镜参考结构 PDB 9J0I 一并登记。",
       "rate": 4,
       "headMs": 147,
-      "speechEnd": 33.039,
-      "mp3Sha256": "8d8d42a4e8e142b67af3e875283f4b5e3c60774599970bd937fdb240341ea3e3"
+      "speechEnd": 33.136,
+      "mp3Sha256": "4dcdaf8175524cf3500f562ab62ca4af9f1da81269fab90c41128c9ea8845fdf"
     },
     {
       "id": "act3_boltz_plip",
       "start": 34.35,
       "end": 45.55,
-      "en": "Across 64 Boltz-2 predictions, five seeds test each primary pose. We compare predicted affinity, residue contacts and four-ångström Jaccard overlap.",
+      "en": "Across 64 Boltz-2 predictions, we use five seeds per primary ligand. We compare predicted affinity, residue contacts and four-ångström Jaccard overlap.",
       "zh": "64 次 Boltz-2 预测中，主靶每个分子使用 5 个计算重复。对照预测亲和力、残基接触与 4.0 Å 口袋 Jaccard 重叠。",
       "rate": 3,
-      "headMs": 140,
-      "speechEnd": 44.444,
-      "mp3Sha256": "a48dac2f0d330da28aed380c2df32a2586d5e6724776d9c19a37bcc3fcb85fc9"
+      "headMs": 141,
+      "speechEnd": 44.429,
+      "mp3Sha256": "cdbd7a9ffc6feb6e5483e184e87b522a377e7ee12bcbfe0bdfcbe0ef3e754ad5"
     },
     {
       "id": "act4_fishing_syncraft",

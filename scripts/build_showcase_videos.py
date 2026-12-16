@@ -11,20 +11,20 @@ from uuid import uuid4
 
 import imageio_ffmpeg
 from synthesize_showcase_audio import synthesize
-from mix_showcase_narration import mix, VTT
-from showcase_integrity import AUDIO, WAV, SOURCES, verify_sources, beat_grid_jumps
+from mix_showcase_narration import mix, VTT, sound_design
+from showcase_integrity import WAV, SOURCES, verify_sources, beat_grid_jumps, verify_capture, faststart
 
 FF = imageio_ffmpeg.get_ffmpeg_exe()
 HERE = Path(__file__).resolve().parent
 HOME = Path("D:/ASSIGN")
-QA = HOME / "qa/v073-narrated-showcase"
-BOX = HOME / "qa/v073-narrated-showcase-handoff"
-BGM = "ASSIGN_v0.7_Showcase_BGM_48k.m4a"
-FULL = "ASSIGN_v0.7_Showcase_Full_1080p60.mp4"
-INTRO = "ASSIGN_v0.7_Intro_15s_1080p60.mp4"
-AUDIO_FULL = "ASSIGN_v0.7_Showcase_Full_48k.m4a"
-AUDIO_INTRO = "ASSIGN_v0.7_Intro_15s_48k.m4a"
-POSTER = "ASSIGN_v0.7_Poster_1080p.png"
+QA = HOME / "qa/v081-google-flow-showcase"
+BOX = HOME / "qa/v081-google-flow-showcase-handoff"
+BGM = "ASSIGN_v0.8.1_Showcase_BGM_48k.m4a"
+FULL = "ASSIGN_v0.8.1_Showcase_Full_1080p60.mp4"
+INTRO = "ASSIGN_v0.8.1_Intro_15s_1080p60.mp4"
+AUDIO_FULL = "ASSIGN_v0.8.1_Showcase_Full_48k.m4a"
+AUDIO_INTRO = "ASSIGN_v0.8.1_Intro_15s_48k.m4a"
+POSTER = "ASSIGN_v0.8.1_Poster_1080p.png"
 SHEET = "contact_sheet_full.png"
 
 
@@ -54,7 +54,7 @@ def fence(a):
     if state["active_lease_id"] != a.lease:
         print("FENCING_TOKEN_EXPIRED", flush=True)
         raise SystemExit(3)
-    check(state["phase"] == "PHASE_NARRATED_SHOWCASE_RELEASE" and state["active_owner"] == "CODEX", "No active release")
+    check(state["phase"] == "PHASE_V081_GOOGLE_FLOW_SHOWCASE" and state["active_owner"] == "CODEX", "No active release")
     if a.mode == "formal":
         check(state["gate"] == "FORMAL_CUTOVER" and state["status"] == "CANDIDATE_APPROVED"
               and state["approved_artifact_lock"]["commit_sha"] == a.sha, "Formal release is locked")
@@ -71,38 +71,6 @@ def fence(a):
         check(subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo).decode().strip() == a.sha,
               "Unexpected release commit")
         check(not subprocess.check_output(["git", "status", "--porcelain"], cwd=repo), "Dirty checkout")
-
-
-def capture(a, target):
-    """Keep all approved plates and their evidence binding, including on a re-render."""
-    fence(a)
-    old = QA / "archive/v072-promo-backup" if a.mode == "formal" else HOME / "qa/v072-smooth-showcase/promo"
-    expected = {"candidate": "83324d2b6700826f6ed270f2b6b12c02be385e952638932248fb925870d2932e",
-                "formal": "a44400bac751fdae6263ea846d9805dc6d48548325ce9eae8500416fca34766c"}
-    manifest = old / "showcase_manifest.json"
-    check(manifest.resolve() == manifest and digest(manifest) == expected[a.mode], "Unknown plate source")
-    previous = read(manifest)
-    check(digest(old/"capture.json") == previous["capture_sha256"], "Capture mismatch")
-    doc = read(old/"capture.json")
-    check(doc["study"] == a.study and doc["structure_study"] == (a.model_study or a.study)
-          and doc["mode"] == a.mode and len(doc["plates"]) == 21 and doc["facts"]
-          and not doc["denied"], "Unverified capture")
-    (target/"plates").mkdir(exist_ok=True, parents=True)
-    for name, sha in [("capture.json", previous["capture_sha256"])] + [
-            ("plates/"+n+".png", plate["sha256"]) for n, plate in doc["plates"].items()]:
-        src, dst = old/name, target/name
-        check(src.resolve() == src and dst.resolve() == dst and digest(src) == sha, "Invalid source plate")
-        if not dst.exists() and a.mode == "candidate":
-            shutil.copy2(src, dst)
-        check(dst.stat().st_nlink == 1 and digest(dst) == sha, "Unexpected local plate")
-    return old, previous
-
-
-def checked_copy(source, dest, sha):
-    check(source.resolve() == source and source.is_file() and source.stat().st_nlink == 1
-          and not dest.exists() and dest.resolve() == dest, "Unsafe master path")
-    shutil.copyfile(source, dest)
-    check(digest(dest) == sha, "Unrecognized master")
 
 
 def video_hash(path):
@@ -146,32 +114,29 @@ def optional_subtitles(path):
     check(count == 2, "Expected English and Chinese soft subtitles")
 
 
-def mux(tmp, old, previous):
-    """Copy the accepted encoded picture and score. Encode just the new narrated AAC once."""
-    check(previous["ffmpeg_sha256"] == digest(Path(FF)), "Unapproved FFmpeg")
-    check(digest(old/FULL) == previous["files"][FULL]["sha256"], "Unapproved video")
-    for name in (POSTER, SHEET, INTRO, AUDIO_INTRO, BGM):
-        source = AUDIO_FULL if name == BGM else name
-        checked_copy(old/source, tmp/name, previous["files"][source]["sha256"])
-    narration = mix(FF, QA/"voice", tmp)
+def mux(tmp, narration):
     args = [FF, "-hide_banner", "-nostdin", "-xerror", "-loglevel", "error"]
-    subprocess.run([*args, "-i", tmp/"mix_75.wav", "-c:a", "aac", "-ar", "48000", "-ac", "2",
-                    "-b:a", "192k", "-movflags", "+faststart", tmp/AUDIO_FULL], check=True)
-    tracks = [("a:0", "eng", "English Academic Narration + Smooth Score"),
-              ("a:1", "und", "Instrumental Smooth Score"),
+    for wav,name in [("15.wav",AUDIO_INTRO), ("75.wav",BGM), ("mix_75.wav",AUDIO_FULL)]:
+        subprocess.run([*args, "-i", tmp/wav, "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k",
+                        "-movflags", "+faststart", tmp/name],check=True)
+        faststart(tmp/name)
+    subprocess.run([*args,"-i",tmp/"opening.mp4","-i",tmp/AUDIO_INTRO,"-map","0:v:0","-map","1:a:0",
+                    "-c","copy","-map_metadata","-1","-movflags","+faststart",tmp/INTRO],check=True)
+    tracks = [("a:0", "eng", "English Academic Narration + Score and Molecular Foley"),
+              ("a:1", "und", "Instrumental Score and Molecular Foley"),
               ("s:0", "eng", "English Narration"), ("s:1", "zho", "中文同步解说")]
     options = []
     for key, lang, title in tracks:
         for field, value in [("language", lang), ("title", title), ("handler_name", title)]:
             options.extend(["-metadata:s:"+key, field+"="+value])
         options.extend(["-disposition:"+key, "default" if key == "a:0" else "0"])
-    subprocess.run([*args, "-i", old/FULL, "-i", tmp/AUDIO_FULL, "-i", tmp/BGM,
+    subprocess.run([*args, "-i", tmp/"picture.mp4", "-i", tmp/AUDIO_FULL, "-i", tmp/BGM,
                     "-i", tmp/VTT["en"], "-i", tmp/VTT["zh"], "-map", "0:v:0", "-map", "1:a:0",
                     "-map", "2:a:0", "-map", "3:s:0", "-map", "4:s:0", "-map_metadata", "-1",
                     "-c:v", "copy", "-c:a", "copy", "-c:s", "mov_text", *options,
                     "-movflags", "+faststart", tmp/FULL], check=True)
     optional_subtitles(tmp/FULL)
-    original = video_hash(old/FULL)
+    original = video_hash(tmp/"picture.mp4")
     check(video_hash(tmp/FULL) == original, "H.264 payload changed")
     info = subprocess.run([FF, "-hide_banner", "-i", tmp/FULL, "-map", "0", "-c", "copy", "-t", "0",
                            "-f", "null", "-"], capture_output=True, check=True).stderr.decode("utf8", "replace")
@@ -207,8 +172,9 @@ def audio_master(tmp, video, name, seconds, index=0):
     pcm = read_audio(master, *decode)
     check(pcm == read_audio(tmp/video, *decode), "Decoded track mismatch")
     pcm_sha = hashlib.sha256(pcm).hexdigest()
-    if name != AUDIO_FULL:
-        check((packets, pcm_sha) == AUDIO[seconds], "Score changed")
+    from array import array
+    clipped = sum(s in (-32768,32767) for s in array("h", pcm))
+    check(not clipped and len(pcm)==seconds*48000*4, "Clipped or incomplete master")
     jumps = beat_grid_jumps(pcm)
     check(jumps == 0, "Beat discontinuity after decoding")
     from showcase_dsp import measure
@@ -222,7 +188,7 @@ def audio_master(tmp, video, name, seconds, index=0):
     return dict(sha256=digest(master), bytes=master.stat().st_size, codec="aac", sample_rate=48000,
                 target_kbps=192, channels=2, duration_seconds=seconds, packet_sha256=packets,
                 pcm_sha256=pcm_sha, beat_grid_jumps=jumps, video=video, stream_index=index,
-                true_peak_dbtp=peak, silence_over_450ms=False, **stats)
+                true_peak_dbtp=peak, clipped_samples=clipped, faststart=True, silence_over_450ms=False, **stats)
 
 
 def verify_score(tmp):
@@ -280,20 +246,42 @@ def main():
     parser.add_argument("--sha", required=True)
     parser.add_argument("--lease", required=True)
     parser.add_argument("--study", required=True)
-    parser.add_argument("--model-study")
-    parser.add_argument("--workers", type=int, choices=range(1, 7), default=4)
+
+
     a = parser.parse_args()
     check(re.fullmatch("[a-f0-9]{40}", a.sha), "Full commit required")
     fence(a)
-    target = HOME / "media/promo" if a.mode == "formal" else QA / "promo"
-    check(target.resolve() == target, "Unsafe output path")
-    tmp = QA / "showcase-render-cache" / (a.mode+"-"+uuid4().hex)
+    from showcase_cinema import TITLE, EDIT, compose, contacts, verify_jobs
+    from showcase_evidence import STUDY
+    check(a.study==STUDY,"Study mismatch")
+    target = QA/"promo"
+    check(target.resolve()==target,"Indirect media root")
+    verify_capture(target)
+    if a.mode=="formal":
+        # No post-review re-encoding or rewritten manifest. The cutover operator
+        # archives and promotes this directory byte-for-byte before verification.
+        sealed=signed_manifest(read(BOX/"handoff_state.json")["approved_artifact_lock"])
+        official=HOME/"media/promo"
+        check(official.resolve()==official and sealed["showcase_manifest_sha256"]==
+              digest(target/"showcase_manifest.json")==digest(official/"showcase_manifest.json"),"Media lock mismatch")
+        doc=read(official/"showcase_manifest.json")
+        for name,info in doc["files"].items():
+            check(name==Path(name).name and digest(official/name)==info["sha256"],"Published media mismatch")
+        verify_capture(official)
+        check(digest(official/"capture.json")==doc["capture_sha256"],"Capture mismatch")
+        return
+    selected=verify_jobs(QA/"veo_generation_ledger.json")
+    tmp=QA/"showcase-render-cache"/uuid4().hex
     tmp.mkdir(parents=True)
-    print("Render folder", tmp, flush=True)
-    old, previous = capture(a, target)
+    print("Render folder",tmp,flush=True)
     verify_score(tmp)
+    fx=sound_design(FF,tmp,selected)
+    narration=mix(FF,QA/"voice",tmp,digest(tmp/"75.wav"))
     fence(a)
-    original, narration = mux(tmp, old, previous)
+    compose(FF,target/"plates",selected,tmp)
+    fence(a)
+    original,narration=mux(tmp,narration)
+    contacts(tmp/FULL,tmp/SHEET)
     fence(a)
     video = {name: probe(tmp / name, n) for name, n in [(FULL,4500),(INTRO,900)]}
     video[FULL].update(video_hash=original, stream_copy=True, audio_tracks=2, subtitles=["eng", "zho"])
@@ -302,36 +290,25 @@ def main():
              AUDIO_FULL: audio_master(tmp, FULL, AUDIO_FULL, 75)}
     deliverables = (FULL, INTRO, POSTER, AUDIO_FULL, AUDIO_INTRO, BGM, *VTT.values())
     files = {n: {"sha256": digest(tmp/n), "bytes": (tmp/n).stat().st_size} for n in (*deliverables, SHEET)}
-    if a.mode == "formal":
-        sealed = signed_manifest(read(BOX/"handoff_state.json")["approved_artifact_lock"])
-        candidate = QA/"promo/showcase_manifest.json"
-        check(digest(candidate) == sealed["media_manifest_sha256"], "Candidate media changed")
-        reviewed = read(candidate)
-        for name in (BGM, AUDIO_FULL, *VTT.values()):
-            check(files[name] == reviewed["files"][name], "Reviewed audio or captions changed")
-    clock = previous["clock"]
     manifest = "showcase_manifest.json"
-    # The manifest's own file hash is bound by the external acceptance and release receipts.
-    doc = dict(status="PASS", schema_version="1.0", commit_sha=a.sha,
+    doc = dict(status="PASS",schema_version="2.0",commit_sha=a.sha,
                tree_sha=subprocess.check_output(["git","rev-parse","HEAD^{tree}"],cwd=HERE).decode().strip(),
-               locked_title="ASSIGN: Agent-aSsisted, Structure-Informed and reference-Guided computational screeNing of small molecules",
-               mode=a.mode, files=files, video=video, audio=audio,
-               # Raw captures, local URLs and study identifiers are private, even on a public release.
-               clock={k: clock[k] for k in ("width", "height", "fps", "frames", "first", "last", "jpeg_stream_sha256")},
-               narration=narration, release_assets=[*deliverables, manifest], beat_grid_jumps=0,
-               source_sha256=SOURCES, wav_sha256=WAV,
-               ffmpeg_sha256=digest(Path(FF)), capture_sha256=digest(target / "capture.json"))
+               locked_title=TITLE,files=files,video=video,audio=audio,
+               clock=dict(width=1920,height=1080,fps=60,frames=4500,first=0,last=4499,cuts=[r[0] for r in EDIT]),
+               narration=narration,release_assets=[*deliverables,manifest],beat_grid_jumps=0,
+               source_sha256=SOURCES,dry_wav_sha256=WAV,effects=fx,
+               illustration="Generated molecular scenes are conceptual. Predictions await experimental validation.",
+               ffmpeg_sha256=digest(Path(FF)),capture_sha256=digest(target/"capture.json"))
+    (tmp/manifest).write_text(json.dumps(doc,ensure_ascii=False,indent=2)+"\n",encoding="utf8")
     fence(a)
-    (tmp/manifest).write_text(json.dumps(doc, ensure_ascii=False, indent=2)+"\n", encoding="utf8")
-    for n in [*files,manifest]:
-        dst = target/n
-        check(dst.resolve() == dst and (not dst.exists() or dst.stat().st_nlink == 1), "Unsafe destination")
-    for n in [*files,manifest]:
-        if (target/n).exists():
-            shutil.copy2(target/n, tmp/("prior-"+n))
-        (tmp/n).replace(target/n)
-    print(json.dumps(video), flush=True)
-    print(target/manifest, digest(target/manifest), flush=True)
+    for name in [*files,manifest]:
+        dst=target/name
+        check(not dst.is_symlink() and (not dst.exists() or digest(dst)==digest(tmp/name)), "Unarchived media conflict")
+    for name in [*files,manifest]:
+        if not (target/name).exists():
+            shutil.copyfile(tmp/name,target/name)
+        check(digest(target/name)==digest(tmp/name),"Media copy failed")
+    print("PASS",digest(target/manifest))
 
 
 if __name__ == "__main__":

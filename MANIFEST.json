@@ -345,13 +345,13 @@
     },
     {
       "path": "scripts/build_showcase_videos.py",
-      "bytes": 17673,
-      "sha256": "77e635af4a796a5e98207c948d178c1723a5c6c346d65262f5c5c4a70ba89884"
+      "bytes": 16231,
+      "sha256": "c8cbb36155cb4f98f95550f1ed4839ee2d86dd1321b3c0c79c09b7fec33ed9ef"
     },
     {
       "path": "scripts/capture_showcase_plates.cjs",
-      "bytes": 29651,
-      "sha256": "1cf2550d73f9df88c339b3bb1ca8c2f87e3a7514ddf8eb03f2f79e49908d7fb5"
+      "bytes": 22124,
+      "sha256": "58503ba0e9fbbcd11fab9fd3dcc79c75378e312fdbf1d21a39e86c6baa93c2ff"
     },
     {
       "path": "scripts/configure_cpu_role.sql",
@@ -395,8 +395,8 @@
     },
     {
       "path": "scripts/mix_showcase_narration.py",
-      "bytes": 7196,
-      "sha256": "8ff8aa705ea4dac38b8df345b39277aac3893af28b51ac280849e2160844d04f"
+      "bytes": 9759,
+      "sha256": "a3e1d21694dde448290d87e7694f81f54bd6f9e3d6d61b81e008e898b348d7ac"
     },
     {
       "path": "scripts/pre-push-hygiene-audit.py",
@@ -425,8 +425,8 @@
     },
     {
       "path": "scripts/render_showcase_frames.cjs",
-      "bytes": 3794,
-      "sha256": "7b997646ba12f43f4ee43377b121d457e2757cb2ac92e68b41efa208e624af13"
+      "bytes": 889,
+      "sha256": "54d4fa34bd27b854d8e5140cb7c1669d20c57a12e88f85cf1b95d193e49ed413"
     },
     {
       "path": "scripts/render_walkthrough_timelapse.py",
@@ -444,14 +444,24 @@
       "sha256": "73b617cc8f419a100dc5b1ae43e832750f4d094e0193bc1fd3d19e442f1d8842"
     },
     {
+      "path": "scripts/showcase_cinema.py",
+      "bytes": 14169,
+      "sha256": "f59e7af1d4e2d8ec25b80423d4bca8816477c65154ed32883ba940b12bc9eacb"
+    },
+    {
       "path": "scripts/showcase_dsp.py",
       "bytes": 2578,
       "sha256": "c09da525414f748c5c22f911c6a536ff6aa92cd51708935786714e909769cb67"
     },
     {
+      "path": "scripts/showcase_evidence.py",
+      "bytes": 4936,
+      "sha256": "8c5c3d3d952dd690eaec37ad7cf0749e55985f1cc0f47d5165526db4a9e6ec36"
+    },
+    {
       "path": "scripts/showcase_integrity.py",
-      "bytes": 1851,
-      "sha256": "89062f23d0675b3040a0d48b4f76bd05d4e7cde71066e17bd3bf9dad9d73f2e2"
+      "bytes": 2486,
+      "sha256": "7b6b1e38ab2d20e7789519f86f4815e83d3f160090b28ac5e1d3b2e3da72baa4"
     },
     {
       "path": "scripts/stage_unified_release.py",
@@ -3445,8 +3455,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/showcase-narration.json",
-      "bytes": 3291,
-      "sha256": "f800e335fea8ba93763d89096235e06f532d1e56d8a6d980d62c320b80d22cf6"
+      "bytes": 3296,
+      "sha256": "33f283e8ade59713c04e3c05293ab7db9277f921a503e0299b9588568a2e619f"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/showcase-pocket.ts",
@@ -3465,8 +3475,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/showcase-theater.tsx",
-      "bytes": 11033,
-      "sha256": "5997d382ab338e62465d89fcf479adaf14e6cf7c1493f5cc2670d0ef8dc3004c"
+      "bytes": 11550,
+      "sha256": "f08e8da4c861e387d6e2262bc26ef94c7d0e6af3f0e7c2c9ac4d4233dcaaee19"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/structure-view.tsx",

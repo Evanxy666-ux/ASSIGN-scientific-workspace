@@ -21,7 +21,7 @@ F = 48000
 ATTACK, RELEASE = 13440, 24960
 DUCK_DB = 9.8
 DOC = Path(__file__).resolve().parents[1] / "skill_agent_phase1_2/web/components/local-science/showcase-narration.json"
-VTT = {lang: f"ASSIGN_v0.7_Showcase_Subtitles_{lang.upper()}.vtt" for lang in ("en", "zh")}
+VTT = {lang: f"ASSIGN_v0.8.1_Showcase_Subtitles_{lang.upper()}.vtt" for lang in ("en", "zh")}
 
 
 def require(ok, message):
@@ -118,10 +118,10 @@ def phrase(ff, folder, cue):
     return array("h", (round(soft_peak(x*gain, 16100, 4850)) for x in samples))
 
 
-def mix(ff, folder, out):
+def mix(ff, folder, out, bed_sha256=None):
     doc = script()
     music = out/"75.wav"
-    require(hashlib.sha256(music.read_bytes()).hexdigest() == WAV[75], "Changed score")
+    require(hashlib.sha256(music.read_bytes()).hexdigest() == (bed_sha256 or WAV[75]), "Changed score")
     with wave.open(str(music), "rb") as file:
         base = array("h", file.readframes(75*F))
     band = array("f", filtered(ff, music, "equalizer=f=1897.3666:t=h:w=2600:g=-3", 2))
@@ -161,6 +161,52 @@ def mix(ff, folder, out):
                 cosine_attack_ms=280, cosine_release_ms=520, gain_reduction_db=DUCK_DB, midrange_db=-3,
                 rms_dbfs=round(rms(master),3), voice_outside_max_abs=0, opening_and_tail_pcm_identical=True,
                 mix_pcm_sha256=hashlib.sha256(master.tobytes()).hexdigest(), beat_grid_jumps=0)
+
+
+
+def sound_design(ff, out, sources):
+    """Trim SFX against the very same source windows used by the picture edit."""
+    import numpy as np
+    from showcase_cinema import FLOW
+    records=[]
+    for seconds in (15,75):
+        path=out/f"{seconds}.wav"
+        require(hashlib.sha256(path.read_bytes()).hexdigest()==WAV[seconds], "Unverified dry score")
+        with wave.open(str(path),"rb") as handle:
+            music=np.frombuffer(handle.readframes(seconds*F),dtype='<i2').reshape(-1,2)/32768.
+        effects=np.zeros_like(music)
+        for i,(start,end) in enumerate(FLOW):
+            if start>=seconds:break
+            key="V"+str(i+1)
+            n=round((end-start)*F)
+            off=round((8-end+start)*F/2)
+            # Roll off infrasonic rumble, tame fizzy consonant-like transients, and leave the voice band open.
+            raw=filtered(ff,sources[key],"aresample=48000,highpass=f=85:p=2,lowpass=f=9600:p=2,"
+                         "equalizer=f=1900:t=q:w=0.9:g=-5,equalizer=f=410:t=q:w=1.2:g=-1.7",2)
+            bed=np.frombuffer(raw,dtype="<f4").reshape(-1,2)[off:off+n].astype("float64")
+            require(len(bed)>=n-2500 and np.isfinite(bed).all(),"Incomplete atmosphere")
+            level=float(np.sqrt((bed**2).mean()))
+            require(level>1e-5,"Silent or unusable production sound")
+            target=(-29,-28,-32,-31,-32,-30)[i]
+            gain=min(10**(target/20)/level,.17/np.max(np.abs(bed)))
+            edge=np.arange(len(bed))
+            ramp_in=.5-.5*np.cos(np.pi*np.minimum(1,edge/(.34*F)))
+            ramp_out=.5-.5*np.cos(np.pi*np.minimum(1,(len(bed)-1-edge)/(.61*F)))
+            bed*=gain*(ramp_in*ramp_out)[:,None]
+            begin=round(start*F)
+            effects[begin:begin+len(bed)]=bed
+            if seconds==75:
+                records.append(dict(shot=key,start=start,end=end,source_pcm_sha256=hashlib.sha256(raw).hexdigest(),
+                                    gain_db=round(20*math.log10(gain),3),effect_rms_dbfs=round(10*math.log10((bed**2).mean()),3)))
+        combined=.97*music+effects
+        # C1-continuous soft ceiling with enough intersample headroom for AAC.
+        amp=np.abs(combined)
+        bounded=np.where(amp<.60,combined,np.sign(combined)*(.60+.145*np.tanh((amp-.60)/.145)))
+        samples=np.rint(bounded*32767).astype("<i2")
+        wav(path,samples)
+        wav(out/f"effects_{seconds}.wav",np.rint(effects*32767).astype("<i2"))
+        require(beat_grid_jumps(samples.tobytes())==0,"Abrupt cut in FX bus")
+    return records
 
 
 if __name__ == "__main__":

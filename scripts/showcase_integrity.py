@@ -12,12 +12,6 @@ SOURCES = {
     "skill_agent_phase1_2/web/components/local-science/showcase-score.json":
         "25e5d9fb7184aca49bf8f8e19ec71b8e973af7e826cbc11dd8528e8c34f9854f",
 }
-AUDIO = {
-    15: ("b48bbe51014fd9741906164b3ee5c8c0a7d2eda5717bab9a69a6339ad62a5b77",
-         "0182f34dfba3f3f7fe12125ca6e5232ec23e3ba30511c9a844751f2ec697f287"),
-    75: ("17fdd927a3c21245d3818f65c09e08a0a748c901fdf3577ab328ac24dddd8330",
-         "8f8476fd542ac8f5638899c2324f33e35f621ea9152e6ad53d71d33c04d66bf8"),
-}
 WAV = {15: "d1492234758b33e25bb2c7da22f3051a511bb3084c24ce5f5736a75229d3d82b",
        75: "385a7d7d69e73cbbd1eee077a0efa3fc5ab890c457ec33afb377ad0bd0c5bb74"}
 
@@ -46,3 +40,26 @@ def beat_grid_jumps(pcm):
         if delta(t) > max(1150, 7*floor):
             count += 1
     return count
+
+
+def faststart(path):
+    from struct import unpack
+    with path.open("rb") as stream:
+        while head:=stream.read(8):
+            size,name=unpack(">I4s",head)
+            if name==b"moov":return
+            if size<8 or name==b"mdat":break
+            stream.seek(size-8,1)
+    raise ValueError("Missing leading moov atom")
+
+
+def verify_capture(directory):
+    from showcase_evidence import check, PINS, STUDY, sha
+    import json
+    capture=json.loads((directory/"capture.json").read_bytes())
+    check(capture["study"]==STUDY and capture["sources"]==PINS and not capture["denied"] and
+          len(capture["plates"])==24 and capture["facts"]["figures"]==list(range(1,8)), "Capture identity")
+    for key,row in capture["plates"].items():
+        p=directory/"plates"/(key+".png")
+        check(key.isalnum() and p.resolve()==p and sha(p.read_bytes())==row["sha256"] and
+              (row["width"],row["height"])==(3840,2160),"Plate integrity")

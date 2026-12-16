@@ -62,14 +62,21 @@ export function AssignShowcaseTheater({renderOnly=false,onClose}:{renderOnly?:bo
     const el=video.current;
     if(!el||el.readyState<1)return;
     const drift=pos-el.currentTime*1000;
-    if(force||(!el.seeking&&Math.abs(drift)>60))el.currentTime=pos/1000;
+    if(force||(!el.seeking&&Math.abs(drift)>60)){
+      el.playbackRate=1;
+      el.currentTime=pos/1000;
+    }else if(!el.seeking&&!el.paused){
+      // Correct small clock skew continuously. A hard seek discards the decoded GOP.
+      const rate=Math.abs(drift)<10?1:1+Math.max(-.08,Math.min(.08,drift/450));
+      if(Math.abs(el.playbackRate-rate)>.007)el.playbackRate=rate;
+    }
   },[]);
   useEffect(()=>{
     const el=video.current;
     if(!el||!streaming)return;
     let mounted=true;
     const start=()=>{
-      sync(at.current,true);
+      sync(at.current,Math.abs(el.currentTime*1000-at.current)>12);
       if(playing)void el.play().catch(error=>{
         if(mounted&&error.name!=='AbortError')setFailed(f=>({...f,[key]:true}));
       });
@@ -141,7 +148,10 @@ export function AssignShowcaseTheater({renderOnly=false,onClose}:{renderOnly?:bo
     clock.current=performance.now()-at.current;audio.play(at.current,limit);
     let raf=0,last=-100;
     function tick(now:number){
-      const pos=Math.max(0,Math.min(limit,audio.time(now-clock.current)));
+      const native=video.current;
+      const fallback=native&&!native.paused&&audio.source==='silent'
+        ?(native.ended?limit:native.currentTime*1000):now-clock.current;
+      const pos=Math.max(0,Math.min(limit,audio.time(fallback)));
       clock.current=now-pos;
       sync(pos);
       const data=(video.current??canvas.current)?.dataset;
