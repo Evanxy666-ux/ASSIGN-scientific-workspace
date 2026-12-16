@@ -6,77 +6,79 @@
     "RDKit": "R D Kit",
     "Boltz-2": "Boltz two",
     "PLIP": "Plip",
-    "SynCraft": "Syn-Craft",
+    "SynCraft": "Sin Craft",
     "ADMET": "ad-met",
-    "discovery—guiding": "discovery, guiding",
-    "end to end—nominating": "end to end, nominating"
+    "PPTN": "P P T N",
+    "9J0I": "nine J zero I",
+    "cryo-EM": "cryo E M",
+    "four-ångström": "four angstrom"
   },
   "cues": [
     {
       "id": "act1_overview",
       "start": 15.3,
       "end": 23.55,
-      "en": "Across targets, ASSIGN unifies small-molecule discovery—guiding this P2Y14R study through six auditable steps.",
-      "zh": "面向多靶点小分子发现，ASSIGN 以 P2Y14R 研究为例，贯通六步可审计科研闭环。",
-      "rate": 0,
-      "headMs": 104,
-      "speechEnd": 22.75,
-      "mp3Sha256": "b613452204916340d9099a3a0820c40a98889f47afa0661f4698e8e807a72dcb"
+      "en": "ASSIGN brings targets into one workspace. Follow a P2Y14R study through six auditable steps.",
+      "zh": "ASSIGN 将多靶点研究汇入同一工作台。以 P2Y14R 为例，沿六步追溯证据。",
+      "rate": 1,
+      "headMs": 129,
+      "speechEnd": 22.658,
+      "mp3Sha256": "f97aa06413497744d358985d03c38f40aaae8c784edf5a9f5684776334f3c01b"
     },
     {
       "id": "act2_identity_anchor",
       "start": 24.35,
       "end": 33.55,
-      "en": "Step one standardises chemical identities and stereochemistry with RDKit, while step two anchors known literature leads against experimental reference structures.",
-      "zh": "第一步利用 RDKit 统一规范化学身份与立体化学质控；第二步关联文献先导物并锚定公开实验参考结构。",
+      "en": "RDKit checks identity and stereochemistry. We link the literature lead PPTN to a cryo-EM reference, 9J0I.",
+      "zh": "RDKit 核验分子身份与立体化学。文献先导物 PPTN 与冷冻电镜参考结构 PDB 9J0I 一并登记。",
       "rate": 4,
-      "headMs": 116,
-      "speechEnd": 33.054,
-      "mp3Sha256": "d256b2e7afa6fa6321d257c65e0d820c129007d342efb93f1b0cbb586bca20cc"
+      "headMs": 147,
+      "speechEnd": 33.039,
+      "mp3Sha256": "8d8d42a4e8e142b67af3e875283f4b5e3c60774599970bd937fdb240341ea3e3"
     },
     {
       "id": "act3_boltz_plip",
       "start": 34.35,
       "end": 45.55,
-      "en": "In step three, cloud Boltz-2 predicts three-dimensional binding poses and affinity estimates, benchmarked by reference pocket overlap and residue-level PLIP interactions.",
-      "zh": "第三步调用云端 Boltz-2 预测三维结合构象与亲和力指标，并结合参考口袋重叠度与 PLIP 残基接触图谱进行定量评估。",
-      "rate": 2,
-      "headMs": 120,
-      "speechEnd": 44.05,
-      "mp3Sha256": "cfc691eb4e3faac66e8e039c354e8d21fed0ff462df66bd0e9a47b4e32e41354"
+      "en": "Across 64 Boltz-2 predictions, five seeds test each primary pose. We compare predicted affinity, residue contacts and four-ångström Jaccard overlap.",
+      "zh": "64 次 Boltz-2 预测中，主靶每个分子使用 5 个计算重复。对照预测亲和力、残基接触与 4.0 Å 口袋 Jaccard 重叠。",
+      "rate": 3,
+      "headMs": 140,
+      "speechEnd": 44.444,
+      "mp3Sha256": "a48dac2f0d330da28aed380c2df32a2586d5e6724776d9c19a37bcc3fcb85fc9"
     },
     {
       "id": "act4_fishing_syncraft",
       "start": 46.3,
       "end": 55.55,
-      "en": "Step four weighs target-fishing hypotheses to lock a parent; step five applies SynCraft edits, rechecking pocket contacts and ADMET.",
-      "zh": "第四步权衡靶点反钓假说以锁定母体；第五步通过 SynCraft 改构，复核口袋接触与 ADMET 性质。",
+      "en": "We revisit three possible off-targets by domain. SynCraft explores 38 design slots, comparing 41 ADMET endpoints.",
+      "zh": "分域复核 3 个潜在脱靶假说。SynCraft 展开 38 槽改构，对比 41 项 ADMET 指标。",
       "rate": 2,
-      "headMs": 110,
-      "speechEnd": 53.83,
-      "mp3Sha256": "759715fb365e69cf79fd5986e11818cfbbfa4ad56ac4c59e1db90bf0d1c9cfea"
+      "headMs": 157,
+      "speechEnd": 54.795,
+      "mp3Sha256": "7c7a9262f10212eb1334c1cb8d1c14790e0a52b8d638ec24e2251586b50db441"
     },
     {
       "id": "act5_report_center",
       "start": 56.35,
       "end": 66.55,
-      "en": "Step six consolidates every verified metric into a single report centre—generating fact-locked bilingual manuscripts, publication figures, and traceable tables.",
-      "zh": "第六步在单一科研报告中心汇总全部受控证据，自动生成数据锁定的中英双语图文手稿、主图组与溯源附表。",
-      "rate": 2,
-      "headMs": 115,
-      "speechEnd": 65.775,
-      "mp3Sha256": "add0d655265b7c69c11087a94e87e9dbffe4c68d19cf78c37f570c22967c3dbe"
+      "en": "One report centre brings the evidence together. Each 32-page manuscript, in English or Chinese, includes seven figures and a traceable appendix.",
+      "zh": "科研报告中心汇集证据。中英文手稿各 32 页，包含 7 张主图与可追溯附表。",
+      "rate": 1,
+      "headMs": 162,
+      "speechEnd": 65.991,
+      "mp3Sha256": "f3e5f82c11eb77daa6bb486a3e6767f696288eae2e06af2e270739fad4767b23"
     },
     {
       "id": "act6_finale_boundary",
       "start": 67.3,
       "end": 72.45,
-      "en": "Auditable end to end—nominating computational probes for experimental validation.",
-      "zh": "全链路逐项可审计，最终提名待实验验证的计算探针。",
-      "rate": 0,
-      "headMs": 104,
-      "speechEnd": 72,
-      "mp3Sha256": "a040d16373a832457b20da9c828e2ce0cc962e0d9ed76e90d70aa6867496c177"
+      "en": "Two traceable computational probes await experimental validation.",
+      "zh": "两项计算探针提名均待实验验证。全链路可审计。",
+      "rate": 3,
+      "headMs": 151,
+      "speechEnd": 70.87,
+      "mp3Sha256": "e7bd7827fcb76e82a9ecb3a4f23dd4b0aeb4f8dad0585b487d565c51bbe382fb"
     }
   ]
 }

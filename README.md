@@ -6,18 +6,18 @@
 
 Follow a P2Y14R study through six steps, from molecular screening to a research report.
 
-[![View the ASSIGN films and soundtracks](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.7.3-narrated-workflow-showcase/ASSIGN_v0.7_Poster_1080p.png)](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/tag/v0.7.3-narrated-workflow-showcase)
+[![View the ASSIGN films and soundtracks](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.8.1-google-flow-cinematic-showcase/ASSIGN_v0.8.1_Poster_1080p.png)](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/tag/v0.8.1-google-flow-cinematic-showcase)
 
 | Film | 1080p60 video | 48 kHz stereo master |
 |---|---|---|
-| Full workflow · 75 s | [MP4](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.7.3-narrated-workflow-showcase/ASSIGN_v0.7_Showcase_Full_1080p60.mp4) | [M4A](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.7.3-narrated-workflow-showcase/ASSIGN_v0.7_Showcase_Full_48k.m4a) |
-| Concept film · 15 s | [MP4](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.7.3-narrated-workflow-showcase/ASSIGN_v0.7_Intro_15s_1080p60.mp4) | [M4A](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.7.3-narrated-workflow-showcase/ASSIGN_v0.7_Intro_15s_48k.m4a) |
+| Full workflow · 75 s | [MP4](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.8.1-google-flow-cinematic-showcase/ASSIGN_v0.8.1_Showcase_Full_1080p60.mp4) | [M4A](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.8.1-google-flow-cinematic-showcase/ASSIGN_v0.8.1_Showcase_Full_48k.m4a) |
+| Concept film · 15 s | [MP4](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.8.1-google-flow-cinematic-showcase/ASSIGN_v0.8.1_Intro_15s_1080p60.mp4) | [M4A](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.8.1-google-flow-cinematic-showcase/ASSIGN_v0.8.1_Intro_15s_48k.m4a) |
 
 The 75-second film opens with 15 seconds of music. British English narration follows. Switch to the instrumental track or select English or Chinese subtitles in your player. The web theater also offers bilingual captions.
 
-[Instrumental · 48 kHz](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.7.3-narrated-workflow-showcase/ASSIGN_v0.7_Showcase_BGM_48k.m4a) · [English captions](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.7.3-narrated-workflow-showcase/ASSIGN_v0.7_Showcase_Subtitles_EN.vtt) · [Chinese captions](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.7.3-narrated-workflow-showcase/ASSIGN_v0.7_Showcase_Subtitles_ZH.vtt)
+[Instrumental · 48 kHz](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.8.1-google-flow-cinematic-showcase/ASSIGN_v0.8.1_Showcase_BGM_48k.m4a) · [English captions](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.8.1-google-flow-cinematic-showcase/ASSIGN_v0.8.1_Showcase_Subtitles_EN.vtt) · [Chinese captions](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.8.1-google-flow-cinematic-showcase/ASSIGN_v0.8.1_Showcase_Subtitles_ZH.vtt)
 
-[GitHub Release](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/tag/v0.7.3-narrated-workflow-showcase) · [showcase_manifest.json](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.7.3-narrated-workflow-showcase/showcase_manifest.json)
+[GitHub Release](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/tag/v0.8.1-google-flow-cinematic-showcase) · [showcase_manifest.json](https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/download/v0.8.1-google-flow-cinematic-showcase/showcase_manifest.json)
 
 Boltz-2 affinity estimates (Predicted IC50-like) and 3D binding poses are computational predictions. Nominated molecules are computational probes awaiting experimental validation. The target fishing example uses WORKFLOW_FIXTURE data and illustrates hypotheses for follow-up.
 

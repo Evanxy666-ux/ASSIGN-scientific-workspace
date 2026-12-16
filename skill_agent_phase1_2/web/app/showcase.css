@@ -2,7 +2,7 @@
 .showcase-render canvas{display:block;width:100vw;height:100vh;object-fit:contain}
 .showcase-theater{display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:0;font:500 15px/1.5 'Segoe UI','Microsoft YaHei UI',sans-serif}
 .showcase-picture{min-width:0;min-height:0;background:#06141c;overflow:hidden}
-.showcase-picture canvas{display:block;width:100%;height:100%;object-fit:contain}
+.showcase-picture canvas,.showcase-picture .showcase-video{display:block;width:100%;height:100%;object-fit:contain}
 .showcase-title{position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden;white-space:nowrap}
 .showcase-bar{display:flex;align-items:center;gap:12px;padding:10px clamp(10px,3vw,60px);background:#091e25;font-variant-numeric:tabular-nums}
 .showcase-bar:first-child{border-bottom:1px solid #27424a}
@@ -21,7 +21,7 @@
 
 /* Reserve one fixed area for captions, including inter-act gaps. Never cover the source canvas. */
 .showcase-picture[data-captions=true]{display:grid;grid-template-rows:minmax(0,1fr) auto}
-.showcase-picture canvas{min-height:0;min-width:0}
+.showcase-picture canvas,.showcase-picture .showcase-video{min-height:0;min-width:0}
 .showcase-caption-lane{display:grid;place-items:center;padding:3px 12px 6px;min-height:106px}
 .showcase-captions{max-width:1120px;white-space:normal;text-align:center;text-wrap:balance;font:500 clamp(14px,1.25vw,18px)/1.36 'Segoe UI','Microsoft YaHei UI',sans-serif;letter-spacing:.01em;background:rgb(15 44 54/.87);padding:7px 18px;border-radius:12px;color:#f7fbff}
 .showcase-captions [lang=zh-CN]{color:#a9eee4;font-size:.94em}
@@ -31,3 +31,7 @@
 @media(max-width:760px){.showcase-bar input{flex-basis:100%;order:-1}.showcase-caption-lane{padding:2px 6px 4px;min-height:118px}.showcase-captions{padding:5px 8px;font-size:13px}}
 @media(max-width:490px){.showcase-caption-lane{min-height:158px}.showcase-bar:last-child :is(button,a){padding:3px 6px;font-size:12px}.showcase-captions{font-size:12px}}
 @media(max-height:490px){.showcase-caption-lane{min-height:78px}.showcase-captions{font-size:11px;line-height:1.2;padding:4px 10px}.showcase-bar:last-child{padding:3px 7px}}
+
+.showcase-heading{flex:1;text-align:center;color:#b2cecf;line-height:1.28;font-size:13px;text-wrap:balance}
+.showcase-video{pointer-events:none}
+@media(max-width:999px){.showcase-heading{display:none}}

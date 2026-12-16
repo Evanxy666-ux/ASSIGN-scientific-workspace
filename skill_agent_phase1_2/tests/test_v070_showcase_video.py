@@ -65,7 +65,11 @@ def test_files_and_seek(tmp_path):
         assert r.status_code == 200 and r.content == contents
         assert r.headers["content-type"] == ("image/png" if key == "poster" else "video/mp4")
         assert r.headers["x-content-sha256"] == sha256(contents).hexdigest()
-        assert "attachment" in r.headers["content-disposition"]
+        assert r.headers["content-disposition"].startswith("inline")
+        assert c.head("video/"+key+"?download=1").headers["content-disposition"].startswith("attachment")
+        for flag in ("0","yes","true","01"):
+            assert c.get("video/"+key+"?download="+flag).headers["content-disposition"].startswith("inline")
+        assert c.head("video/"+key,headers={"Range":"bytes=0-1"}).status_code==206
         s = c.get("video/"+key, headers={"Range":"bytes=7-32"})
         assert s.status_code == 206 and s.content == contents[7:33]
         assert s.headers["x-content-sha256"] == r.headers["x-content-sha256"]
@@ -113,6 +117,12 @@ def test_plate_bound_measurements(tmp_path):
     (tmp_path/"capture.json").write_text(json.dumps(doc))
     facts = c.get("status").json()["facts"]
     assert facts["plip"] == "16" and "other" not in facts and not facts["polished"]
+    for figures, valid in [(list(range(1,8)),True),([1,2,3,4,5,6],False),([True,3,4],False)]:
+        doc["facts"]["figures"]=figures
+        (tmp_path/"capture.json").write_text(json.dumps(doc))
+        assert bool(c.get("status").json()["facts"]) is valid
+    doc["facts"]["figures"]=list(range(1,8))
+    (tmp_path/"capture.json").write_text(json.dumps(doc))
     (tmp_path/"plates/pose.png").write_bytes(b"another snapshot")
     assert c.get("status").json()["facts"] is None
 
@@ -177,7 +187,7 @@ def test_showcase_public_links():
     from pathlib import Path
     root = Path(__file__).resolve().parents[2]
     release = "https://github.com/Evanxy666-ux/ASSIGN-scientific-workspace/releases/"
-    tag = "v0.7.3-narrated-workflow-showcase"
+    tag = "v0.8.1-google-flow-cinematic-showcase"
     url = release+"download/"+tag+"/"
     from skill_agent_phase1_2.backend.showcase import AUDIOS
     for path in ("README.md", "README_CN.md"):
@@ -195,10 +205,10 @@ def test_ducking_envelope_and_voice_boundaries():
     doc = script()
     assert (ATTACK, RELEASE) == (13440, 24960)
     spoken = " ".join(pronounce(doc, c) for c in doc["cues"])
-    for word in ("assign", "P two Y fourteen R", "R D Kit", "Boltz two", "Plip", "Syn-Craft", "ad-met"):
+    for word in ("assign", "P two Y fourteen R", "R D Kit", "Boltz two", "nine J zero I", "Sin Craft", "ad-met"):
         assert word in spoken
     assert all(-4 <= c["rate"] <= 6 for c in doc["cues"])
-    for pause in ("discovery, guiding", "parent; step", "end to end, nominating"):
+    for pause in ("six auditable steps", "38 design slots", "experimental validation"):
         assert pause in spoken
     last = 15*48000
     for c in doc["cues"]:

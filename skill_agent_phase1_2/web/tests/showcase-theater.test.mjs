@@ -12,7 +12,7 @@ test('preserves the source title and scientific scope',()=>{
   const script=read('data.ts')+read('scene.ts')+theater;
   assert.doesNotMatch(script,/validated inhibitor|confirmed binder|confirmed off-target toxicity|实验证实|已验证抑制剂|实测活性|确认结合|确认脱靶毒性/i);
   for(const str of ['预测 IC50-like: ','WORKFLOW_FIXTURE','Target Hypotheses Only','Pending Experimental Validation'])assert(script.includes(str));
-  assert.equal(new Set(data.plateNames).size,21);
+  assert.equal(new Set(data.plateNames).size,24);
   assert(theater.includes('data-testid="showcase-title">{LOCKED_ASSIGN_TITLE}'));
 });
 test('home only, respects reduced motion, no replay after skip',()=>{
@@ -21,7 +21,7 @@ test('home only, respects reduced motion, no replay after skip',()=>{
   for(const search of ['?study=x','?study=','?research=x','?view=tools','?tools=1','?run=x','?version=x'])assert(!auto(search));
   assert(!data.autoIntro('/reports','',false,null));assert(!data.autoIntro('/','',true,null));
   assert(!data.autoIntro('/','',false,'1'));
-  assert.equal(data.INTRO_SEEN,'assign.showcase.intro.seen.v2');
+  assert.equal(data.INTRO_SEEN,'assign.showcase.intro.seen.v3');
   assert(theater.includes("localStorage.setItem(INTRO_SEEN,'1')"));
   assert(theater.includes("e.key==='Escape'"));
 });
@@ -105,8 +105,8 @@ test('clock follows master, supports seeking and abandons the old stream',async(
   }finally{globalThis.Audio=old;}
 });
 
-test('seen.v1 visitors see the new cut once and fallback reads both revised phrases',()=>{
-  const store=new Map([['assign.showcase.intro.seen.v1','1']]);
+test('seen.v2 visitors see the new cut once and fallback reads both revised phrases',()=>{
+  const store=new Map([['assign.showcase.intro.seen.v2','1']]);
   const firstVisit=()=>data.autoIntro('/','',false,store.get(data.INTRO_SEEN)??null);
   assert(firstVisit());
   store.set(data.INTRO_SEEN,'1');
@@ -131,4 +131,13 @@ test('six caption windows follow the approved script and default to off',()=>{
   assert(theater.includes("import script from './showcase-narration.json'"));
   assert(theater.includes("track==='narrated'&&subtitle!==0"));
   for(const s of ['showcase-subtitles','showcase-track','showcase-subtitle-overlay','data-audio-track'])assert(theater.includes(s));
+});
+
+test('muted native video follows the master and has a canvas fallback',()=>{
+  for(const marker of ['!renderOnly&&!!status?.videos[key]&&!failed[key]', 'data-testid="showcase-video"',
+    'muted playsInline','Math.abs(drift)>60','sync(pos,true)','onError={()=>setFailed','data-testid="showcase-canvas"',
+    '?download=1','el.pause()'])assert(theater.includes(marker),marker);
+  const f={figures:[1,2,3,4,5,6,7],parent:'89380218'};
+  assert.match(data.shotAt(46,f).lines.join(' '),/85 个蛋白/);
+  assert.doesNotMatch(data.shotAt(46,f).lines.join(' '),/WORKFLOW_FIXTURE/);
 });

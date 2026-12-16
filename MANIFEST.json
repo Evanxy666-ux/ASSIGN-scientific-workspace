@@ -1,7 +1,7 @@
 {
   "format": "ASSIGN-unified-source-v1",
-  "status": "PHASE_V080_FULL_LOOP_RELEASE · multi-seed D2, SynCraft campaigns and recorded research walkthrough",
-  "source_base": "2904f10d67b4b6109b086d417bd084b09f600ab5",
+  "status": "PHASE_V081_GOOGLE_FLOW_SHOWCASE · streamed cinematic showcase with bilingual captions",
+  "source_base": "987d6c75c040eaf37db1315864aa9fecef93a367",
   "files": [
     {
       "path": ".env.example",
@@ -35,13 +35,13 @@
     },
     {
       "path": "README.md",
-      "bytes": 4910,
-      "sha256": "7a19e1da5cb2ee8adad2c0da50bd7687617b416d4ca512195ed44593bad30fa0"
+      "bytes": 4970,
+      "sha256": "1f75b80d10eb68964d9e6fe2830a66285377dfbcdead90605db7b54e80ee2f76"
     },
     {
       "path": "README_CN.md",
-      "bytes": 3391,
-      "sha256": "598e801400ff773968ecdb2022f843976d52145461d7c069827e74113aa86841"
+      "bytes": 3451,
+      "sha256": "eef2da4b7da7569cdb3a38ad71b4f82dd4981220cf9e1241b9bcadd31875be55"
     },
     {
       "path": "RELEASE_NOTES.md",
@@ -335,8 +335,8 @@
     },
     {
       "path": "scripts/assign_handoff.py",
-      "bytes": 2399,
-      "sha256": "7be3a68455e9642ac6cdf9bed325cf6856a3c78b14ff3f45f343bdb5b6d645bc"
+      "bytes": 2407,
+      "sha256": "3819655e48fc03f25a3592480f8ec644facd7ab7c0c305da7ef62a2df61672a2"
     },
     {
       "path": "scripts/assign_supervisor.py",
@@ -361,7 +361,7 @@
     {
       "path": "scripts/full_loop_journey.cjs",
       "bytes": 35077,
-      "sha256": "7f1963a3a17f20e59ca9423bb098bb15936e78d2b33b85d0406a68ed369af003"
+      "sha256": "9165c6bf8cd83b6bb6242ea745a32b0e83d30a7e3c3ff72badfce5c63f35b0b5"
     },
     {
       "path": "scripts/import-reviewed-contact-method.py",
@@ -1605,8 +1605,8 @@
     },
     {
       "path": "skill_agent_phase1_2/backend/showcase.py",
-      "bytes": 5376,
-      "sha256": "4c9f16722a9100d2e6f1cfd08e065c332d4196bd0b6cf1a67f293b8f4ad62f7f"
+      "bytes": 5584,
+      "sha256": "3c200a2d4a76dba1e37b87ef2d291c1bd70df1706f3640ea1b2e4aa2c0efd358"
     },
     {
       "path": "skill_agent_phase1_2/backend/staging_recovery.py",
@@ -2940,8 +2940,8 @@
     },
     {
       "path": "skill_agent_phase1_2/tests/test_v070_showcase_video.py",
-      "bytes": 11587,
-      "sha256": "9561d564a6b69398b63b36d0bfe2ff1b78e87ed3c28778dad7ae3b02153c7389"
+      "bytes": 12314,
+      "sha256": "2b6236abf57546fc613436bc74e646129296196c3aa4f8dcf458f700a276639d"
     },
     {
       "path": "skill_agent_phase1_2/tests/test_v080_full_loop.py",
@@ -3105,8 +3105,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/app/showcase.css",
-      "bytes": 4024,
-      "sha256": "7f12ccf72350fa189e235c444a875a6bfd28dc89ff0bf823b97a05b1135cb808"
+      "bytes": 4295,
+      "sha256": "67946ff5fe601ce9554bd635753d244bf30cb69a4dabc73813ece7c06053c5ed"
     },
     {
       "path": "skill_agent_phase1_2/web/app/syncraft.css",
@@ -3440,13 +3440,13 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/showcase-data.ts",
-      "bytes": 6859,
-      "sha256": "c7d4cdbb57810bdacacfc99a444986c6bd90d33ec428eda5fc8ff4ba5d59089f"
+      "bytes": 7005,
+      "sha256": "e586b8068943fe12b9d83ce4b16c15322de7fc5c2bdd485b71ffc3b77c80b61d"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/showcase-narration.json",
-      "bytes": 3537,
-      "sha256": "63a81494d06ec9c4993282941afe34724bed00c735eddd70dd241f7df621ebfe"
+      "bytes": 3291,
+      "sha256": "f800e335fea8ba93763d89096235e06f532d1e56d8a6d980d62c320b80d22cf6"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/showcase-pocket.ts",
@@ -3465,8 +3465,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/showcase-theater.tsx",
-      "bytes": 9485,
-      "sha256": "a890fb5d5872524a11a99631127fa496780f3e701dfdfa39e38623b0fe452aed"
+      "bytes": 11033,
+      "sha256": "5997d382ab338e62465d89fcf479adaf14e6cf7c1493f5cc2670d0ef8dc3004c"
     },
     {
       "path": "skill_agent_phase1_2/web/components/local-science/structure-view.tsx",
@@ -3685,8 +3685,8 @@
     },
     {
       "path": "skill_agent_phase1_2/web/tests/showcase-theater.test.mjs",
-      "bytes": 7260,
-      "sha256": "3d5f77da0b180cb0bfa4926f88b1fe9b6088ed934a47a5a16a4f5c195a3e5277"
+      "bytes": 7840,
+      "sha256": "09d8a34c92e4562402746687290a26a3135672c5faae3de778c1a6590dbdc040"
     },
     {
       "path": "skill_agent_phase1_2/web/tests/unified-local-site.test.mjs",

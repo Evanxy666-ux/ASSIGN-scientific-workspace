@@ -9,23 +9,23 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, HTTPException
 from starlette.responses import FileResponse
 
-FILES = {"intro": "ASSIGN_v0.7_Intro_15s_1080p60.mp4",
-         "full": "ASSIGN_v0.7_Showcase_Full_1080p60.mp4",
-         "poster": "ASSIGN_v0.7_Poster_1080p.png"}
-AUDIOS = {"intro": "ASSIGN_v0.7_Intro_15s_48k.m4a",
-          "full": "ASSIGN_v0.7_Showcase_Full_48k.m4a",
-          "bgm": "ASSIGN_v0.7_Showcase_BGM_48k.m4a"}
-SUBTITLES = {"en": "ASSIGN_v0.7_Showcase_Subtitles_EN.vtt",
-             "zh": "ASSIGN_v0.7_Showcase_Subtitles_ZH.vtt"}
+FILES = {"intro": "ASSIGN_v0.8.1_Intro_15s_1080p60.mp4",
+         "full": "ASSIGN_v0.8.1_Showcase_Full_1080p60.mp4",
+         "poster": "ASSIGN_v0.8.1_Poster_1080p.png"}
+AUDIOS = {"intro": "ASSIGN_v0.8.1_Intro_15s_48k.m4a",
+          "full": "ASSIGN_v0.8.1_Showcase_Full_48k.m4a",
+          "bgm": "ASSIGN_v0.8.1_Showcase_BGM_48k.m4a"}
+SUBTITLES = {"en": "ASSIGN_v0.8.1_Showcase_Subtitles_EN.vtt",
+             "zh": "ASSIGN_v0.8.1_Showcase_Subtitles_ZH.vtt"}
 PLATES = ("directory", "screening", "literature", "prediction", "fishing", "design", "reports",
           "pipeline", "cases", "reference", "wizard", "pose", "admet", "library", "table", "appendix",
-          "figure1", "figure2", "figure3", "figure4", "molecule")
+          "figure1", "figure2", "figure3", "figure4", "molecule", "figure5", "figure6", "figure7")
 
 
 def media_directory(settings):
     ports = urlsplit(settings.origin).port, urlsplit("http://" + settings.api_host).port
     if ports == (46770, 46771):
-        return Path("D:/ASSIGN/qa/v073-narrated-showcase/promo")
+        return Path("D:/ASSIGN/qa/v081-google-flow-showcase/promo")
     if ports == (20770, 20771):
         return Path("D:/ASSIGN/media/promo")
     return None
@@ -59,7 +59,7 @@ def router(root):
         if match is None:
             raise HTTPException(404, "SHOWCASE_MEDIA_NOT_FOUND")
         path, version = match
-        return FileResponse(path, media_type=content_type, filename=path.name if attachment or content_type in ("audio/mp4", "text/vtt") else None,
+        return FileResponse(path, media_type=content_type, filename=path.name,
                             content_disposition_type="attachment" if attachment else "inline",
                             headers={"X-Content-SHA256": digest(path, version),
                                      "Cache-Control": "private, no-cache", "Accept-Ranges": "bytes"})
@@ -89,7 +89,8 @@ def router(root):
                 if type(f[key]) is not int or not 0 < f[key] < 100000:
                     return None
                 out[key] = f[key]
-            if f["figures"] not in ([1,3,4], [1,2,3,4]):
+            if (f["figures"] not in ([1,3,4], [1,2,3,4], list(range(1,8)))
+                    or any(type(n) is not int for n in f["figures"])):
                 return None
             return dict(out, figures=f["figures"], rule=f["rule"] is True,
                         polished=f["polished"] is True and doc.get("fact_lock") == "PASSED")
@@ -103,19 +104,23 @@ def router(root):
                 "facts": captured_facts(), "videos": {k: bool(available(v)) for k, v in FILES.items()},
                 "plates": [name for name in PLATES if available("plates/" + name + ".png")]}
 
-    @api.api_route("/video/{kind}", methods=["GET", "HEAD"])
-    def video(kind: str):
-        return serve(FILES.get(kind), "image/png" if kind == "poster" else "video/mp4", True)
+    @api.get("/video/{kind}")
+    @api.head("/video/{kind}", include_in_schema=False)
+    def video(kind: str, download: str = "0"):
+        return serve(FILES.get(kind), "image/png" if kind == "poster" else "video/mp4", download == "1")
 
-    @api.api_route("/audio/{kind}", methods=["GET", "HEAD"])
+    @api.get("/audio/{kind}")
+    @api.head("/audio/{kind}", include_in_schema=False)
     def audio(kind: str):
         return serve(AUDIOS.get(kind), "audio/mp4")
 
-    @api.api_route("/subtitles/{lang}", methods=["GET", "HEAD"])
+    @api.get("/subtitles/{lang}")
+    @api.head("/subtitles/{lang}", include_in_schema=False)
     def subtitles(lang: str):
         return serve(SUBTITLES.get(lang), "text/vtt")
 
-    @api.api_route("/plate/{name}", methods=["GET", "HEAD"])
+    @api.get("/plate/{name}")
+    @api.head("/plate/{name}", include_in_schema=False)
     def plate(name: str):
         key = name.removesuffix(".png")
         return serve("plates/" + key + ".png" if key in PLATES else None, "image/png")

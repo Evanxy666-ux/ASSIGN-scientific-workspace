@@ -54,6 +54,31 @@ export function AssignShowcaseTheater({renderOnly=false,onClose}:{renderOnly?:bo
   const canvas=useRef<HTMLCanvasElement>(null),dialog=useRef<HTMLDivElement>(null);
   const images=useRef<Plates>(new Map()),at=useRef(0);
   const limit=duration(mode);
+  const key=mode==='full75'?'full':'intro';
+  const video=useRef<HTMLVideoElement>(null);
+  const [failed,setFailed]=useState<Partial<Record<typeof key,boolean>>>({});
+  const streaming=!renderOnly&&!!status?.videos[key]&&!failed[key];
+  const sync=useCallback((pos:number,force=false)=>{
+    const el=video.current;
+    if(!el||el.readyState<1)return;
+    const drift=pos-el.currentTime*1000;
+    if(force||(!el.seeking&&Math.abs(drift)>60))el.currentTime=pos/1000;
+  },[]);
+  useEffect(()=>{
+    const el=video.current;
+    if(!el||!streaming)return;
+    let mounted=true;
+    const start=()=>{
+      sync(at.current,true);
+      if(playing)void el.play().catch(error=>{
+        if(mounted&&error.name!=='AbortError')setFailed(f=>({...f,[key]:true}));
+      });
+      else el.pause();
+    };
+    if(el.readyState>=1)start();
+    else el.addEventListener('loadedmetadata',start,{once:true});
+    return()=>{mounted=false;el.removeEventListener('loadedmetadata',start);el.pause();};
+  },[streaming,key,playing,sync]);
   const paint=useCallback((pos:number)=>{
     const ctx=canvas.current?.getContext('2d',{alpha:false});
     return ctx?drawShowcase(ctx,pos,images.current):0;
@@ -81,11 +106,11 @@ export function AssignShowcaseTheater({renderOnly=false,onClose}:{renderOnly?:bo
     return()=>{live=false;if(renderOnly)delete window.__ASSIGN_SHOWCASE_SEEK__;};
   },[audio,paint,renderOnly]);
   useEffect(()=>{
-    if(renderOnly||mode!=='full75'||!status)return;
+    if(renderOnly||streaming||mode!=='full75'||!status)return;
     let live=true;
     void loadPlates(status,images.current).then(()=>{if(live)paint(at.current);});
     return()=>{live=false;};
-  },[mode,paint,renderOnly,status]);
+  },[mode,paint,renderOnly,status,streaming]);
   useEffect(()=>{
     if(renderOnly)return;
     const previous=document.activeElement,overflow=document.body.style.overflow;
@@ -118,11 +143,12 @@ export function AssignShowcaseTheater({renderOnly=false,onClose}:{renderOnly?:bo
     function tick(now:number){
       const pos=Math.max(0,Math.min(limit,audio.time(now-clock.current)));
       clock.current=now-pos;
-      const data=canvas.current?.dataset;
+      sync(pos);
+      const data=(video.current??canvas.current)?.dataset;
       if(data){
         data.audioSource=audio.source;
         data.audioMs=String(audio.time(pos));
-        data.videoMs=String(pos);
+        data.videoMs=String(video.current?video.current.currentTime*1000:pos);
       }
       at.current=pos;paint(pos);
       if(now-last>=32||pos===limit){setMs(Math.round(pos));last=now;}
@@ -131,10 +157,10 @@ export function AssignShowcaseTheater({renderOnly=false,onClose}:{renderOnly?:bo
     }
     tick(performance.now());
     return()=>{cancelAnimationFrame(raf);audio.pause();};
-  },[audio,mode,limit,playing,renderOnly,onClose,paint]);
+  },[audio,mode,limit,playing,renderOnly,onClose,paint,sync]);
   function seek(pos:number){
     at.current=pos;clock.current=performance.now()-pos;setMs(pos);
-    audio.seek(pos,limit,playing);paint(pos);
+    audio.seek(pos,limit,playing);sync(pos,true);paint(pos);
   }
   function choose(clip:Mode){
     if(clip==='intro15'){
@@ -148,16 +174,20 @@ export function AssignShowcaseTheater({renderOnly=false,onClose}:{renderOnly?:bo
   const showText=mode==='full75'&&track==='narrated'&&subtitle!==0;
   const cue=showText&&script.cues.find(c=>ms>=c.start*1000&&ms<c.speechEnd*1000);
   const screen=<>
-    <canvas width={1920} height={1080} ref={canvas} data-audio-track={track} data-testid="showcase-canvas" aria-label="ASSIGN 科研工作流概念影片"/>
+    {streaming?<video key={key} ref={video} data-testid="showcase-video" className="showcase-video"
+      data-audio-track={track} muted playsInline preload="auto"
+      poster={status?.videos.poster?VIDEO_ROOT+'/video/poster':undefined}
+      src={VIDEO_ROOT+'/video/'+key} onError={()=>setFailed(f=>({...f,[key]:true}))}
+      aria-label="ASSIGN 科研工作流影片"/>:<canvas width={1920} height={1080} ref={canvas} data-audio-track={track} data-testid="showcase-canvas" aria-label="ASSIGN 科研工作流概念影片"/>}
     <span className="showcase-title" data-testid="showcase-title">{LOCKED_ASSIGN_TITLE}</span>
   </>;
   if(renderOnly)return <div className="showcase-render">{screen}</div>;
-  const key=mode==='full75'?'full':'intro';
   return <div ref={dialog} role="dialog" aria-modal="true" aria-label="ASSIGN 概念片头" tabIndex={-1}
     data-testid="showcase-theater" data-mode={mode} data-playing={playing} data-muted={muted} className="showcase-theater">
     <div className="showcase-bar">
       <button data-testid="showcase-intro" aria-pressed={mode==='intro15'} onClick={()=>choose('intro15')}>15 秒概念片头</button>
       <button data-testid="showcase-full" aria-pressed={mode==='full75'} onClick={()=>choose('full75')}>75 秒完整介绍大片</button>
+      <span className="showcase-heading">{LOCKED_ASSIGN_TITLE}</span>
       <button data-testid="showcase-skip" onClick={onClose}>跳过进入工作台 · Esc</button>
     </div>
     <div className="showcase-picture" data-captions={showText}>
@@ -184,7 +214,7 @@ export function AssignShowcaseTheater({renderOnly=false,onClose}:{renderOnly?:bo
       <button data-testid="showcase-sound" onClick={()=>{
         try{audio.setMuted(!muted);audio.seek(at.current,limit,playing);setMuted(!muted);}catch{setMuted(true);}
       }}>{muted?'开启音效':'静音'}</button>
-      {status?.videos[key]&&<a download data-testid="showcase-download" href={VIDEO_ROOT+'/video/'+key}>下载 1080p60 MP4</a>}
+      {status?.videos[key]&&<a download data-testid="showcase-download" href={VIDEO_ROOT+'/video/'+key+'?download=1'}>下载 1080p60 MP4</a>}
     </div>
   </div>;
 }

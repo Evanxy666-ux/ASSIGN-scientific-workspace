@@ -1,5 +1,5 @@
 export const LOCKED_ASSIGN_TITLE='ASSIGN: Agent-aSsisted, Structure-Informed and reference-Guided computational screeNing of small molecules';
-export const INTRO_SEEN='assign.showcase.intro.seen.v2';
+export const INTRO_SEEN='assign.showcase.intro.seen.v3';
 export const VIDEO_ROOT='/api/v1/showcase';
 export type Mode='intro15'|'full75';
 export const duration=(m:Mode)=>m==='intro15'?15000:75000;
@@ -12,7 +12,7 @@ export const acts=[
   [0,'从海量化学空间到可审计的结构假说','From Vast Chemical Space to Auditable Structural Hypotheses'],
   [15,'跨靶点通用架构 · 六步清晰科研闭环','Multi-Target Architecture · Six-Step Linear Research Workflow'],
   [24,'规范化学身份质控 · 文献先导物与 PDB 实验结构锚定','Canonical Identity QC · Literature Leads & Experimental PDB Anchors'],
-  [34,'云端 Boltz-2 结构预测 · 4.0 Å 参考重叠与 PLIP 接触图谱','Cloud Boltz-2 3D Poses · 4.0 Å Reference Overlap & PLIP Contacts'],
+  [34,'云端 Boltz-2 结构预测 · 4.0 Å 参考重叠与残基接触','Cloud Boltz-2 3D Poses · 4.0 Å Reference Overlap & Residue Contacts'],
   [46,'靶点反钓定母体 · SynCraft 化学改构与二轮结构复算','Target-Fishing Parent Lock · SynCraft Editing & Round-2 Re-Evaluation'],
   [56,'单一科研报告中心 · 数据锁定的期刊级中英双语图文报告','Unified Report Center · Fact-Locked Journal-Grade Illustrated Manuscripts'],
   [67,'全链路 SHA-256 可审计 · 计算驱动但以实验验证为终局','End-to-End SHA-256 Auditable · Nominated Probes Pending Experimental Validation'],
@@ -40,7 +40,7 @@ const storyboard=[
   [64,'table','06   /   TABLE 1','多维比较','实验提名',['中文三线表', '待实验验证的计算提名候选分子']],
   [65.5,'appendix','06   /   TABLE S1','数据溯源','附录表 S1',['SHA-256 · 逐项可复核']],
 ] as const;
-export const plateNames=[...storyboard.map(s=>s[1]),'figure2','figure3','figure4','molecule'];
+export const plateNames=[...storyboard.map(s=>s[1]),'figure2','figure3','figure4','molecule','figure5','figure6','figure7'];
 export type Facts={
   parent:string;child:string;rows:number;unique:number;lead:string;reference:string;
   ic50:string|null;jaccard:string|null;plip:string|null;retention:string|null;childPlip:string|null;
@@ -60,7 +60,7 @@ export function shotAt(t:number,f?:Facts){
     case 'reference':return shot(name,'PDB  '+f.reference,'公开结构锚点','规范残基映射');
     case 'pose':return shot(name,f.parent,f.ic50&&'预测 IC50-like: '+f.ic50+' nM',f.jaccard&&'4.0 Å 参考 Jaccard: '+f.jaccard,'预测构象 · 待实验验证');
     case 'prediction':return shot(name,f.plip?f.plip+'   PLIP':'残基接触',f.plip&&f.plip+' 项已登记 PLIP 相互作用','基于预测结构的几何分析',f.jaccard&&'4.0 Å · Jaccard '+f.jaccard);
-    case 'fishing':return shot(name,f.parent,...items);
+    case 'fishing':return f.figures.length===7?shot(name,f.parent,'100 个口袋 → 85 个蛋白','3 个多结构域窗口 · 探索性假说'):shot(name,f.parent,...items);
     case 'design':return shot(f.rule?'本地规则改构':'AI 辅助化学改构',f.child,f.parent+' → '+f.child,f.rule?'本地重构 · 结构核验':'二轮结构预测与复算');
     case 'admet':return shot(name,f.retention?f.retention+'%':'ADMET',f.retention&&'母体接触保留率',f.childPlip&&f.childPlip+' 项 PLIP 相互作用',f.endpoints+' 项 ADMET 预测');
     case 'library':return shot(name,'中英双语','确定性本地成文',f.polished?'DeepSeek 学术论文润色 · 数据已锁':null,f.polished?'fact_lock = PASSED':null);
