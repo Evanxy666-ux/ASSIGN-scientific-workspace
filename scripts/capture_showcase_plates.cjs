@@ -45,7 +45,7 @@ async function run(){
       const cpu='/api/v1/researches/'+study+'/cpu/';
       if(url.pathname.startsWith(cpu)){
         const key=url.pathname.slice(cpu.length);
-        const lookups={'manuscript-reports':data.reports,'m3/consensus':{groups:data.groups},
+        const lookups={pipeline:{research_id:study,steps:data.steps},'manuscript-reports':data.reports,'m3/consensus':{groups:data.groups},
           'fishing/handoffs/proteins':{panel:data.proteins},'syncraft/campaigns':{campaign:data.campaign}};
         if(Object.hasOwn(lookups,key))return r.fulfill({json:lookups[key]});
         const match=/^manuscript-reports\/([^/]+)\/figure\/([1-7])\.svg$/.exec(key);
@@ -109,7 +109,7 @@ async function run(){
     async function panel(name,locator,width=1030){
       action='frame '+name;
       await locator.first().waitFor({state:'attached'});await settle();
-      const result=await locator.evaluateAll(async (sources,{name,width})=>{
+      const result=await locator.evaluateAll(async (sources,{name,width,counts,expected})=>{
         const layer=document.createElement('div');
         layer.id='showcase-print';
         layer.style.cssText='position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;background:linear-gradient(127deg,#ecf6f5,#fff 48%,#f2f7f6);overflow:hidden;color:#102d36';
@@ -143,6 +143,11 @@ async function run(){
           if(name==='pipeline'){
             const steps=Array.from(copy.querySelectorAll('li>a'));
             if(steps.length!==6)throw Error('Missing steps');
+            for(const [i,step] of steps.entries()){
+              const card=step.querySelector('small[data-done="true"]');
+              if(!card||card.textContent.trim()!=='✓ 已完成 · '+counts[i]+' 项'||!(counts[i]>0))
+                throw Error('Incomplete evidence on pipeline step '+(i+1));
+            }
             group.style.cssText='position:absolute;inset:0;background:#f0f8f7';
             steps.forEach((step,i)=>{
               step.style.cssText='position:absolute;display:grid;align-content:center;gap:20px;background:white;border-radius:14px;box-shadow:0 10px 30px #173b4412;text-decoration:none;border:1px solid #a8cfcd;padding:32px;width:550px;height:308px;left:'+(85+590*(i%3))+'px;top:'+(196+350*Math.floor(i/3))+'px';
@@ -174,7 +179,27 @@ async function run(){
             [...copy.querySelectorAll('tbody')].forEach(body=>[...body.rows].slice(name==='admet'?9:5).forEach(row=>row.remove()));
             if(name==='admet')copy.querySelectorAll('tr').forEach(row=>[...row.cells].slice(7).forEach(cell=>cell.remove()));
           }
-          if(name==='wizard')copy.querySelectorAll('details,form,.form-grid').forEach(e=>e.remove());
+          if(name==='cases')copy.style.padding='32px 42px';
+          if(name==='library')copy.querySelectorAll('time').forEach(el=>{
+            if(!el.hasAttribute('datetime')){const label=document.createElement('span');label.textContent='导出快照';el.replaceWith(label);}
+          });
+          if(name==='wizard'){
+            copy.querySelectorAll('td details').forEach(detail=>{
+              const summary=detail.querySelector(':scope > summary')?.textContent.trim();
+              if(!summary)throw Error('Empty consensus summary');
+              const value=document.createElement('span');
+              value.textContent=summary;
+              detail.replaceWith(value);
+            });
+            copy.querySelectorAll('details,form,.form-grid').forEach(e=>e.remove());
+            const rows=[...copy.querySelectorAll('tbody tr')];
+            if(rows.length!==14||expected.length!==rows.length)throw Error('Incomplete consensus rows');
+            rows.forEach((row,i)=>{
+              const headers=[...row.closest('table').tHead.rows[0].cells].map(c=>c.textContent.trim());
+              const values=['分子','Predicted IC50-like (nM)','接触共识'].map(title=>row.cells[headers.indexOf(title)]?.textContent.trim());
+              if(values.some((v,j)=>!v||v!==expected[i][j]))throw Error('Consensus cell mismatch in row '+(i+1));
+            });
+          }
           if(name==='literature')copy.querySelectorAll('img').forEach(i=>i.style.cssText='width:100%;height:362px;object-fit:contain');
           if(name==='design'&&copy.tagName==='IMG')copy.style.cssText='width:100%;height:215px;object-fit:contain';
           if(name==='design'&&copy.tagName==='SECTION')copy.querySelectorAll(':scope > *:not(.sc-title,.sc-molecules,.sc-legend,.sc-qc)').forEach(e=>e.remove());
@@ -196,7 +221,10 @@ async function run(){
         const scale=name==='pipeline'?1:Math.min(1810/w,987/h);
         group.style.transform='translate('+((1920-w*scale)/2)+'px,'+((1080-h*scale)/2)+'px) scale('+scale+')';
         return {w,h,scale};
-      },{name,width});
+      },{name,width,counts:['screening','references','binding','fishing','design','reports'].map(k=>data.steps[k]),
+        expected:name==='wizard'?['PRIMARY_TARGET','OFF_TARGET'].flatMap(role=>data.groups.filter(g=>g.role===role)
+          .map(g=>[g.name,Number(g.median_nm.toPrecision(4))+' · '+g.n+'/'+g.total,
+            '≥ '+g.threshold+'/'+g.total+' · '+(g.contact_n?g.consensus.length:'—')])):[]});
       try{await plate(name);meta.plates[name].fit=result;}
       finally{await page.locator('#showcase-print').evaluate(el=>el.remove());}
     }
@@ -245,6 +273,7 @@ async function run(){
     const row=tid('candidate-row').filter({has:page.getByRole('button',{name:'89380218',exact:true})}).first();
     await row.getByRole('button',{name:'89380218',exact:true}).click();
     await tid('candidate-structure').filter({hasText:'89380218'}).first().waitFor();
+    meta.pipeline={steps:data.steps,basis:'Distinct screens, PDB entries, prediction runs, fishing returns, ADMET products and exported manuscripts'};
     await panel('pipeline',page.locator('.study-pipeline').first());
     const version=(await api('workspace')).versions.find(v=>v.row_count===14&&v.unique_count===13);assert(version);
     await panel('screening',row.locator('xpath=ancestor::table[1]'),1120);
@@ -267,6 +296,7 @@ async function run(){
     const groups=tid('seed-consensus');
     await groups.getByText('89380218',{exact:true}).first().waitFor();
     await panel('wizard',groups,1290);
+    meta.consensus={rows:data.groups.length,matched_summary_cells:data.groups.length*2};
     const pose=fs.readFileSync(path.join(evidence,'pose.png'));assert.equal(hash(pose),data.pose_sha256);
     await proof('pose',still,'data:image/png;base64,'+pose.toString('base64'));
     const parent=data.groups.find(g=>g.name==='89380218'&&g.accession==='Q15391');
@@ -276,11 +306,12 @@ async function run(){
     await proof('fishing',table,{title:'DrugCLIP   /   探索性脱靶假说 · 多结构域窗口',cols:['基因','UniProt','窗口','计算重复'],
       rows:data.proteins.windows.map(r=>[r.gene_symbol,r.accession,r.start+'–'+r.end,r.groups[0].n])});
     await go('syncraft',{mode:'CAMPAIGN',tab:'new',parent:data.campaign.identity_hash});
-    const picks=data.campaign.items.filter(x=>x.admet);
+    const picks=data.reports[0].nominated_molecules.map(name=>data.campaign.items.find(x=>x.name===name&&x.admet));
+    assert.equal(picks.length,2);assert(picks.every(x=>x&&Object.keys(x.admet).length===41));
     const metrics=Object.keys(picks[0].admet);
     assert.equal(metrics.length,41);
-    await proof('admet',table,{title:'ADMET   /   41 项性质预测节选',cols:['指标',...picks.slice(0,3).map(x=>x.name)],
-      rows:metrics.slice(0,7).map(m=>[m,...picks.slice(0,3).map(x=>x.admet[m].toFixed(4))])});
+    await proof('admet',table,{title:'ADMET   /   41 项性质预测节选',cols:['指标',...picks.map(x=>x.name)],
+      rows:metrics.slice(0,7).map(m=>[m,...picks.map(x=>x.admet[m].toFixed(4))])});
     await go('reports');
     const library=tid('manuscript-library'),report=tid('manuscript-reader');
     await library.locator('[data-mode="deterministic"][data-locale="zh"]').waitFor();
@@ -297,7 +328,7 @@ async function run(){
     await panel('appendix',report.locator('details.provenance-drawer'),1080);
     assert.equal(Object.keys(meta.plates).length,24);
     for(const [name,item] of Object.entries(meta.plates)){
-      item.source=['directory','cases','pipeline','screening','literature'].includes(name)?'isolated live UI':
+      item.source=['directory','cases','screening','literature'].includes(name)?'isolated live UI':
         ['reference','prediction','fishing','admet'].includes(name)?'verified snapshot table':'verified study export / Chrome';
     }
     assert.equal(meta.denied,0);

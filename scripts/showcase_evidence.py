@@ -22,6 +22,20 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def evidence_steps(snapshot, reports):
+    """Count distinct exported evidence per card, not live database totals."""
+    steps = {
+        "screening": len({row["id"] for row in snapshot["screens"]}),
+        "references": len({row["pdb_entry"] for row in snapshot["experimental_references"]}),
+        "binding": len({seed["run_id"] for g in snapshot["groups"] for seed in g["seeds"]}),
+        "fishing": len({row["id"] for row in snapshot["fishing"]}),
+        "design": len({row["id"] for row in snapshot["campaign"]["items"] if row.get("admet")}),
+        "reports": len({row["id"] for row in reports}),
+    }
+    check(all(steps.values()), "Incomplete exported pipeline")
+    return steps
+
+
 def extract():
     dest = QA / "evidence"
     check(dest.resolve() == dest, "Indirect evidence destination")
@@ -75,7 +89,12 @@ def extract():
                  appendix=len(article["provenance_appendix"]), figures=list(range(1,8)), rule=False, polished=False,
                  ic50=f'{parent["median_nm"]:.4f}', jaccard=f'{ref["jaccard"]:.4f}', retention=None, childPlip=None, plip=None)
     check(facts["child"] in receipt["probes"] and facts["ic50"]=="11.6526" and facts["jaccard"]=="0.5714", "Caption drift")
-    result = dict(reports=reports, groups=groups, proteins=fish, campaign=campaign, facts=facts, sources=PINS,
+    from collections import Counter
+    sites = Counter(p for g in groups if g["role"]=="PRIMARY_TARGET" for p in g["consensus"])
+    check(len(parent["consensus"])==25 and len(sites.most_common(24))==24, "Consensus panel changed")
+    steps = evidence_steps(s, reports)
+    check(steps["binding"]==64 and steps["reports"]==2 and steps["design"]==12, "Incomplete study export")
+    result = dict(steps=steps, reports=reports, groups=groups, proteins=fish, campaign=campaign, facts=facts, sources=PINS,
                   references=s["experimental_references"], study=STUDY, pose_sha256=s["capture"],
                   molecules=[{k:m[k] for k in ("name","svg")} for m in s["molecules"] if m["name"] in ("PPTN","89380218")])
     (dest/"replay.json").write_bytes(json.dumps(result,ensure_ascii=False).encode())

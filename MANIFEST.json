@@ -350,8 +350,8 @@
     },
     {
       "path": "scripts/capture_showcase_plates.cjs",
-      "bytes": 22124,
-      "sha256": "58503ba0e9fbbcd11fab9fd3dcc79c75378e312fdbf1d21a39e86c6baa93c2ff"
+      "bytes": 24539,
+      "sha256": "8ffcb72e4733b154e4f8188d0abd634bb6516858ebfd0e27e399cb6d049db5f4"
     },
     {
       "path": "scripts/configure_cpu_role.sql",
@@ -445,8 +445,8 @@
     },
     {
       "path": "scripts/showcase_cinema.py",
-      "bytes": 15680,
-      "sha256": "91b6dc34a27177255177238c7bfab7915cbc349a576a3e5c52fad115e1b5eb96"
+      "bytes": 15743,
+      "sha256": "fc6f25f371927f270b61772b4e7842da3aaf879da01cbd623beef1d1342ff4f3"
     },
     {
       "path": "scripts/showcase_dsp.py",
@@ -455,8 +455,8 @@
     },
     {
       "path": "scripts/showcase_evidence.py",
-      "bytes": 4936,
-      "sha256": "8c5c3d3d952dd690eaec37ad7cf0749e55985f1cc0f47d5165526db4a9e6ec36"
+      "bytes": 6025,
+      "sha256": "3c4b2251581678eb6b0e622475c3d45d84b95d4b18ebd7d65598e1f8f6cecee3"
     },
     {
       "path": "scripts/showcase_integrity.py",
@@ -2950,8 +2950,8 @@
     },
     {
       "path": "skill_agent_phase1_2/tests/test_v070_showcase_video.py",
-      "bytes": 12314,
-      "sha256": "2b6236abf57546fc613436bc74e646129296196c3aa4f8dcf458f700a276639d"
+      "bytes": 13052,
+      "sha256": "a4822c803c918f7d018000737902ac9508c8247c55487c6bdf89f1aefa6ad9cc"
     },
     {
       "path": "skill_agent_phase1_2/tests/test_v080_full_loop.py",

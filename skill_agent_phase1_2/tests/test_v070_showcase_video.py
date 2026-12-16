@@ -260,3 +260,15 @@ def test_documentary_rate_guard(tmp_path, monkeypatch, bad_rate):
     monkeypatch.setattr(mixer, "DOC", doc)
     with pytest.raises(ValueError, match="documentary"):
         mixer.script()
+
+
+def test_showcase_pipeline_counts_unique_export_evidence():
+    from scripts.showcase_evidence import evidence_steps
+    rows = [{"id":"screen"}]
+    snapshot = dict(screens=rows, experimental_references=[{"pdb_entry":n} for n in ("A","B","B")],
+                    groups=[{"seeds":[{"run_id":n} for n in (1,2,2,3)]}], fishing=[{"id":"return"}],
+                    campaign={"items":[{"id":"a","admet":{"one":0}},{"id":"b","admet":None}]})
+    reports = [{"id":n} for n in ("zh","en")]
+    assert evidence_steps(snapshot, reports)==dict(screening=1,references=2,binding=3,fishing=1,design=1,reports=2)
+    with pytest.raises(ValueError, match="Incomplete exported pipeline"):
+        evidence_steps(dict(snapshot,groups=[]), reports)
