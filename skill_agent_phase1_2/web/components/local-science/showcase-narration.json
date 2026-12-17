@@ -1,0 +1,84 @@
+{
+  "voice": "en-GB-RyanNeural",
+  "pronunciations": {
+    "ASSIGN": "assign",
+    "P2Y14R": "P two Y fourteen R",
+    "RDKit": "R D Kit",
+    "Boltz-2": "Boltz two",
+    "PLIP": "Plip",
+    "SynCraft": "Sin Craft",
+    "ADMET": "ad-met",
+    "PPTN": "P P T N",
+    "9J0I": "nine J zero I",
+    "cryo-EM": "cry-oh E M",
+    "four-ångström": "four angstrom"
+  },
+  "cues": [
+    {
+      "id": "act1_overview",
+      "start": 15.3,
+      "end": 23.55,
+      "en": "ASSIGN brings targets into one workspace. Follow a P2Y14R study through six auditable steps.",
+      "zh": "ASSIGN 将多靶点研究汇入同一工作台。以 P2Y14R 为例，沿六步追溯证据。",
+      "rate": 1,
+      "headMs": 129,
+      "speechEnd": 22.658,
+      "mp3Sha256": "f97aa06413497744d358985d03c38f40aaae8c784edf5a9f5684776334f3c01b"
+    },
+    {
+      "id": "act2_identity_anchor",
+      "start": 24.35,
+      "end": 33.55,
+      "en": "RDKit checks identity and stereochemistry. We link the literature lead PPTN to a cryo-EM reference, 9J0I.",
+      "zh": "RDKit 核验分子身份与立体化学。文献先导物 PPTN 与冷冻电镜参考结构 PDB 9J0I 一并登记。",
+      "rate": 4,
+      "headMs": 147,
+      "speechEnd": 33.136,
+      "mp3Sha256": "4dcdaf8175524cf3500f562ab62ca4af9f1da81269fab90c41128c9ea8845fdf"
+    },
+    {
+      "id": "act3_boltz_plip",
+      "start": 34.35,
+      "end": 45.55,
+      "en": "Across 64 Boltz-2 predictions, we use five seeds per primary ligand. We compare predicted affinity, residue contacts and four-ångström Jaccard overlap.",
+      "zh": "64 次 Boltz-2 预测中，主靶每个分子使用 5 个计算重复。对照预测亲和力、残基接触与 4.0 Å 口袋 Jaccard 重叠。",
+      "rate": 3,
+      "headMs": 141,
+      "speechEnd": 44.429,
+      "mp3Sha256": "cdbd7a9ffc6feb6e5483e184e87b522a377e7ee12bcbfe0bdfcbe0ef3e754ad5"
+    },
+    {
+      "id": "act4_fishing_syncraft",
+      "start": 46.3,
+      "end": 55.55,
+      "en": "We revisit three possible off-targets by domain. SynCraft explores 38 design slots, comparing 41 ADMET endpoints.",
+      "zh": "分域复核 3 个潜在脱靶假说。SynCraft 展开 38 槽改构，对比 41 项 ADMET 指标。",
+      "rate": 2,
+      "headMs": 157,
+      "speechEnd": 54.795,
+      "mp3Sha256": "7c7a9262f10212eb1334c1cb8d1c14790e0a52b8d638ec24e2251586b50db441"
+    },
+    {
+      "id": "act5_report_center",
+      "start": 56.35,
+      "end": 66.55,
+      "en": "One report centre brings the evidence together. Each 32-page manuscript, in English or Chinese, includes seven figures and a traceable appendix.",
+      "zh": "科研报告中心汇集证据。中英文手稿各 32 页，包含 7 张主图与可追溯附表。",
+      "rate": 1,
+      "headMs": 162,
+      "speechEnd": 65.991,
+      "mp3Sha256": "f3e5f82c11eb77daa6bb486a3e6767f696288eae2e06af2e270739fad4767b23"
+    },
+    {
+      "id": "act6_finale_boundary",
+      "start": 67.3,
+      "end": 72.45,
+      "en": "Two traceable computational probes await experimental validation.",
+      "zh": "两项计算探针提名均待实验验证。全链路可审计。",
+      "rate": 3,
+      "headMs": 151,
+      "speechEnd": 70.87,
+      "mp3Sha256": "e7bd7827fcb76e82a9ecb3a4f23dd4b0aeb4f8dad0585b487d565c51bbe382fb"
+    }
+  ]
+}

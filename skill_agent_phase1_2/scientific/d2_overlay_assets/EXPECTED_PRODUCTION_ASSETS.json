@@ -1,0 +1,86 @@
+{
+  "schema_version": 1,
+  "assets": [
+    {
+      "path": "/data/miniforge3/envs/boltz/lib/python3.10/site-packages/boltz/main.py",
+      "size": 45798,
+      "sha256": "b5ded4dac1552af2e079c335d56e64ea580b4d5ca0202a9542385ce3e318c3b3"
+    },
+    {
+      "path": "/data/miniforge3/envs/boltz/lib/python3.10/site-packages/boltz/model/models/boltz2.py",
+      "size": 51678,
+      "sha256": "c3f21a4c5e31bdcb81709da131b201944c48d11e00e52aaadd15b3e2512568ab"
+    },
+    {
+      "path": "/data/miniforge3/envs/boltz/lib/python3.10/site-packages/boltz/data/feature/featurizerv2.py",
+      "size": 91444,
+      "sha256": "af1f9e6ec0c3d7289eb1f7503c3c1c3ee0d9f03436778dd4a7d412b8f7bd9f94"
+    },
+    {
+      "path": "/data/miniforge3/envs/boltz/lib/python3.10/site-packages/boltz/data/module/inferencev2.py",
+      "size": 12695,
+      "sha256": "675235dff103d698dc65f2ebaca85a62b664ab28cd09f4b1c0166e6e56b47db4"
+    },
+    {
+      "path": "/data/miniforge3/envs/boltz/lib/python3.10/site-packages/boltz/model/potentials/potentials.py",
+      "size": 28810,
+      "sha256": "1e4a79f1454e5a71ca5a3eb82fca5451a7dc2bed8a45df9f0a814f62a6219f38"
+    },
+    {
+      "path": "/data/miniforge3/envs/boltz/lib/python3.10/site-packages/boltz/data/crop/affinity.py",
+      "size": 5732,
+      "sha256": "36a1adbc8f3788eb561839805704e95f2233c5e4920070dab860ab9b1aafb18b"
+    },
+    {
+      "path": "/data/miniforge3/envs/boltz/lib/python3.10/site-packages/boltz/data/tokenize/boltz2.py",
+      "size": 13530,
+      "sha256": "e35aeb4b1c63df7abc402cf71ac3261447fd2374e557ab1aebd57ce4ff054422"
+    },
+    {
+      "path": "/data/miniforge3/envs/boltz/lib/python3.10/site-packages/boltz/data/types.py",
+      "size": 22170,
+      "sha256": "e7e5ede40e0c208bcb966acd04caebb3b017e8a50b85b1aa3cae4cdf83b71707"
+    },
+    {
+      "path": "/data/miniforge3/envs/boltz/lib/python3.10/site-packages/boltz/data/parse/schema.py",
+      "size": 62148,
+      "sha256": "c0dae4c89c4c4a22175a433b5a0c68860329d2a292c76224328bdde19b73b743"
+    },
+    {
+      "path": "/data/miniforge3/envs/boltz/lib/python3.10/site-packages/boltz/data/write/writer.py",
+      "size": 12997,
+      "sha256": "65b7fd13f6fdd0d06c0f241a9b717529cf1bbe5e2d5fb70e1aa068400ac2f815"
+    },
+    {
+      "path": "/data/miniforge3/envs/boltz/lib/python3.10/site-packages/boltz/model/modules/diffusionv2.py",
+      "size": 26623,
+      "sha256": "9eacc8cf7daeb62dffa81a09a1f93d2e268a4b7b68b5b88c2058c5ebf5ca4057"
+    },
+    {
+      "path": "/data/boltz/weights/boltz2_aff.ckpt",
+      "size": 2062139170,
+      "sha256": "dcc5cd3722b1c9eaa34267e4ae32f55cbbf1963f4c19319381ccfa30fdd2ca9e"
+    },
+    {
+      "path": "/data/boltz/weights/boltz2_conf.ckpt",
+      "size": 2286561469,
+      "sha256": "090e82ac8c92f5e943fa1b39e7410a44027bea7243c0bbb3caa67a77fc1428e1"
+    }
+  ],
+  "required_boltz_version": "2.2.1",
+  "baseline_version_note": "Distribution metadata reports NumPy1.26.4 but actual imported NumPy was2.0.2 in CPU tests. Record both; do not change/install environment.",
+  "metadata_versions": {
+    "boltz": "2.2.1",
+    "torch": "2.10.0",
+    "numpy": "1.26.4",
+    "rdkit": "2025.9.6",
+    "pytorch-lightning": "2.5.0"
+  },
+  "actual_module_versions": {
+    "torch": "2.10.0+cu128",
+    "numpy": "2.0.2",
+    "rdkit": "2025.09.6",
+    "cuda_build": "12.8"
+  },
+  "python_version": "3.10.20 | packaged by conda-forge | (main, Mar  5 2026, 16:42:22) [GCC 14.3.0]"
+}

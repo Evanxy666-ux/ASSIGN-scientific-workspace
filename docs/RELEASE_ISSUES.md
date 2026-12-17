@@ -20,3 +20,11 @@ Public package queries to OSV returned advisory IDs for these locked versions. T
 - npm next 16.2.9
 - npm postcss 8.4.31
 - npm sharp 0.34.5
+
+Independent review and release acceptance follow AGENTS.md and docs/UNIFIED_WORKSPACE.md. Record real Chrome journeys, research outcomes, source coverage, and restoration evidence for each release.
+
+For M1.8 the release checklist includes a restored user's saved comparison and report, masked literature reviews on the final runtime strategy, autonomous reference discovery for both targets, and exact matching controls. Record product utility, engineering, scientific, browser and deployment signoffs separately.
+
+### M1.8.1 release control
+
+The historical local-review action list omitted POST contact-comparisons, and ComparePoses cleared its previous success before the response. Use the permanent Chrome case in CPU_BROWSER_QA.md. Require gates A–D, E-Critical, F and G before switching the application. Sign gate H on the formal workspace only after actual clicks, exports, launcher verification, row/file reconciliation and clean-clone verification. Preserve post-cutover scientific records on application rollback.

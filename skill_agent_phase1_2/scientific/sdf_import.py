@@ -7,7 +7,7 @@ import sys
 
 def read_records(raw):
     from rdkit import Chem, rdBase
-    from .catalog_chemistry import plain_molecule
+    from .m1_chemistry import plain_molecule
     if not raw or len(raw) > 1_000_000:
         raise ValueError('SDF_SIZE_LIMIT')
     lines = raw.rstrip().splitlines()

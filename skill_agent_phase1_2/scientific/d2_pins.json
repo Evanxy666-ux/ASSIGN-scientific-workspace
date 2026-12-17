@@ -1,0 +1,51 @@
+{
+  "files": {
+    "EXPECTED_PRODUCTION_ASSETS.json": [
+      3410,
+      "a6023d2234d17c338ec4fc443e8e2632c40f6226bf42c9162769f773ac78b871"
+    ],
+    "affinity_atom_remap.py": [
+      8604,
+      "2b470df07a58c37e545f23c08863cdfab73fb7cc2b6356fa88ea42e8a916bdb2"
+    ],
+    "affinity_trace.py": [
+      9106,
+      "9bf5c295ea0c0295dcd8481ec1620bf35c08fc644401148945c32a724e903d2c"
+    ],
+    "boltz2_overlay.py": [
+      52434,
+      "b7ef04561c621ecae37f24c087ddaa23bee485781df2b933972ab2dd368e379b"
+    ],
+    "d2_evidence.py": [
+      4002,
+      "1d90a9fd52481e72b27b0fbded26b3b2a1487435f6b949bf5b145f27415487bb"
+    ],
+    "d2_remap_provenance_observer.py": [
+      5486,
+      "f43a30c9c429bc85ad80684dfe6219b8dfb780b746d8702fe3ad9236ae7259c6"
+    ],
+    "featurizer_d2_hook.py": [
+      4022,
+      "221d952d90346d6106d842183cebc94254be7a65c8dd5a260c90e2f9e72af1f8"
+    ],
+    "launch_protocol_d.py": [
+      20658,
+      "6cd684107a05109a0812a0aa927810753dd0c33899919e80fc27b2959d7c5d49"
+    ],
+    "launch_protocol_d2.py": [
+      8173,
+      "9f16a3a9a3338c64bec00377dcab005392dea0f7e197f10100cd9b70ba038b8d"
+    ],
+    "main_protocol_d.py": [
+      46054,
+      "b45044656054a0bf69e8207bc1a400abd37f7c5ad8a83f3843bd211596931d4e"
+    ]
+  },
+  "sources": {
+    "data/const.py": "d4cfbcf19e8791f298e8c90db6a723ddbf4ffa85fdc445e5ba1dea33fbbc74d5",
+    "data/feature/featurizerv2.py": "af1f9e6ec0c3d7289eb1f7503c3c1c3ee0d9f03436778dd4a7d412b8f7bd9f94",
+    "data/parse/csv.py": "1dcabcac95b69e37336a112bf237ddfe8fb3c4b68d4a0277608a02f6cac8aa9c",
+    "main.py": "b5ded4dac1552af2e079c335d56e64ea580b4d5ca0202a9542385ce3e318c3b3",
+    "model/models/boltz2.py": "c3f21a4c5e31bdcb81709da131b201944c48d11e00e52aaadd15b3e2512568ab"
+  }
+}

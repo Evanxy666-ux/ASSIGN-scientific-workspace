@@ -1,30 +1,34 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import vm from 'node:vm';
-import ts from 'typescript';
 import {createRequire} from 'node:module';
-const require=createRequire(import.meta.url);
-const {configSchema}=require('next/dist/server/config-schema');
-function config(mode,port){
- const module={exports:{}};
- const code=ts.transpileModule(fs.readFileSync(new URL('../next.config.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText;
- vm.runInNewContext(code,{exports:module.exports,require,process:{env:{ASSIGN_WEB_MODE:mode,ASSIGN_LOOPBACK_API_PORT:port},cwd:()=>'/synthetic/web'}});
- return module.exports.default;
+const {configSchema}=createRequire(import.meta.url)('next/dist/server/config-schema');
+
+let generation = 0;
+async function config(port) {
+  const old=process.env.ASSIGN_LOOPBACK_API_PORT;
+  try {
+    if (port===undefined) delete process.env.ASSIGN_LOOPBACK_API_PORT;
+    else process.env.ASSIGN_LOOPBACK_API_PORT=port;
+    const url=new URL('../next.config.mjs',import.meta.url);
+    url.searchParams.set('test',String(++generation));
+    return (await import(url.href)).default;
+  } finally {
+    if (old===undefined) delete process.env.ASSIGN_LOOPBACK_API_PORT;
+    else process.env.ASSIGN_LOOPBACK_API_PORT=old;
+  }
 }
-test('platform proxy uses a finite two-minute response window accepted by installed Next schema',async()=>{
- const c=config('platform');
- assert.equal(c.experimental?.proxyTimeout,120000);
- assert.equal(configSchema.safeParse(c).success,true);
- const rewrites=await c.rewrites();
- assert.ok(rewrites.beforeFiles.some(r=>r.destination==='http://127.0.0.1:18771/api/v1/:path*'));
+test('local science proxy has a bounded two-minute response window',async()=>{
+  const c=await config();
+  assert.equal(c.experimental.proxyTimeout,120_000);
+  assert.equal(configSchema.safeParse(c).success,true);
+  assert.equal((await c.rewrites())[0].destination,'http://127.0.0.1:20771/api/v1/:path*');
 });
-test('historical static preview keeps its prior output and proxy defaults',()=>{
- const c=config('preview');assert.equal(c.output,'export');assert.equal(c.experimental?.proxyTimeout,undefined);
- assert.equal(configSchema.safeParse(c).success,true);
+test('candidate uses its own API and retains local content protections',async()=>{
+  const c=await config('46771');
+  assert.equal((await c.rewrites())[0].destination,'http://127.0.0.1:46771/api/v1/:path*');
+  const headers=(await c.headers())[0].headers;
+  assert.ok(headers.some(h=>h.key==='X-Frame-Options' && h.value==='DENY'));
 });
-test('independent instances can select only a numeric loopback API port',async()=>{
- const rewrites=await config('platform','18881').rewrites();
- assert.ok(rewrites.beforeFiles.some(r=>r.destination==='http://127.0.0.1:18881/api/v1/:path*'));
- for(const bad of ['0','65536','18881/route','user@host:80'])assert.throws(()=>config('platform',bad));
+test('invalid or reserved loopback ports fail closed',async()=>{
+  for (const port of ['0','65536','18881','46771/path','user@host:80']) await assert.rejects(config(port));
 });

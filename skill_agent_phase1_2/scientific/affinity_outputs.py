@@ -50,3 +50,18 @@ def aggregate_seeds(results, expected_seeds=(17, 29, 43)):
     return {"seeds": sorted(seeds), "n": len(values), "median_predicted_ic50_like_nm": statistics.median(ic50_like_nm(v) for v in values),
             "raw_values": values, "raw_sample_sd": statistics.stdev(values) if len(values) > 1 else None,
             "uncertainty_scope": "MODEL_SEED_DISPERSION_NOT_BIOLOGICAL_REPLICATES", "selection_rule": "ALL_REGISTERED_ELIGIBLE_SEEDS"}
+
+
+def prediction_distribution(observations):
+    """Type-7 sample quantiles. A failed observation is missing, never zero."""
+    values = sorted(row["nm"] for row in observations if _finite(row.get("nm")) and row["nm"] > 0)
+    probabilities = [r["binder"] for r in observations if _finite(r.get("binder")) and 0 <= r["binder"] <= 1]
+    def quantile(p):
+        if not values:
+            return None
+        index = (len(values) - 1) * p
+        i = int(index)
+        return values[i] + (index-i)*(values[math.ceil(index)]-values[i])
+    return dict(n=len(values), median_nm=quantile(.5), q25=quantile(.25), q75=quantile(.75),
+                min_nm=quantile(0), max_nm=quantile(1),
+                binder_median=statistics.median(probabilities) if probabilities else None)

@@ -1,0 +1,11 @@
+.section{margin:18px 0;padding:20px;border:1px solid #c6dfdb;border-radius:16px;background:linear-gradient(120deg,#f2faf8,#fff 78%);color:#153938;min-width:0}
+.section h3{margin:0 0 12px;font-size:1.08rem}
+.section progress{accent-color:#147d83;display:block;width:100%;height:10px}
+.section table{font-variant-numeric:tabular-nums;width:100%}
+.section img{object-fit:contain;background:white}
+.section input[type=number]{max-width:105px}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:12px;margin:16px 0}
+.metrics div{border-left:2px solid #28867c;padding-left:12px;display:grid;gap:6px}
+.metrics strong{font-size:1.35rem;font-variant-numeric:tabular-nums}
+.scroll{overflow:auto;max-height:370px;margin-top:14px}
+.scroll thead{position:sticky;top:0;background:#eaf4f3;z-index:1}

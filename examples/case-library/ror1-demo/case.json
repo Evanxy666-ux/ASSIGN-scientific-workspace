@@ -1,0 +1,532 @@
+{
+  "summary": {
+    "id": "ror1-demo",
+    "name": {
+      "en": "ROR1 workflow demonstration",
+      "zh": "ROR1 工作流演示"
+    },
+    "target": "ROR1 · Q01973",
+    "source": {
+      "en": "Synthetic molecular input",
+      "zh": "合成分子输入"
+    },
+    "scope": {
+      "en": "Synthetic screening and local property analysis",
+      "zh": "合成筛选与本地性质分析"
+    },
+    "status": "SYNTHETIC_WORKFLOW_DEMONSTRATION",
+    "kind": "SYNTHETIC_DEMONSTRATION",
+    "access": "SYNTHETIC_EXAMPLE"
+  },
+  "source_ref": "M1.5 / synthetic screening / dac62bca41bd787d3932146b5d1a974d485970ac0aac6d8b7d5c16b052621c36",
+  "method": {
+    "en": "Local RDKit and CPU ADMET-AI 2.0.1. Model outputs apply to the parent.",
+    "zh": "本地 RDKit 和 CPU ADMET-AI 2.0.1。模型结果对应母体。"
+  },
+  "sections": [
+    {
+      "title": {
+        "en": "Vina screening",
+        "zh": "Vina 筛选"
+      },
+      "columns": [
+        {
+          "en": "Strictly below",
+          "zh": "严格小于"
+        },
+        {
+          "en": "Input rows",
+          "zh": "输入行"
+        },
+        {
+          "en": "Matching rows",
+          "zh": "命中行"
+        },
+        {
+          "en": "Unique identities",
+          "zh": "唯一身份"
+        }
+      ],
+      "rows": [
+        [
+          "-5",
+          "3",
+          "1",
+          "1"
+        ],
+        [
+          "-4.5",
+          "3",
+          "2",
+          "1"
+        ],
+        [
+          "-4.4",
+          "3",
+          "3",
+          "2"
+        ]
+      ]
+    },
+    {
+      "title": {
+        "en": "Local RDKit identity and descriptors",
+        "zh": "本地 RDKit 身份与描述符"
+      },
+      "columns": [
+        {
+          "en": "Mol ID",
+          "zh": "Mol ID"
+        },
+        {
+          "en": "SMILES",
+          "zh": "SMILES"
+        },
+        {
+          "en": "InChIKey",
+          "zh": "InChIKey"
+        },
+        {
+          "en": "Formula",
+          "zh": "Formula"
+        },
+        {
+          "en": "MW",
+          "zh": "MW"
+        },
+        {
+          "en": "cLogP",
+          "zh": "cLogP"
+        },
+        {
+          "en": "TPSA",
+          "zh": "TPSA"
+        }
+      ],
+      "rows": [
+        [
+          "DEMO-ETHANOL",
+          "CCO",
+          "LFQSCWFLJHTTHZ-UHFFFAOYSA-N",
+          "C2H6O",
+          "46.069",
+          "-0.0014",
+          "20.23"
+        ],
+        [
+          "DEMO-ETHYLAMINE",
+          "CCN",
+          "QUSNBJAOOMFDIB-UHFFFAOYSA-N",
+          "C2H7N",
+          "45.084999999999994",
+          "-0.035",
+          "26.02"
+        ]
+      ]
+    },
+    {
+      "title": {
+        "en": "Selected parent and edited derivative",
+        "zh": "入选母体与改构衍生物"
+      },
+      "columns": [
+        {
+          "en": "Parent",
+          "zh": "母体"
+        },
+        {
+          "en": "Rule",
+          "zh": "规则"
+        },
+        {
+          "en": "Derivative SMILES",
+          "zh": "衍生物 SMILES"
+        },
+        {
+          "en": "Chemical QC",
+          "zh": "化学质控"
+        },
+        {
+          "en": "Affinity",
+          "zh": "亲和力"
+        }
+      ],
+      "rows": [
+        [
+          "DEMO-ETHANOL",
+          "ALCOHOL_OH_TO_F",
+          "CCF",
+          "PASS",
+          "NOT_COMPUTED"
+        ]
+      ]
+    },
+    {
+      "title": {
+        "en": "Parent ADMET-AI predictions · CPU",
+        "zh": "母体 ADMET-AI 预测 · CPU"
+      },
+      "columns": [
+        {
+          "en": "Endpoint",
+          "zh": "端点"
+        },
+        {
+          "en": "Value",
+          "zh": "值"
+        },
+        {
+          "en": "Unit",
+          "zh": "单位"
+        },
+        {
+          "en": "Status",
+          "zh": "状态"
+        },
+        {
+          "en": "Applicability",
+          "zh": "适用性"
+        }
+      ],
+      "rows": [
+        [
+          "HIA_Hou",
+          "0.9998762011528015",
+          "-",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "Bioavailability_Ma",
+          "0.9483992457389832",
+          "-",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "PAMPA_NCATS",
+          "0.9511311650276184",
+          "-",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "Pgp_Broccatelli",
+          "0.0004602575791068375",
+          "-",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "BBB_Martins",
+          "0.9794340133666992",
+          "-",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "CYP1A2_Veith",
+          "0.06170133873820305",
+          "-",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "CYP2C19_Veith",
+          "0.011122116819024086",
+          "-",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "CYP2C9_Veith",
+          "0.0017258531879633665",
+          "-",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "CYP2D6_Veith",
+          "0.0017678324365988374",
+          "-",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "CYP3A4_Veith",
+          "8.453550981357694e-05",
+          "-",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "CYP2C9_Substrate_CarbonMangels",
+          "0.17220264673233032",
+          "-",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "CYP2D6_Substrate_CarbonMangels",
+          "0.1654813587665558",
+          "-",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "CYP3A4_Substrate_CarbonMangels",
+          "0.20178048312664032",
+          "-",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "hERG",
+          "0.010120903141796589",
+          "-",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "ClinTox",
+          "0.018932145088911057",
+          "-",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "AMES",
+          "0.1198057308793068",
+          "-",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "DILI",
+          "0.1729048788547516",
+          "-",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "Carcinogens_Lagunin",
+          "0.27758386731147766",
+          "-",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "Skin_Reaction",
+          "0.5927435159683228",
+          "-",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "NR-AR",
+          "0.004429712891578674",
+          "-",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "NR-AR-LBD",
+          "0.002241473412141204",
+          "-",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "NR-AhR",
+          "0.002740024123340845",
+          "-",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "NR-Aromatase",
+          "0.0008052104385569692",
+          "-",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "NR-ER",
+          "0.021961236372590065",
+          "-",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "NR-ER-LBD",
+          "0.0016811422538012266",
+          "-",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "NR-PPAR-gamma",
+          "0.002176249399781227",
+          "-",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "SR-ARE",
+          "0.015041498467326164",
+          "-",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "SR-ATAD5",
+          "0.0010428059613332152",
+          "-",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "SR-HSE",
+          "0.0052107698284089565",
+          "-",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "SR-MMP",
+          "0.0013747930061072111",
+          "-",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "SR-p53",
+          "0.001447265618480742",
+          "-",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "Caco2_Wang",
+          "-3.906822919845581",
+          "log(10^-6 cm/s)",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "Solubility_AqSolDB",
+          "0.9218190908432007",
+          "log(mol/L)",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "PPBR_AZ",
+          "10.944540023803711",
+          "%",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "Half_Life_Obach",
+          "10.150720596313477",
+          "hr",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "Clearance_Hepatocyte_AZ",
+          "51.560829162597656",
+          "uL/min/10^6 cells",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "Clearance_Microsome_AZ",
+          "-22.754690170288086",
+          "uL/min/mg",
+          "INVALID_OUTPUT_RANGE",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "Lipophilicity_AstraZeneca",
+          "-0.32262325286865234",
+          "log-ratio",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "LD50_Zhu",
+          "1.647118330001831",
+          "log(1/(mol/kg))",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "HydrationFreeEnergy_FreeSolv",
+          "-5.115927696228027",
+          "kcal/mol",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ],
+        [
+          "VDss_Lombardo",
+          "2.2366127967834473",
+          "L/kg",
+          "SOURCE_RANGE_VALID",
+          "NOT_ESTABLISHED"
+        ]
+      ]
+    }
+  ],
+  "assets": [
+    {
+      "key": "demo-ethanol",
+      "extension": "png",
+      "name": {
+        "en": "DEMO-ETHANOL",
+        "zh": "DEMO-ETHANOL"
+      },
+      "size": 4358,
+      "sha256": "8401f70ae43bd6c5e843940d69b6bbb94ecfffe565dbd58ce8eed5a423abf054",
+      "permission": "VIEW",
+      "distribution": "SYNTHETIC_EXAMPLE"
+    },
+    {
+      "key": "demo-ethylamine",
+      "extension": "png",
+      "name": {
+        "en": "DEMO-ETHYLAMINE",
+        "zh": "DEMO-ETHYLAMINE"
+      },
+      "size": 4371,
+      "sha256": "3daff971817118155bb8bfa36a5ef7bc9ba95279664749db9920972049dfbfd0",
+      "permission": "VIEW",
+      "distribution": "SYNTHETIC_EXAMPLE"
+    },
+    {
+      "key": "edited-product",
+      "extension": "png",
+      "name": {
+        "en": "Fluoroethane · derivative",
+        "zh": "氟乙烷 · 衍生物"
+      },
+      "size": 4589,
+      "sha256": "2eff3c0e6a418ba7640ff23be453117a49f5c75b87bb37c5fc9e15ac65a6bfc5",
+      "permission": "VIEW",
+      "distribution": "SYNTHETIC_EXAMPLE"
+    },
+    {
+      "key": "input",
+      "extension": "csv",
+      "name": {
+        "en": "Synthetic screening input",
+        "zh": "合成筛选输入"
+      },
+      "size": 135,
+      "sha256": "dac62bca41bd787d3932146b5d1a974d485970ac0aac6d8b7d5c16b052621c36",
+      "permission": "DOWNLOAD",
+      "distribution": "SYNTHETIC_EXAMPLE"
+    }
+  ]
+}

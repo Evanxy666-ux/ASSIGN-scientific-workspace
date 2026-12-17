@@ -1,3 +1,5 @@
-import {ReplayDetail} from '@/components/replay-detail';
-export const metadata={title:'Frozen Replay'};
-export default ReplayDetail;
+import {legacyRoute, type LegacyProps} from '@/lib/legacy-route';
+
+export default function Page(props:LegacyProps) {
+  return legacyRoute(props, '/binding-predictions', 'tasks');
+}

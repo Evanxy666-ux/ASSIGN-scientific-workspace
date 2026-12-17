@@ -1,3 +1,5 @@
-import FrozenDashboard from '@/components/frozen-dashboard';
-import { ResearchWorkspace } from '@/components/research-workspace';
-export default function Page(){return process.env.ASSIGN_WEB_MODE === 'platform' ? <ResearchWorkspace/> : <FrozenDashboard/>;}
+import Workspace from '@/components/local-science/workspace';
+
+export default function Page() {
+  return <Workspace view="overview" />;
+}

@@ -8,6 +8,16 @@ from .base import ProviderDisabled, ProviderError, ProviderUnknown, ProviderResu
 from ..scientific.contracts import canonical_json, digest
 
 
+class TransportUnknown(ProviderUnknown):
+    """Keep only a transport category and observed status; delivery and charges remain uncertain."""
+
+    def __init__(self, category, status=None):
+        super().__init__("PROVIDER_CALL_UNCONFIRMED")
+        self.diagnostic = {"category": category}
+        if status is not None:
+            self.diagnostic["http_status"] = status
+
+
 class HttpxOpenAITransport:
     kind = "REGISTERED_PRODUCTION"
 
@@ -24,14 +34,22 @@ class HttpxOpenAITransport:
             with httpx.Client(timeout=timeout_seconds, follow_redirects=False, trust_env=False) as client:
                 response = client.post(endpoint, json=body, headers={"Authorization": "Bearer " + secret, "Content-Type": "application/json", "Idempotency-Key": request_id})
             if response.status_code != 200:
-                raise ProviderUnknown("PROVIDER_RESPONSE_REQUIRES_RECONCILIATION")
+                raise TransportUnknown("HTTP_STATUS", response.status_code)
             if len(response.content) > 2_000_000:
-                raise ProviderUnknown("PROVIDER_RESPONSE_TOO_LARGE")
-            return response.json()
+                raise TransportUnknown("OVERSIZED_RESPONSE", response.status_code)
+            try:
+                return response.json()
+            except ValueError:
+                raise TransportUnknown("INVALID_RESPONSE_JSON", response.status_code) from None
         except ProviderError:
             raise
         except Exception as error:
-            raise ProviderUnknown("PROVIDER_CALL_UNCONFIRMED_" + type(error).__name__) from None
+            categories = ((httpx.ConnectTimeout, "CONNECT_TIMEOUT"), (httpx.ConnectError, "CONNECT_ERROR"),
+                          (httpx.ReadTimeout, "READ_TIMEOUT"), (httpx.ReadError, "READ_ERROR"),
+                          (httpx.WriteTimeout, "WRITE_TIMEOUT"), (httpx.WriteError, "WRITE_ERROR"),
+                          (httpx.RemoteProtocolError, "REMOTE_PROTOCOL_ERROR"))
+            category = next((kind for cls, kind in categories if isinstance(error, cls)), "TRANSPORT_ERROR")
+            raise TransportUnknown(category) from None
         finally:
             secret = None
 

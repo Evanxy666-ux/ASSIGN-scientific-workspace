@@ -1,0 +1,36 @@
+{
+  "accounted_agent_micro": 1253943,
+  "accounted_count": 77,
+  "historical_agent_upper": 299322,
+  "sealed": [
+    {
+      "invocation_id": "8d74829b-1b01-4b21-8a02-f97b686eb8e4",
+      "prompt_sha": "c3181f342fc7094a29890ab9e623bd4bdc6e4b28e3356b5140107d33f95143c2",
+      "reason": "UNKNOWN",
+      "reconciliation_sha": "6a237153e59641790e683ad28e00b432a505bc56227553699430ed93973ca837",
+      "reserved_micro": 107613,
+      "run_id": "ac56a373-4e45-46fa-a4db-4bf48f88708f",
+      "step_key": "A:2"
+    },
+    {
+      "invocation_id": "0ea010f6-5114-41bd-beb8-db524106bb17",
+      "prompt_sha": "2ac81db586e8971709daa0e397482337b7dd62ce4fe2ed7e701a918b6708a5b2",
+      "reason": "UNKNOWN",
+      "reconciliation_sha": "21e9eb159a788e3d05cae525f95f9ea801502df2bd8da1ff1bd4574ff630c060",
+      "reserved_micro": 87606,
+      "run_id": "d1ea86a2-c12b-42cc-b955-5478367106d4",
+      "step_key": "A:4"
+    },
+    {
+      "invocation_id": "beb2e66a-aeac-4750-8a3d-48011f4f0bac",
+      "prompt_sha": "58c680805855b8f9e40f16d8d3ffb6a8ebabebfe0bb54b34ae25689b403d3f40",
+      "reason": "CONNECT_FAILED_PRE_HTTP_RESERVED",
+      "reconciliation_sha": "8d57e6a72c7489337bcc2f8b7ee6e122bf2475ef2bf553428a50e0134ba26558",
+      "reserved_micro": 92538,
+      "run_id": "dcd668e0-35aa-42c1-b5d9-30644c60baa5",
+      "step_key": "A:2"
+    }
+  ],
+  "source": "CANDIDATE_DELIVERY_FINANCE_20261203T062644187326Z.json",
+  "source_sha256": "4565c7ea23e48734e95e18a76fd0d1c553c50d75636c08f8a5381232597bc5fb"
+}

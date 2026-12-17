@@ -1,5 +1,5 @@
-import {TaskCenter} from '@/components/task-center';
+import Workspace from '@/components/local-science/workspace';
 
 export default function Page() {
-  return <TaskCenter/>;
+  return <Workspace view="tasks" />;
 }

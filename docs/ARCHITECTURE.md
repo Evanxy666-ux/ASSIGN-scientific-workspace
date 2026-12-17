@@ -1,4 +1,4 @@
-# M1 CPU architecture
+# Unified CPU architecture
 
 A single loopback Next.js application calls the CPU FastAPI factory. PostgreSQL records the study, raw input references, screening versions, molecular identities, selections, operations and report snapshots. The instance artifact directory stores immutable bytes keyed by SHA-256. A write takes a research-scoped lock and an idempotency key. Reopening a study reads committed results. Verified report downloads recheck artifact digests.
 

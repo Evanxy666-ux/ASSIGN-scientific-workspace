@@ -1,0 +1,37 @@
+.showcase-render,.showcase-theater{position:fixed;inset:0;z-index:2147483600;background:#06141c;color:#f3fbf8;outline:0;isolation:isolate}
+.showcase-render canvas{display:block;width:100vw;height:100vh;object-fit:contain}
+.showcase-theater{display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:0;font:500 15px/1.5 'Segoe UI','Microsoft YaHei UI',sans-serif}
+.showcase-picture{min-width:0;min-height:0;background:#06141c;overflow:hidden}
+.showcase-picture canvas,.showcase-picture .showcase-video{display:block;width:100%;height:100%;object-fit:contain}
+.showcase-title{position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden;white-space:nowrap}
+.showcase-bar{display:flex;align-items:center;gap:12px;padding:10px clamp(10px,3vw,60px);background:#091e25;font-variant-numeric:tabular-nums}
+.showcase-bar:first-child{border-bottom:1px solid #27424a}
+.showcase-bar:last-child{border-top:1px solid #27424a}
+.showcase-bar :is(button,a){display:inline-flex;justify-content:center;align-items:center;background:transparent;color:#d5efec;font:inherit;cursor:pointer;border:1px solid transparent;border-radius:24px;padding:8px 16px;text-decoration:none;min-height:40px}
+.showcase-bar [aria-pressed=true]{background:#124449;color:#9bf7e4;border-color:#286965}
+.showcase-bar :is(button,a):hover,.showcase-bar :is(button,a):focus-visible{background:#195058;color:white;border-color:#71e0d0}
+.showcase-bar [data-testid=showcase-skip]{margin-left:auto;border-color:#456167}
+.showcase-bar a{color:#ffcf87;border-color:#866638}
+.showcase-bar input{min-width:45px;flex:1;accent-color:#61e8d2}
+.ux-shell .context-controls .showcase-open{color:#0a6463;background:#e5f4f2;padding:6px 12px;border-radius:18px;white-space:nowrap}
+@media(max-width:1200px){.ux-shell .context-controls{gap:5px}.ux-shell .context-crumb:has(select)>b,.ux-shell .context-crumb select+span{display:none}.ux-shell .context-crumb select{flex:1;min-width:0}}
+@media(max-width:890px){.ux-shell .context-crumb:has(select)>a,.ux-shell .context-crumb:has(select)>span{display:none}.ux-shell .context-controls .showcase-open{padding:5px 8px;font-size:12px}}
+@media(max-width:650px),(max-height:500px){.showcase-bar{gap:4px;font-size:12px;padding:5px 7px;flex-wrap:wrap}.showcase-bar :is(button,a){min-height:31px;padding:4px 7px}.showcase-bar input{flex-basis:100%;order:-1}.showcase-bar a{margin-left:auto}}
+@media(max-width:420px){.ux-shell .context-controls a{display:none}.ux-shell .context-crumb select{max-width:26vw}}
+
+/* Reserve one fixed area for captions, including inter-act gaps. Never cover the source canvas. */
+.showcase-picture[data-captions=true]{display:grid;grid-template-rows:minmax(0,1fr) auto}
+.showcase-picture canvas,.showcase-picture .showcase-video{min-height:0;min-width:0}
+.showcase-caption-lane{display:grid;place-items:center;padding:3px 12px 6px;min-height:106px}
+.showcase-captions{max-width:1120px;white-space:normal;text-align:center;text-wrap:balance;font:500 clamp(14px,1.25vw,18px)/1.36 'Segoe UI','Microsoft YaHei UI',sans-serif;letter-spacing:.01em;background:rgb(15 44 54/.87);padding:7px 18px;border-radius:12px;color:#f7fbff}
+.showcase-captions [lang=zh-CN]{color:#a9eee4;font-size:.94em}
+.showcase-captions div+div{margin-top:3px}
+.showcase-bar [data-testid=showcase-track],.showcase-bar [data-testid=showcase-subtitles]{border-color:#356264;min-width:100px}
+@media(max-width:1020px){.showcase-bar:last-child{flex-wrap:wrap;gap:5px;font-size:13px;padding:6px 10px}.showcase-bar:last-child :is(button,a){padding:5px 9px;min-width:auto;min-height:34px}}
+@media(max-width:760px){.showcase-bar input{flex-basis:100%;order:-1}.showcase-caption-lane{padding:2px 6px 4px;min-height:118px}.showcase-captions{padding:5px 8px;font-size:13px}}
+@media(max-width:490px){.showcase-caption-lane{min-height:158px}.showcase-bar:last-child :is(button,a){padding:3px 6px;font-size:12px}.showcase-captions{font-size:12px}}
+@media(max-height:490px){.showcase-caption-lane{min-height:78px}.showcase-captions{font-size:11px;line-height:1.2;padding:4px 10px}.showcase-bar:last-child{padding:3px 7px}}
+
+.showcase-heading{flex:1;text-align:center;color:#b2cecf;line-height:1.28;font-size:13px;text-wrap:balance}
+.showcase-video{pointer-events:none}
+@media(max-width:999px){.showcase-heading{display:none}}

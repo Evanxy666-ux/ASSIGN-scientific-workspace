@@ -7,6 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import ConfigDict, Field
 
+from . import historical_panel
 from .config import PLATFORM_ROOT
 from .cpu_research import owned, ticket
 from .cpu_storage import get_blob, put_blob
@@ -58,6 +59,34 @@ def register(conn, rid, body):
 def router(db, mutate):
     api = APIRouter(prefix="/api/v1/researches/{rid}/cpu")
 
+    def historical(rid):
+        if not historical_panel.configured_for(rid):
+            raise HTTPException(404, "HISTORICAL_REPLAY_UNAVAILABLE")
+        with db.transaction() as conn:
+            lookup(conn, rid)
+        return historical_panel.verified_bundle()
+
+    @api.get("/historical/panel-c")
+    def panel_c(rid: UUID):
+        evidence, _ = historical(rid)
+        return evidence
+
+    @api.get("/historical/panel-c/availability")
+    def panel_c_availability(rid: UUID):
+        if not historical_panel.configured_for(rid):
+            return {"available": False}
+        historical(rid)
+        return {"available": True}
+
+    @api.get("/historical/panel-c/{asset}")
+    def panel_c_asset(rid: UUID, asset: Literal["structure", "xml", "mapping"]):
+        evidence, assets = historical(rid)
+        name, media = historical_panel.FILES[asset]
+        return Response(assets[name], media_type=media, headers={
+            "X-Content-SHA256": evidence["files"][name],
+            "Content-Disposition": f'attachment; filename="{name}"',
+        })
+
     @api.post("/contacts")
     async def contacts(rid: UUID, body: Pose, request: Request):
         return await mutate(request, lambda conn: register(conn, rid, body))
@@ -81,6 +110,9 @@ def router(db, mutate):
 
     @api.post("/contacts/compare")
     async def compare(rid: UUID, body: Pair, request: Request):
+        if body.left_id == body.right_id:
+            raise HTTPException(422, "PLIP_DISTINCT_ANALYSES_REQUIRED")
+
         def run(conn):
             left, right = [owned(conn, rid, k, "CPU_CONTACTS") for k in (body.left_id, body.right_id)]
             for item in (left, right):

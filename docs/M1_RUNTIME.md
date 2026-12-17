@@ -4,14 +4,21 @@ The CPU application uses a dedicated PostgreSQL database, a platform Python envi
 
 ## Install and build
 
-From a clean clone, use a dedicated 64-bit Windows platform Python (tested family 3.14), a 64-bit CPython 3.11 chemistry environment, PostgreSQL and a supported Node release. The frontend lock is under `skill_agent_phase1_2/web/cpu`. The sibling web package is the archived frontend.
+From a clean clone, use a dedicated 64-bit Windows platform Python (tested family 3.14), a 64-bit CPython 3.11 chemistry environment, PostgreSQL and a supported Node release. The frontend lock is under `skill_agent_phase1_2/web`. Build and serve this package for all research pages.
+
+Use a layout with the checkout under `<workspace>/source`. The following commands run from that checkout. Project cache settings apply only to the current process.
 
 ```powershell
-py -3.14 -m venv .venv
-py -3.11 -m venv .venv-chem
-.venv/Scripts/python.exe -m pip install --only-binary=:all: -r skill_agent_phase1_2/requirements-platform.lock
-.venv-chem/Scripts/python.exe -m pip install --require-hashes --only-binary=:all: -r examples/requirements-cpu.lock
-Push-Location skill_agent_phase1_2/web/cpu
+$workspaceRoot = (Get-Item ..).FullName
+. ./scripts/unified-env.ps1
+Set-UnifiedEnvironment $workspaceRoot | Out-Null
+$platformPath = Join-Path $workspaceRoot 'environments/platform'
+$chemistryPath = Join-Path $workspaceRoot 'environments/chemistry'
+py -3.14 -m venv $platformPath
+py -3.11 -m venv $chemistryPath
+& "$platformPath/Scripts/python.exe" -m pip install --only-binary=:all: -r skill_agent_phase1_2/requirements-platform.lock
+& "$chemistryPath/Scripts/python.exe" -m pip install --require-hashes --only-binary=:all: -r examples/requirements-cpu.lock
+Push-Location skill_agent_phase1_2/web
 npm.cmd ci --ignore-scripts
 Pop-Location
 ```
@@ -29,14 +36,14 @@ Configure the two roles with your local authentication method. With SCRAM use th
 ```powershell
 $env:ASSIGN_MIGRATION_URL='postgresql://assign_cpu_owner@127.0.0.1:25432/assign_cpu_preview'
 $env:ASSIGN_CPU_DATABASE_URL='postgresql://assign_cpu_app@127.0.0.1:25432/assign_cpu_preview'
-$env:ASSIGN_CPU_DATA=Join-Path (Get-Location) 'assign_runs/preview'
+$env:ASSIGN_CPU_DATA=Join-Path $workspaceRoot 'runtime/artifacts'
 ```
 
 Use a new local database and standard PostgreSQL authentication. Use integrated authentication or a protected PostgreSQL password file. Keep credentials out of shell histories. The migration account owns the new schema. Run the API with a separate account scoped to the new database and its tables. The database URI, artifact directory, interpreter and ports are instance settings. Application code accepts no client-supplied executable or storage root.
 
 ```powershell
 # Use the real URI of your isolated database and an empty, dedicated data directory.
-$install = @{DatabaseUrl=$env:ASSIGN_MIGRATION_URL; RdkitPython=(Resolve-Path .venv-chem/Scripts/python.exe).Path; DataRoot=$env:ASSIGN_CPU_DATA}
+$install = @{DatabaseUrl=$env:ASSIGN_MIGRATION_URL; WorkspaceRoot=$workspaceRoot; RdkitPython=(Join-Path $chemistryPath 'Scripts/python.exe'); DataRoot=$env:ASSIGN_CPU_DATA}
 ./scripts/preview.ps1 -Action Migrate @install
 # Grant the runtime role access to the M1 schema (substitute the actual local role/database).
 psql -X --dbname=$env:ASSIGN_MIGRATION_URL --set=app_role=assign_cpu_app --set=m1_database=assign_cpu_preview -f scripts/configure_cpu_role.sql
@@ -47,7 +54,7 @@ $install.DatabaseUrl=$env:ASSIGN_CPU_DATABASE_URL
 ./scripts/preview.ps1 -Action Web @install
 ```
 
-Open http://127.0.0.1:19770 in a normal browser. The default API port is 19771. When changing ports, set both ports consistently for the build and both processes. A compatible RDKit installation reports a version; scientific execution has a separate receipt. No SSH, GPU, API key, model allowance or production supervisor is required.
+Open http://127.0.0.1:20770 in a normal browser. The default API port is 20771. When changing ports, set both ports consistently for the build and both processes. A compatible RDKit installation reports a version; scientific execution has a separate receipt. No SSH, GPU, API key, model allowance or production supervisor is required.
 
 ### Optional scientific environments
 

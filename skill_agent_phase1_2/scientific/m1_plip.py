@@ -102,12 +102,14 @@ def _parse_structure(payload):
         raise ValueError("PLIP_STRUCTURE_FORMAT")
     check(len(structure) == 1, "PLIP_EXACTLY_ONE_MODEL_REQUIRED")
     model = structure[0]
-    protein = [c for c in model if c.name == payload["protein_chain"]]
+    # mmCIF may store a ligand in a separate label_asym_id with the same author chain.
+    same_author = [c for c in model if c.name == payload["protein_chain"]]
+    protein = [c for c in same_author if any(r.het_flag == "A" for r in c)]
     check(len(protein) == 1, "PLIP_RECEPTOR_CHAIN_AMBIGUOUS")
     residues = [r for r in protein[0] if r.het_flag == "A"]
     check(0 < len(residues) <= 5000, "PLIP_POLYMER_CHAIN_REQUIRED")
     # Fail closed if a modified amino acid would have been dropped.
-    check(not any(r.het_flag != "A" and gemmi.find_tabulated_residue(r.name).is_amino_acid() for r in protein[0]),
+    check(not any(r.het_flag != "A" and gemmi.find_tabulated_residue(r.name).is_amino_acid() for c in same_author for r in c),
           "PLIP_MODIFIED_POLYMER_UNSUPPORTED")
     selected = [r for c in model if c.name == payload["ligand_chain"] for r in c
                 if r.het_flag != "A" and r.name == payload["ligand_resname"]
@@ -186,11 +188,21 @@ def _pose(payload, directory):
                     f"{xyz[0]:8.3f}{xyz[1]:8.3f}{xyz[2]:8.3f}{1.:6.2f}{0.:6.2f}          {atom.element.name:>2s}\n")
     previous = None
     seen = set()
+    source_mapping=payload.get("reviewed_mapping")
+    reviewed=None
+    if source_mapping is not None:
+        check(0<len(source_mapping)<=5000 and all(s["chain"]==payload["protein_chain"] for s in source_mapping),"PLIP_CANONICAL_MAPPING_DRIFT")
+        valid=[s for s in source_mapping if s["auth_seq_id"] is not None and not s.get("excluded_reason")]
+        reviewed={(s["auth_seq_id"],s["insertion_code"]):s for s in valid}
+        check(len(reviewed)==len(valid) and len({s["canonical_position"] for s in valid})==len(valid),"PLIP_CANONICAL_MAPPING_DRIFT")
     for i,res in enumerate(residues,1):
-        pos = start + i - 1
-        aa = AA.get(res.name)
-        check(aa is not None and pos<=len(seq) and aa==seq[pos-1], "PLIP_CANONICAL_SEQUENCE_MISMATCH")
         key=(res.seqid.num,res.seqid.icode.strip())
+        if reviewed is not None and key not in reviewed:
+            previous=None
+            continue
+        pos=reviewed[key]["canonical_position"] if reviewed is not None else start+i-1
+        aa = AA.get(res.name)
+        check(aa is not None and 1<=pos<=len(seq) and aa==seq[pos-1] and (reviewed is None or reviewed[key]["aa"]==aa),"PLIP_CANONICAL_SEQUENCE_MISMATCH")
         check(key not in seen, "PLIP_RESIDUE_ID_AMBIGUOUS")
         seen.add(key)
         heavy=[a for a in res if not a.element.is_hydrogen]; names={a.name:a for a in heavy}
@@ -202,11 +214,16 @@ def _pose(payload, directory):
         check(all(atom.element.name == name[0] for name, atom in names.items()),
               "PLIP_PROTEIN_ELEMENT_MISMATCH")
         if previous is not None:
-            check(1.0 <= previous.dist(names["N"].pos) <= 1.9,"PLIP_DISCONTIGUOUS_RECEPTOR")
+            if reviewed is not None and mapping and pos!=mapping[-1]["canonical_position"]+1:
+                rows.append("TER\n")
+            else:
+                check(1.0 <= previous.dist(names["N"].pos) <= 1.9,"PLIP_DISCONTIGUOUS_RECEPTOR")
         previous=names["C"].pos
         mapping.append({"canonical_position":pos,"aa":aa,"chain":payload["protein_chain"],
                         "auth_seq_id":key[0],"insertion_code":key[1],"export_resseq":i})
         for a in heavy: line(a,"ATOM",a.name,res.name,"A",i)
+    if reviewed is not None:
+        check(bool(mapping) and set(reviewed)==seen,"PLIP_CANONICAL_MAPPING_DRIFT")
     rows.append("TER\n")
     for a,m in zip(lig_atoms,am):line(a,"HETATM",m["export_name"],"LIG","B",1)
     rows.append("END\n")
@@ -235,6 +252,19 @@ def parse_xml(raw, mapping):
             "contact_count":len(found),"xml_sha256":digest(raw),"execution_verified":False}
 
 
+def _graph_binding_request(directory, payload, am):
+    from importlib.metadata import version
+    pdbhash=sha(directory/"bound.pdb")
+    req={"scope":"CPU_USER_SUPPLIED_POSE","expected_plip_version":version("plip"),
+         "pdb_filename":"bound.pdb","sdf_filename":"ligand.sdf","atom_names":[a["export_name"] for a in am],
+         "expected_smiles":payload["ligand_smiles"],"input_sha256":pdbhash,
+         "sdf_sha256":sha(directory/"ligand.sdf"),"selected_coordinate_sha256":digest(payload["structure_text"].encode())}
+    if payload.get("strict_native_graph_read"):
+        req["strict_native_graph_read"] = True
+    reqfile=directory/"graph-binding.json";reqfile.write_text(json.dumps(req))
+    return reqfile, req
+
+
 def _work(directory):
     from importlib.metadata import version
     import gemmi
@@ -248,12 +278,8 @@ def _work(directory):
     raw=(directory/"input.json").read_bytes(); payload=json.loads(raw)
     os.environ["ASSIGN_INSTANCE_DATA_ROOT"]=str(directory)
     am,mapping=_pose(payload,directory)
-    pdbhash=sha(directory/"bound.pdb")
-    req={"scope":"CPU_USER_SUPPLIED_POSE","expected_plip_version":version("plip"),
-         "pdb_filename":"bound.pdb","sdf_filename":"ligand.sdf","atom_names":[a["export_name"] for a in am],
-         "expected_smiles":payload["ligand_smiles"],"input_sha256":pdbhash,
-         "sdf_sha256":sha(directory/"ligand.sdf"),"selected_coordinate_sha256":digest(payload["structure_text"].encode())}
-    reqfile=directory/"graph-binding.json";reqfile.write_text(json.dumps(req))
+    reqfile,req = _graph_binding_request(directory,payload,am)
+    pdbhash = req["input_sha256"]
     local_plip_worker.run(reqfile)
     prior=json.loads((directory/"receipt.json").read_bytes());xml=directory/"report.xml"
     check(prior["graph_validation"]=="PASS" and prior["xml_sha256"]==sha(xml),"PLIP_GRAPH_OR_XML_BINDING_FAILED")
@@ -271,6 +297,8 @@ def _work(directory):
                       "openbabel_binding":sha(Path(_openbabel.__file__)), "rdkit_binding":sha(Path(rdBase.__file__)),
                       "gemmi_module":sha(Path(gemmi.__file__)),"interpreter":sha(Path(sys.executable))},
        "qualification":"Selected single protein chain and ligand only. Water, cofactors and partner chains excluded."}
+    if "graph_read" in prior:
+        r["graph_read"] = prior["graph_read"]
     (directory/FILES["receipt"]).write_text(json.dumps(r,sort_keys=True),encoding="utf8")
 
 

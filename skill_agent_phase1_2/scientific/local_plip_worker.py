@@ -55,7 +55,23 @@ def heavy_template(template, sdf_text, expected_smiles, ob, chem):
         raise ValueError('PLIP_HEAVY_GRAPH_OR_HYDROGEN_COUNT_DRIFT')
     return result
 
-def run(input_path):
+def graph_signature(mol, indices, ob):
+    """Project Open Babel's observed heavy-atom graph onto the supplied atom order."""
+    atoms = []
+    for idx in indices:
+        atom = mol.GetAtom(idx)
+        atoms.append([atom.GetAtomicNum(), atom.GetFormalCharge(), atom.IsAromatic()])
+    slots = {idx: n for n, idx in enumerate(indices)}
+    bonds = []
+    for bond in ob.OBMolBondIter(mol):
+        i, j = bond.GetBeginAtomIdx(), bond.GetEndAtomIdx()
+        if i in slots and j in slots:
+            ends = sorted([slots[i], slots[j]])
+            bonds.append(ends + [bond.GetBondOrder(), bond.IsAromatic()])
+    return [atoms, sorted(bonds)]
+
+
+def run(input_path, *, input_only=False):
     input_path=Path(input_path).resolve();root=input_path.parent
     if not root.is_relative_to(Path(os.environ['ASSIGN_INSTANCE_DATA_ROOT']).resolve()):raise ValueError('PLIP_OUTPUT_OUTSIDE_PLATFORM')
     request=json.loads(input_path.read_text())
@@ -74,6 +90,7 @@ def run(input_path):
     from rdkit import Chem
     logging.disable(logging.CRITICAL);config.NOFIXFILE=True
     original=prep.read_pdb
+    captured_graphs=[]
     def read_graph_bound(text,as_string=False):
         molecule,fmt=original(text,as_string=as_string);mol=molecule.OBMol
         sdf_text=sdf.read_text()
@@ -94,11 +111,32 @@ def run(input_path):
         mol.SetChainsPerceived(True)
         if before!=[(a.GetIdx(),a.GetX(),a.GetY(),a.GetZ()) for a in ob.OBMolAtomIter(mol)]:raise ValueError('PLIP_GRAPH_BINDING_CHANGED_COORDINATES')
         if not all(mol.GetAtom(i).GetResidue().GetChain()=='B' and mol.GetAtom(i).GetResidue().GetName().strip()=='LIG' for i in ligand):raise ValueError('PLIP_RESIDUE_BINDING_CHANGED')
+        if input_only or request.get("strict_native_graph_read"):
+            observed = graph_signature(mol, list(ids.values()), ob)
+            authority = graph_signature(template, list(ids), ob)
+            if observed != authority:
+                raise ValueError('PLIP_OPENBABEL_GRAPH_BINDING_MISMATCH')
+            captured_graphs.append({
+                'heavy_atom_count':len(observed[0]), 'graph_sha256':hashlib.sha256(
+                    json.dumps(observed,separators=(',', ':')).encode()).hexdigest(),
+                'mapping_sha256':hashlib.sha256(
+                    json.dumps(list(zip(request['atom_names'], ids.values())),separators=(',', ':')).encode()).hexdigest()})
         return molecule,fmt
     prep.read_pdb=read_graph_bound
     try:
         with tempfile.TemporaryDirectory(prefix='plip_cpu_',dir=root) as scratch:
-            obj=PDBComplex();obj.output_path=scratch;obj.load_pdb(pdb.read_text(),as_string=True);obj.analyze();report=StructureReport(obj)
+            obj=PDBComplex();obj.output_path=scratch;obj.load_pdb(pdb.read_text(),as_string=True)
+            if (input_only or request.get("strict_native_graph_read")) and len(captured_graphs) != 1:
+                raise ValueError('PLIP_OPENBABEL_GRAPH_CAPTURE_COUNT')
+            if input_only:
+                selected = [ligand for ligand in obj.ligands
+                            if (ligand.hetid, ligand.chain, str(ligand.position)) == ('LIG', 'B', '1')]
+                if len(selected) != 1:
+                    raise ValueError('PLIP_LIGAND_SITE_AMBIGUOUS')
+                return {'selected_ligand': 'LIG:B:1', **captured_graphs[0], 'graph_capture_count': 1,
+                        'analyzed_pdb_sha256': sha(pdb), 'sdf_sha256': sha(sdf),
+                        'graph_binding_worker_sha256': sha(__file__), 'interactions_evaluated': False}
+            obj.analyze();report=StructureReport(obj)
             xml=etree.tostring(report.xmlreport,pretty_print=True,encoding='utf8')
     finally:prep.read_pdb=original
     sites=[s for s in etree.fromstring(xml).findall('.//bindingsite') if s.findtext('identifiers/hetid')=='LIG' and s.findtext('identifiers/chain')=='B']
@@ -110,6 +148,8 @@ def run(input_path):
     xml_file=root/'report.xml'
     with xml_file.open('xb') as f:f.write(xml)
     receipt={'mode':request['scope'],'tool_version':importlib.metadata.version('plip'),'openbabel_version':ob.OBReleaseVersion(),'rdkit_version':importlib.metadata.version('rdkit'),'input_sha256':sha(pdb),'input_request_sha256':sha(input_path),'sdf_sha256':sha(sdf),'xml_sha256':sha(xml_file),'selected_coordinate_sha256':request['selected_coordinate_sha256'],'exit_code':0,'graph_binding':'FROZEN_SDF','graph_validation':'PASS' if graph_ok else 'MISMATCH','coordinate_adapter_change':False,'network_disabled':True,'new_d2_prediction':False,'stereo_recomputed':False,'scientific_eligibility':'CONTACT_REGRESSION_WITH_HISTORICAL_QC' if graph_ok else 'HOLD_GRAPH_MISMATCH'}
+    if captured_graphs:
+        receipt['graph_read'] = captured_graphs[0]
     if request['scope']=='NEW_LOCAL_PLIP_ON_NEW_D2_SELECTED_POSE':
         receipt.update(coordinate_provenance='NEW_D2_SELECTED_POSE_PARENT_QC',scientific_eligibility='CONTACTS_NEW_D2_SELECTED_POSE' if graph_ok else 'HOLD_GRAPH_MISMATCH',new_d2_prediction=False,historical_fallback=False)
     if request['scope']=='CPU_USER_SUPPLIED_POSE':

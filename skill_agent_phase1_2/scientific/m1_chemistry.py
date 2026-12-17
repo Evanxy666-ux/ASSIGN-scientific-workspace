@@ -15,7 +15,12 @@ from .rdkit_properties import calculate
 
 
 METHOD = "M1_TERMINAL_SUBSTITUTION_V1"
-TERMINAL_RULES = {8: ("ALCOHOL_OH_TO_F", 9), 9: ("TERMINAL_F_TO_CL", 17), 17: ("TERMINAL_CL_TO_F", 9)}
+TERMINAL_RULES = {
+    8: {"ALCOHOL_OH_TO_F":9},
+    9: {"TERMINAL_F_TO_CL":17,"TERMINAL_F_TO_BR":35,"TERMINAL_F_TO_OH":8},
+    17: {"TERMINAL_CL_TO_F":9,"TERMINAL_CL_TO_BR":35,"TERMINAL_CL_TO_OH":8},
+    35: {"TERMINAL_BR_TO_CL":17,"TERMINAL_BR_TO_F":9},
+}
 MAX_SDF = 1_000_000
 MAX_INPUT = 2_000_000
 MAX_ATOMS = 2000
@@ -50,15 +55,17 @@ def parse_smiles(smiles):
 def edit_sites(mol):
     sites = []
     for atom in mol.GetAtoms():
-        rule = TERMINAL_RULES.get(atom.GetAtomicNum())
-        if not rule or atom.GetDegree() != 1 or atom.GetFormalCharge() or atom.GetIsotope() or atom.GetNumRadicalElectrons():
+        if atom.GetAtomicNum()==6 and atom.GetIsAromatic() and atom.GetDegree()==2 and atom.GetTotalNumHs()==1 and not (atom.GetFormalCharge() or atom.GetIsotope() or atom.GetNumRadicalElectrons()):
+            sites.append({"atom_index":atom.GetIdx(),"rule":"AROMATIC_CH_TO_N","element":"C"})
+        rules = TERMINAL_RULES.get(atom.GetAtomicNum())
+        if not rules or atom.GetDegree() != 1 or atom.GetFormalCharge() or atom.GetIsotope() or atom.GetNumRadicalElectrons():
             continue
         bond = atom.GetBonds()[0]
         neighbor = atom.GetNeighbors()[0]
         if atom.GetAtomicNum() == 8 and (atom.GetTotalNumHs() != 1 or neighbor.GetHybridization() != Chem.HybridizationType.SP3):
             continue
         if bond.GetBondType() == Chem.BondType.SINGLE and neighbor.GetAtomicNum() == 6:
-            sites.append({"atom_index": atom.GetIdx(), "rule": rule[0], "element": atom.GetSymbol()})
+            sites.extend({"atom_index":atom.GetIdx(),"rule":rule,"element":atom.GetSymbol()} for rule in rules)
     return sites
 
 
@@ -86,6 +93,14 @@ def profiles(values):
     return result
 
 
+def plain_molecule(mol):
+    """Remove input atom maps on a copy, preserving stereo and submitted coordinates."""
+    plain = Chem.Mol(mol)
+    for atom in plain.GetAtoms():
+        atom.SetAtomMapNum(0)
+    return plain
+
+
 def sdf_record(block, ordinal):
     fallback = f"SDF-{ordinal:04d}"
     row = {"mol_id": fallback, "smiles": None}
@@ -99,9 +114,7 @@ def sdf_record(block, ordinal):
             fail("INVALID_MOLECULE_ID")
         row["mol_id"] = name or fallback
         check_representation(mol)
-        plain = Chem.Mol(mol)
-        for atom in plain.GetAtoms():
-            atom.SetAtomMapNum(0)
+        plain = plain_molecule(mol)
         smiles = Chem.MolToSmiles(Chem.RemoveHs(plain), isomericSmiles=True)
         recovered = parse_smiles(smiles)
         original_key = Chem.MolToInchiKey(plain)
@@ -158,7 +171,8 @@ def edit(req):
         fail("RULE_OR_SITE_NOT_APPLICABLE")
     product = Chem.RWMol(mol)
     atom = product.GetAtomWithIdx(site)
-    before, after = atom.GetAtomicNum(), TERMINAL_RULES[atom.GetAtomicNum()][1]
+    before = atom.GetAtomicNum()
+    after = 7 if rule == "AROMATIC_CH_TO_N" else TERMINAL_RULES[before][rule]
     atom.SetAtomicNum(after)
     atom.SetNumExplicitHs(0)
     Chem.SanitizeMol(product)
@@ -182,6 +196,10 @@ def edit(req):
                 or neighbors != {n.GetIdx() for n in b.GetNeighbors()}):
             fail("ATOM_MAPPING_FAILED")
     parent, child = profile(smiles, mol), profile(child_smiles, parsed)
+    from .byok_qualification import depiction
+    for structure, index, side in ((mol, site, parent), (parsed, permutation[site], child)):
+        edges = [(index, n.GetIdx()) for n in structure.GetAtomWithIdx(index).GetNeighbors()]
+        side["highlighted_svg"] = depiction(structure, [index], edges)
     parent_hash, child_hash = (p["identity"]["identity_hash"] for p in (parent, child))
     if parent_hash == child_hash:
         fail("EDIT_PRODUCED_NO_CHANGE")
@@ -193,6 +211,39 @@ def edit(req):
             "provenance": "REAL_COMPUTED", "new_affinity_prediction": False, "experimental_activity": "NOT_AVAILABLE"}
 
 
+def campaign_quality(req):
+    """Independent ETKDG geometry triage, not a source of assigned stereochemistry."""
+    from rdkit.Chem import AllChem, QED, FilterCatalog
+    from rdkit.Contrib.SA_Score import sascorer
+    params = FilterCatalog.FilterCatalogParams()
+    params.AddCatalog(FilterCatalog.FilterCatalogParams.FilterCatalogs.PAINS)
+    alerts = FilterCatalog.FilterCatalog(params)
+    out = {}
+    for key, smiles in req["items"].items():
+        try:
+            mol = Chem.MolFromSmiles(smiles)
+            if (not mol or Chem.MolToInchiKey(mol) != key or len(Chem.GetMolFrags(mol)) != 1
+                    or any(str(i.specified) == "Unspecified" for i in Chem.FindPotentialStereo(mol))):
+                out[key] = {"status":"IDENTITY_OR_UNASSIGNED_STEREO"}
+                continue
+            settings = AllChem.ETKDGv3()
+            settings.randomSeed = 17
+            settings.numThreads = 1
+            probe = Chem.AddHs(mol)
+            if AllChem.EmbedMolecule(probe,settings) < 0:
+                out[key] = {"status":"EMBEDDING_FAILED"}
+                continue
+            Chem.AssignStereochemistryFrom3D(probe)
+            if Chem.MolToInchiKey(Chem.RemoveHs(probe)) != key:
+                out[key] = {"status":"STEREO_DRIFT"}
+                continue
+            out[key] = dict(status="PASS", qed=QED.qed(mol), sa=sascorer.calculateScore(mol),
+                            pains=alerts.HasMatch(mol), sdf=Chem.MolToMolBlock(probe)+"$$$$\n")
+        except (RuntimeError, ValueError):
+            out[key] = {"status":"QC_FAILED"}
+    return {"results":out}
+
+
 def dispatch(req):
     installed = version("rdkit")
     if installed not in {"2026.3.4", "2026.03.4"}:
@@ -200,10 +251,28 @@ def dispatch(req):
     if not isinstance(req, dict):
         fail("INVALID_CHEMISTRY_REQUEST")
     op = req.get("op")
-    if op == "profiles":
+    if op == "preflight_d2":
+        from .m3_d2_runtime import normalize_stereo
+        from rdkit.Chem.MolStandardize import rdMolStandardize
+        for expected,smiles in req["items"].items():
+            mol = normalize_stereo(parse_smiles(smiles))
+            cleaned = rdMolStandardize.Cleanup(mol)
+            if (Chem.MolToInchiKey(mol) != expected or Chem.MolToSmiles(cleaned) !=
+                    Chem.MolToSmiles(rdMolStandardize.Cleanup(cleaned))):
+                fail("D2_NORMALIZATION_UNSTABLE")
+        out = {"status":"PASS","checked":len(req["items"])}
+    elif op == "campaign_quality":
+        out = campaign_quality(req)
+    elif op == "profiles":
         out = {"profiles": profiles(req.get("smiles"))}
     elif op == "sdf":
         out = sdf(req.get("content_base64"))
+    elif op == "mapped_comparison":
+        from .derivative_comparison import compare
+        out = compare(req)
+    elif op in ("byok_parent", "byok_edit"):
+        from . import byok_chemistry
+        out = byok_chemistry.parent(req) if op == "byok_parent" else byok_chemistry.edit(req)
     elif op == "edit":
         out = edit(req)
     else:

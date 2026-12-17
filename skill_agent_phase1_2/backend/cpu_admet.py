@@ -4,10 +4,12 @@ import binascii
 import json
 import math
 import re
+from time import monotonic
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import Field
+from typing import Annotated
+from pydantic import Field, model_validator
 
 from . import research_management
 from .cpu_research import current_candidate, owned, ticket
@@ -39,6 +41,21 @@ LIMIT = 1_000_000
 class Prediction(StrictModel):
     version_id: UUID
     identity_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class BatchPrediction(StrictModel):
+    version_id: UUID
+    identity_hashes: list[Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]] | None = Field(default=None, min_length=1, max_length=20)
+    include_uncomputed: bool = Field(default=False, strict=True)
+    include_derivatives: bool = Field(default=False, strict=True)
+
+    @model_validator(mode="after")
+    def validate_selection(self):
+        if (self.identity_hashes is not None) == self.include_uncomputed:
+            raise ValueError("Choose one batch selection mode")
+        if self.identity_hashes and len(set(self.identity_hashes)) != len(self.identity_hashes):
+            raise ValueError("Duplicate batch identities")
+        return self
 
 
 class ResultFile(StrictModel):
@@ -148,26 +165,80 @@ def extract(raw, candidates, selected):
             "local_inference": False, "experimental_measurement": False, "eligible_for_efficacy_or_safety_claim": False}
 
 
+def predict_batch(conn, rid, body):
+    from .cpu_admet_comparison import persist_result, real_results, same_contract, verify_source
+    from ..scientific.m1_admet import invoke_batch
+
+    started = monotonic()
+    version = str(body.version_id)
+    screen = owned(conn, rid, body.version_id, "CPU_SCREEN")
+    candidates = {m["identity_hash"]: m for m in screen["candidates"]}
+    if getattr(body,"include_derivatives",False):
+        from .cpu_molecule_library import catalog
+        for entry in catalog(conn,rid).values():
+            if entry["role"] != "DERIVATIVE" or entry.get("version_id") != version:
+                continue
+            child=owned(conn,rid,UUID(entry["id"]),"CPU_DERIVATIVE")
+            candidates.setdefault(entry["identity_hash"],{"identity":child["identity"],"identity_hash":entry["identity_hash"],
+                "smiles":entry["smiles"],"mol_id":entry["name"],"lineage":{"role":"derivative",
+                "registered_child_id":entry["id"],"parent_identity_hash":entry["parent_identity_hash"]}})
+    selected = body.identity_hashes or list(candidates)
+    if any(uid not in candidates for uid in selected):
+        reject("IDENTITY_OUTSIDE_SCREENING")
+    # Lock in a consistent order for overlapping user-selected batches and single predictions.
+    results, pending = {}, []
+    for uid in sorted(selected):
+        molecule = candidates[uid]
+        saved = None
+        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (f"{rid}/cpu-admet/{uid}",))
+        for source in real_results(conn, rid, molecule, version):
+            if source.get("model_version") == "2.0.1" and source.get("model") == "ADMET-AI":
+                verify_source(source, molecule)
+                saved = source
+                break
+        if saved:
+            results[uid] = saved
+        elif len(pending) < 20:
+            pending.append(uid)
+    if pending:
+        items = [{"smiles": candidates[uid]["identity"]["canonical_isomeric_smiles"],
+                  "key": candidates[uid]["identity"]["full_inchikey"]} for uid in pending]
+        try:
+            response = invoke_batch(items)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        docs = response.get("results", [])
+        if len(docs) != len(pending):
+            reject("BATCH_OUTPUT_MISMATCH")
+        for uid, doc in zip(pending, docs, strict=True):
+            if not same_contract(doc.get("provenance", {}), response["provenance"]):
+                reject("RUNTIME_CONTRACT_CHANGED")
+            results[uid] = persist_result(conn, rid, candidates[uid], version, candidates[uid].get("lineage",{"role":"screened_candidate"}),
+                                          doc, response["provenance"])
+    skipped = len(results) - len(pending)
+    returned = pending if body.include_uncomputed else selected
+    return {"version_id": version, "computed_count": len(pending), "skipped_count": skipped,
+            "remaining_count": len(selected)-len(results), "elapsed_ms": round((monotonic()-started)*1000),
+            "results": [results[uid] for uid in returned]}
+
+
 def router(db, mutate):
     api = APIRouter(prefix="/api/v1/researches/{rid}/cpu")
 
     @api.post("/admet-predictions")
     async def predict(rid:UUID,body:Prediction,request:Request):
-        from ..scientific.m1_admet import invoke
+        from .cpu_admet_comparison import model_result
         def execute(conn):
-            selected=current_candidate(conn,rid,body)
-            identity=selected["identity"]
+            selected = current_candidate(conn,rid,body)
             try:
-                result=invoke(identity["canonical_isomeric_smiles"],identity["full_inchikey"])
+                return model_result(conn,rid,selected,str(body.version_id),{"role":"screened_candidate"})
             except ValueError as exc:
                 raise HTTPException(422,str(exc)) from None
-            raw=json.dumps(result,sort_keys=True,allow_nan=False).encode()
-            data=extract(raw,[selected],selected)
-            put_blob(raw)
-            data.update(provenance="REAL_COMPUTED",execution_origin="LOCAL_CPU_INFERENCE",source_attestation="LOCAL_TOOL_RECEIPT",
-                        local_inference=True,version_id=str(body.version_id))
-            return ticket(conn,rid,KIND,digest([str(body.version_id),data["source_sha256"],"LOCAL_CPU"]),data)[0]
         return await mutate(request,execute)
+
+    @api.post("/admet-predictions/batch")
+    async def batch(rid: UUID, body: BatchPrediction, request: Request):
+        return await mutate(request, lambda conn: predict_batch(conn, rid, body))
 
     @api.post("/admet-results")
     async def upload(rid: UUID, body: ResultFile, request: Request):
@@ -206,4 +277,6 @@ def router(db, mutate):
             return Response(raw, media_type="application/json", headers={
                 "Content-Disposition": 'attachment; filename="admet-source.json"',
                 "X-Content-Type-Options": "nosniff", "ETag": '"' + item["source_sha256"] + '"'})
+    from .cpu_admet_comparison import mount
+    mount(api,db,mutate)
     return api

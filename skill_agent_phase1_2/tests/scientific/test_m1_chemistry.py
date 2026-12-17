@@ -68,7 +68,9 @@ class LocalChemistryTests(unittest.TestCase):
         p = dispatch({"op":"profiles", "smiles":["CCO", "CC(=O)O", "c1ccccc1O"]})["profiles"]
         self.assertEqual(p["CCO"]["edit_sites"], [{"atom_index":2, "rule":"ALCOHOL_OH_TO_F", "element":"O"}])
         self.assertEqual(p["CC(=O)O"]["edit_sites"], [])
-        self.assertEqual(p["c1ccccc1O"]["edit_sites"], [])
+        phenol_sites=p["c1ccccc1O"]["edit_sites"]
+        self.assertEqual(len(phenol_sites),5)
+        self.assertTrue(all(s["rule"]=="AROMATIC_CH_TO_N" and s["element"]=="C" for s in phenol_sites))
         r = dispatch({"op":"edit", "smiles":"CCO", "origin":"MANUAL", "rule":"ALCOHOL_OH_TO_F", "atom_index":2})
         self.assertEqual(r["child"]["identity"]["canonical_isomeric_smiles"], "CCF")
         self.assertEqual(r["child"]["descriptors"]["Formula"], "C2H5F")
